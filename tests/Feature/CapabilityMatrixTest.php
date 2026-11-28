@@ -8,7 +8,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
- * CRMS has one account, the Super Admin (docs/SUPER-ADMIN-ONLY-PLAN.md). It opens
+ * CRMS has one account and no roles (docs/SUPER-ADMIN-ONLY-PLAN.md). It opens
  * every page; a guest is sent to sign in; the pages that only existed for the
  * removed roles are gone.
  */
@@ -48,15 +48,15 @@ class CapabilityMatrixTest extends TestCase
         $this->get(route($route))->assertRedirect(route('login'));
     }
 
-    public function test_the_account_has_every_ability(): void
+    public function test_there_are_no_roles_or_permission_checks(): void
     {
-        $user = User::factory()->create();
+        $this->assertFalse(\Illuminate\Support\Facades\Schema::hasTable('roles'));
+        $this->assertFalse(\Illuminate\Support\Facades\Schema::hasColumn('users', 'role_id'));
 
-        foreach ([
-            'documents.process', 'records.edit', 'records.view', 'audit.view',
-            'templates.manage', 'ocr.manage',
-        ] as $ability) {
-            $this->assertTrue($user->can($ability), "The account should have '{$ability}'.");
+        foreach (\Illuminate\Support\Facades\Route::getRoutes() as $route) {
+            foreach ($route->gatherMiddleware() as $middleware) {
+                $this->assertStringStartsNotWith('can:', (string) $middleware, "{$route->uri()} still checks a permission.");
+            }
         }
     }
 

@@ -11,7 +11,6 @@ use App\Models\MarriageRecord;
 use App\Models\OcrModel;
 use App\Models\User;
 use App\Support\RegistryFields;
-use Database\Seeders\DocumentTemplateSeeder;
 use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -31,13 +30,13 @@ class RegistryRowsTest extends TestCase
     {
         parent::setUp();
         Storage::fake('local');
-        $this->seed(DocumentTemplateSeeder::class);
+        $this->makeStarterLayouts();
         OcrModel::firstOrCreate(['key' => 'test-model'], ['label' => 'Test model']);
     }
 
     public function test_each_row_is_saved_into_the_register_table_linked_to_the_record(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
 
         $this->actingAs($user)
             ->postJson(route('documents.store'), $this->payload(DocumentType::Birth, [
@@ -66,7 +65,7 @@ class RegistryRowsTest extends TestCase
 
     public function test_a_row_that_breaks_a_rule_saves_nothing_and_says_which_row(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
 
         $response = $this->actingAs($user)
             ->postJson(route('documents.store'), $this->payload(DocumentType::Birth, [
@@ -86,7 +85,7 @@ class RegistryRowsTest extends TestCase
 
     public function test_dates_are_saved_as_year_month_day_and_a_half_date_is_refused(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
 
         $response = $this->actingAs($user)
             ->postJson(route('documents.store'), $this->payload(DocumentType::Birth, [
@@ -108,7 +107,7 @@ class RegistryRowsTest extends TestCase
 
     public function test_two_rows_with_one_register_number_are_both_saved(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         $second = $this->birthRow('2', 'Second Child');
         $third = $this->birthRow('2', 'Third Child');
         $third['row'] = '03';
@@ -124,7 +123,7 @@ class RegistryRowsTest extends TestCase
 
     public function test_a_book_and_page_already_saved_is_not_saved_again(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
 
         $this->actingAs($user)
             ->postJson(route('documents.store'), $this->payload(DocumentType::Birth, [$this->birthRow('5', 'Ariel Villanujan')]))
@@ -143,7 +142,7 @@ class RegistryRowsTest extends TestCase
 
     public function test_a_page_saved_by_another_tab_during_this_save_is_still_refused(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         // Another tab saves Book 7, page 83 after this save's first check has passed,
         // just as this save starts writing: the check made again inside it refuses it.
         $slipped = false;
@@ -166,7 +165,7 @@ class RegistryRowsTest extends TestCase
 
     public function test_book_and_page_numbers_are_whole_numbers(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
 
         $this->actingAs($user)
             ->postJson(route('documents.store'), [
@@ -190,7 +189,7 @@ class RegistryRowsTest extends TestCase
 
     public function test_marriage_rows_need_both_names(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         $row = static fn (array $values) => ['row' => '01', 'values' => [
             'book_no' => '3', 'page_no' => '12', 'reg_no' => '44', ...$values,
         ]];
@@ -211,7 +210,7 @@ class RegistryRowsTest extends TestCase
 
     public function test_a_save_without_rows_still_works_as_before(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
 
         $this->actingAs($user)
             ->postJson(route('documents.store'), $this->payload(DocumentType::Birth, null))
@@ -222,7 +221,7 @@ class RegistryRowsTest extends TestCase
 
     public function test_the_column_choices_are_kept_on_the_layout_when_the_record_is_saved(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         $template = DocumentTemplate::activeFor(DocumentType::Birth);
         $rows = [$this->birthRow('5', 'Ariel P. Villanujan')];
 
@@ -266,7 +265,7 @@ class RegistryRowsTest extends TestCase
 
     public function test_the_column_choices_are_kept_on_the_layout_as_soon_as_they_are_made(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         $template = DocumentTemplate::activeFor(DocumentType::Birth);
 
         $this->actingAs($user)
@@ -301,7 +300,7 @@ class RegistryRowsTest extends TestCase
 
     public function test_a_book_downloads_as_excel_with_dates_kept_as_text(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         BirthRecord::create([
             'book_no' => '7', 'page_no' => '83', 'reg_no' => '5', 'name' => 'Ariel P. Villanujan',
             'date_of_birth' => '1957-02-11', 'date_of_reg' => '1957-03-01',
@@ -332,7 +331,7 @@ class RegistryRowsTest extends TestCase
 
     public function test_a_book_downloads_with_the_register_headers_in_order(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         BirthRecord::create([
             'book_no' => '7', 'page_no' => '83', 'reg_no' => '5', 'name' => 'Ariel P. Villanujan',
             'mother_age' => 27, 'late_registration' => true, 'date_of_birth' => '1957-02-11',
@@ -376,7 +375,7 @@ class RegistryRowsTest extends TestCase
 
     public function test_saved_records_offers_one_book_as_csv_by_type_and_book_number(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         BirthRecord::create(['book_no' => '7', 'page_no' => '83', 'reg_no' => '5', 'name' => 'Ariel P. Villanujan']);
 
         $this->actingAs($user)

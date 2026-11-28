@@ -32,7 +32,7 @@ class TwoPageRecordTest extends TestCase
         Storage::fake('local');
         OcrModel::create(['key' => 'test-model', 'label' => 'Test model']);
 
-        $this->actingAs(User::factory()->superAdmin()->create())->post(route('templates.store'), [
+        $this->actingAs(User::factory()->create())->post(route('templates.store'), [
             'name' => 'Death register',
             'doc_type' => DocumentType::Death->value,
             'page_ratio' => 11 / 8.5,
@@ -48,7 +48,7 @@ class TwoPageRecordTest extends TestCase
 
         $this->template = DocumentTemplate::firstOrFail();
         $this->assertTrue($this->template->is_active);
-        $this->account = User::factory()->superAdmin()->create();
+        $this->account = User::factory()->create();
     }
 
     /**
@@ -292,7 +292,7 @@ class TwoPageRecordTest extends TestCase
     {
         [$first, $firstLine, $firstScan] = $this->readPage('p1');
         [$second, $secondLine, $secondScan] = $this->readPage('p2');
-        $second->update(['created_by' => User::factory()->superAdmin()->create()->getKey()]);
+        $second->update(['created_by' => User::factory()->create()->getKey()]);
 
         $this->actingAs($this->account)->withHeader('Accept', 'application/json')
             ->post(route('documents.store'), [
@@ -317,7 +317,7 @@ class TwoPageRecordTest extends TestCase
     /** A second published-or-draft layout of the type, to be page 2. */
     private function pageTwoLayout(string $fieldName): DocumentTemplate
     {
-        $this->actingAs(User::factory()->superAdmin()->create())->post(route('templates.store'), [
+        $this->actingAs(User::factory()->create())->post(route('templates.store'), [
             'name' => 'Death register - right page',
             'doc_type' => DocumentType::Death->value,
             'page_ratio' => 11 / 8.5,
@@ -335,7 +335,7 @@ class TwoPageRecordTest extends TestCase
     public function test_a_template_can_name_another_layout_as_its_page_two(): void
     {
         $right = $this->pageTwoLayout('Informant');
-        $admin = User::factory()->superAdmin()->create();
+        $admin = User::factory()->create();
 
         $this->actingAs($admin)->put(route('templates.update', $this->template), [
             'name' => $this->template->name,
@@ -448,7 +448,7 @@ class TwoPageRecordTest extends TestCase
 
     public function test_the_builder_saves_both_pages_of_a_two_page_layout(): void
     {
-        $admin = User::factory()->superAdmin()->create();
+        $admin = User::factory()->create();
         $pageTwo = [
             'grouping_mode' => 'custom',
             'fields' => [['name' => 'Informant', 'x' => 0.2, 'y' => 0.2, 'width' => 0.3, 'height' => 0.05, 'role' => 'name']],
@@ -486,7 +486,7 @@ class TwoPageRecordTest extends TestCase
 
     public function test_a_bad_page_two_is_reported_and_nothing_is_saved(): void
     {
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->post(route('templates.store'), $this->builderPayload('Broken spread', [
                 'grouping_mode' => 'auto',
                 'fields' => [['name' => 'Informant', 'x' => 0.9, 'y' => 0.2, 'width' => 0.3, 'height' => 0.05]],

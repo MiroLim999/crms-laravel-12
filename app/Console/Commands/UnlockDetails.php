@@ -2,8 +2,6 @@
 
 namespace App\Console\Commands;
 
-use App\Enums\RoleSlug;
-use App\Models\Role;
 use App\Models\User;
 use App\Services\AuditLogger;
 use Illuminate\Console\Command;
@@ -21,7 +19,7 @@ class UnlockDetails extends Command
 
     public function handle(AuditLogger $audit): int
     {
-        $user = User::where('role_id', Role::of(RoleSlug::SuperAdmin)->getKey())->orderBy('id')->first();
+        $user = User::query()->orderBy('id')->first();
 
         if ($user === null) {
             $this->error('There is no account yet. Open CRMS in the browser to set it up.');

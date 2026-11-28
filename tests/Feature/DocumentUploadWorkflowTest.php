@@ -11,7 +11,6 @@ use App\Models\DocumentTypeDefinition;
 use App\Models\OcrModel;
 use App\Models\PageLine;
 use App\Models\User;
-use Database\Seeders\DocumentTemplateSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -21,14 +20,14 @@ class DocumentUploadWorkflowTest extends TestCase
 {
     use RefreshDatabase;
 
-    /** The seeded Birth layout's required fields after "Child Full Name", in order. */
+    /** The starter Birth layout's required fields after "Child Full Name", in order. */
     private const OTHER_BIRTH_FIELDS = ['Date of Birth', 'Sex', 'Place of Birth', 'Father Full Name', 'Mother Full Name'];
 
     public function test_the_account_receives_the_interactive_marker_workspace(): void
     {
-        $this->seed(DocumentTemplateSeeder::class);
+        $this->makeStarterLayouts();
 
-        foreach ([User::factory()->superAdmin()->create(), User::factory()->superAdmin()->create()] as $user) {
+        foreach ([User::factory()->create(), User::factory()->create()] as $user) {
             $this->actingAs($user)
                 ->get(route('documents.workspace', ['type' => DocumentType::Birth->value]))
                 ->assertOk()
@@ -104,11 +103,11 @@ class DocumentUploadWorkflowTest extends TestCase
 
     public function test_scan_workspace_knows_the_layouts_page_shape_for_the_sideways_check(): void
     {
-        $this->seed(DocumentTemplateSeeder::class);
+        $this->makeStarterLayouts();
         $template = DocumentTemplate::activeFor(DocumentType::Birth);
         $template->update(['page_ratio' => 1.47817]);
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->get(route('documents.workspace', ['type' => DocumentType::Birth->value]))
             ->assertOk()
             ->assertSee('pageRatio: 1.47817', escape: false);
@@ -116,7 +115,7 @@ class DocumentUploadWorkflowTest extends TestCase
 
     public function test_scan_workspace_emits_custom_grouping_and_person_box_metadata(): void
     {
-        $this->seed(DocumentTemplateSeeder::class);
+        $this->makeStarterLayouts();
         $template = DocumentTemplate::activeFor(DocumentType::Birth);
         $template->update(['grouping_mode' => 'custom']);
         $template->fields()->delete();
@@ -140,7 +139,7 @@ class DocumentUploadWorkflowTest extends TestCase
             ]);
         }
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->get(route('documents.workspace', ['type' => DocumentType::Birth->value]))
             ->assertOk()
             ->assertSee('groupingMode: "custom"', escape: false)
@@ -156,7 +155,7 @@ class DocumentUploadWorkflowTest extends TestCase
     public function test_submission_rejects_more_than_four_hundred_fifty_fields(): void
     {
         Storage::fake('local');
-        $this->seed(DocumentTemplateSeeder::class);
+        $this->makeStarterLayouts();
         $this->registerTestModel();
 
         $template = DocumentTemplate::activeFor(DocumentType::Birth);
@@ -165,7 +164,7 @@ class DocumentUploadWorkflowTest extends TestCase
             range(1, 451),
         );
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->withHeader('Accept', 'application/json')
             ->post(route('documents.store'), [
                 ...$this->submissionPayload($template, $fields),
@@ -180,10 +179,10 @@ class DocumentUploadWorkflowTest extends TestCase
     public function test_only_explicitly_verified_fields_are_saved(): void
     {
         Storage::fake('local');
-        $this->seed(DocumentTemplateSeeder::class);
+        $this->makeStarterLayouts();
         $this->registerTestModel();
 
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         $template = DocumentTemplate::activeFor(DocumentType::Birth);
 
         $response = $this->actingAs($user)
@@ -214,7 +213,7 @@ class DocumentUploadWorkflowTest extends TestCase
     public function test_submission_snapshots_person_grouping_for_the_archive(): void
     {
         Storage::fake('local');
-        $this->seed(DocumentTemplateSeeder::class);
+        $this->makeStarterLayouts();
         $this->registerTestModel();
 
         $template = DocumentTemplate::activeFor(DocumentType::Birth);
@@ -222,7 +221,7 @@ class DocumentUploadWorkflowTest extends TestCase
         $field['person_group'] = 2;
         $field['person_field_order'] = 3;
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->withHeader('Accept', 'application/json')
             ->post(route('documents.store'), [
                 ...$this->submissionPayload($template, [$field]),
@@ -240,7 +239,7 @@ class DocumentUploadWorkflowTest extends TestCase
     public function test_submission_rejects_a_person_group_past_the_field_limit(): void
     {
         Storage::fake('local');
-        $this->seed(DocumentTemplateSeeder::class);
+        $this->makeStarterLayouts();
         $this->registerTestModel();
 
         $template = DocumentTemplate::activeFor(DocumentType::Birth);
@@ -248,7 +247,7 @@ class DocumentUploadWorkflowTest extends TestCase
         $field['person_group'] = 451;
         $field['person_field_order'] = 0;
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->withHeader('Accept', 'application/json')
             ->post(route('documents.store'), [
                 ...$this->submissionPayload($template, [$field]),
@@ -263,7 +262,7 @@ class DocumentUploadWorkflowTest extends TestCase
     public function test_verified_fields_can_be_submitted_as_one_json_input(): void
     {
         Storage::fake('local');
-        $this->seed(DocumentTemplateSeeder::class);
+        $this->makeStarterLayouts();
         $this->registerTestModel();
 
         $template = DocumentTemplate::activeFor(DocumentType::Birth);
@@ -274,7 +273,7 @@ class DocumentUploadWorkflowTest extends TestCase
         $payload['allow_missing'] = '1';
         unset($payload['fields']);
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->withHeader('Accept', 'application/json')
             ->post(route('documents.store'), $payload)
             ->assertCreated();
@@ -288,11 +287,11 @@ class DocumentUploadWorkflowTest extends TestCase
     public function test_a_document_scanned_again_can_be_saved_again(): void
     {
         Storage::fake('local');
-        $this->seed(DocumentTemplateSeeder::class);
+        $this->makeStarterLayouts();
         $this->registerTestModel();
 
         $template = DocumentTemplate::activeFor(DocumentType::Birth);
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         $payload = [
             ...$this->submissionPayload($template, [$this->verifiedField('Child Full Name', 'Maria Santos')]),
             'allow_missing' => '1',
@@ -310,10 +309,10 @@ class DocumentUploadWorkflowTest extends TestCase
     public function test_unchecked_and_blank_verified_fields_are_rejected_without_saving(): void
     {
         Storage::fake('local');
-        $this->seed(DocumentTemplateSeeder::class);
+        $this->makeStarterLayouts();
         $this->registerTestModel();
 
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         $template = DocumentTemplate::activeFor(DocumentType::Birth);
         $unchecked = $this->verifiedField('Child Full Name', 'Maria Santos');
         $unchecked['verified'] = '0';
@@ -338,10 +337,10 @@ class DocumentUploadWorkflowTest extends TestCase
     public function test_a_template_from_another_document_type_is_rejected(): void
     {
         Storage::fake('local');
-        $this->seed(DocumentTemplateSeeder::class);
+        $this->makeStarterLayouts();
         $this->registerTestModel();
 
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         $deathTemplate = DocumentTemplate::activeFor(DocumentType::Death);
 
         $this->actingAs($user)
@@ -361,9 +360,9 @@ class DocumentUploadWorkflowTest extends TestCase
     public function test_an_unregistered_ocr_model_is_rejected(): void
     {
         Storage::fake('local');
-        $this->seed(DocumentTemplateSeeder::class);
+        $this->makeStarterLayouts();
 
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         $template = DocumentTemplate::activeFor(DocumentType::Birth);
 
         $this->actingAs($user)
@@ -383,12 +382,12 @@ class DocumentUploadWorkflowTest extends TestCase
     public function test_a_tiff_scan_is_refused_with_a_clear_message(): void
     {
         Storage::fake('local');
-        $this->seed(DocumentTemplateSeeder::class);
+        $this->makeStarterLayouts();
         $this->registerTestModel();
 
         $template = DocumentTemplate::activeFor(DocumentType::Birth);
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->withHeader('Accept', 'application/json')
             ->post(route('documents.store'), [
                 ...$this->submissionPayload($template, [
@@ -408,12 +407,12 @@ class DocumentUploadWorkflowTest extends TestCase
     public function test_missing_required_fields_need_confirmation_before_saving(): void
     {
         Storage::fake('local');
-        $this->seed(DocumentTemplateSeeder::class);
+        $this->makeStarterLayouts();
         $this->registerTestModel();
 
         $template = DocumentTemplate::activeFor(DocumentType::Birth);
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->withHeader('Accept', 'application/json')
             ->post(route('documents.store'), $this->submissionPayload($template, [
                 $this->verifiedField('Child Full Name', 'Maria Santos'),
@@ -428,12 +427,12 @@ class DocumentUploadWorkflowTest extends TestCase
     public function test_confirmed_missing_fields_are_saved_and_listed_in_the_audit_log(): void
     {
         Storage::fake('local');
-        $this->seed(DocumentTemplateSeeder::class);
+        $this->makeStarterLayouts();
         $this->registerTestModel();
 
         $template = DocumentTemplate::activeFor(DocumentType::Birth);
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->withHeader('Accept', 'application/json')
             ->post(route('documents.store'), [
                 ...$this->submissionPayload($template, [
@@ -451,7 +450,7 @@ class DocumentUploadWorkflowTest extends TestCase
     public function test_a_complete_submission_is_not_asked_to_confirm(): void
     {
         Storage::fake('local');
-        $this->seed(DocumentTemplateSeeder::class);
+        $this->makeStarterLayouts();
         $this->registerTestModel();
 
         $template = DocumentTemplate::activeFor(DocumentType::Birth);
@@ -462,7 +461,7 @@ class DocumentUploadWorkflowTest extends TestCase
         // Names are compared ignoring case.
         $fields[2]['name'] = 'SEX';
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->withHeader('Accept', 'application/json')
             ->post(route('documents.store'), $this->submissionPayload($template, $fields))
             ->assertCreated();
@@ -474,10 +473,10 @@ class DocumentUploadWorkflowTest extends TestCase
     public function test_a_required_field_read_as_several_lines_is_not_missing(): void
     {
         Storage::fake('local');
-        $this->seed(DocumentTemplateSeeder::class);
+        $this->makeStarterLayouts();
         $this->registerTestModel();
 
-        $account = User::factory()->superAdmin()->create();
+        $account = User::factory()->create();
         $template = DocumentTemplate::activeFor(DocumentType::Birth);
         $page = $this->readPage($template, $account);
         // Detect split the child's name into two written lines, which Verify
@@ -767,7 +766,7 @@ class DocumentUploadWorkflowTest extends TestCase
     {
         Storage::fake('local');
         $this->registerTestModel();
-        $account = User::factory()->superAdmin()->create();
+        $account = User::factory()->create();
         $type = DocumentTypeDefinition::create([
             'key' => 'custom-local-registry',
             'name' => 'Local Registry Form',
@@ -781,7 +780,7 @@ class DocumentUploadWorkflowTest extends TestCase
             'document_type_id' => $type->getKey(),
             'page_ratio' => 210 / 297,
             'is_active' => true,
-            'created_by' => User::factory()->superAdmin()->create()->getKey(),
+            'created_by' => User::factory()->create()->getKey(),
         ]);
         $template->fields()->create([
             'name' => 'Resident Full Name',
@@ -820,9 +819,9 @@ class DocumentUploadWorkflowTest extends TestCase
      */
     private function registerPage(): array
     {
-        $this->seed(DocumentTemplateSeeder::class);
+        $this->makeStarterLayouts();
         $this->registerTestModel();
-        $account = User::factory()->superAdmin()->create();
+        $account = User::factory()->create();
 
         $template = DocumentTemplate::activeFor(DocumentType::Birth);
         $template->fields()->delete();

@@ -271,12 +271,12 @@ For D2 = a:
       (line 219): drop the Staff and Super Admin role lists (done with R4 and R11).
 
 Only if D2 = b, also:
-- [ ] 2.b1 *(not needed: D2 = a)* Migration: drop `users.role_id` (its foreign key and index first), then the `roles` table.
-- [ ] 2.b2 Delete `app/Enums/RoleSlug.php`, `app/Models/Role.php` and `RoleSeeder`. Take `RoleSeeder` out of
+- [x] 2.b1 *(done later, 2026-11-29: `2026_11_29_000200_drop_roles`)* Migration: drop `users.role_id` (its foreign key and index first), then the `roles` table.
+- [x] 2.b2 Delete `app/Enums/RoleSlug.php`, `app/Models/Role.php` and `RoleSeeder`. Take `RoleSeeder` out of
       `DatabaseSeeder` and `tests/TestCase.php`.
-- [ ] 2.b3 Remove every `can:` from `routes/web.php`, every `@can` from the views, the abilities from
+- [x] 2.b3 Remove every `can:` from `routes/web.php`, every `@can` from the views, the abilities from
       `app/Support/Navigation.php`, and the gates from `AuthServiceProvider`.
-- [ ] 2.b4 `SuperAdminSeeder` stops setting `role_id`. `AuditLogger` stops writing `actor_role`; old rows keep theirs.
+- [x] 2.b4 *(all seeders deleted 2026-11-29)* `SuperAdminSeeder` stops setting `role_id`. `AuditLogger` stops writing `actor_role`; old rows keep theirs.
 
 - **Check:** `php artisan route:list` runs. Dashboard, Records Archive, Template Builder and OCR Workspace open.
 

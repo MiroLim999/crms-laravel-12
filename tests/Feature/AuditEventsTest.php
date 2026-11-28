@@ -18,7 +18,7 @@ class AuditEventsTest extends TestCase
 
     public function test_a_failed_sign_in_is_logged_without_the_password(): void
     {
-        User::factory()->superAdmin()->create(['username' => 'clerk']);
+        User::factory()->create(['username' => 'clerk']);
 
         $this->post(route('login.store'), ['username' => 'clerk', 'password' => 'wrong-secret']);
 
@@ -30,7 +30,7 @@ class AuditEventsTest extends TestCase
 
     public function test_the_fifth_failed_sign_in_logs_a_lockout(): void
     {
-        User::factory()->superAdmin()->create(['username' => 'clerk']);
+        User::factory()->create(['username' => 'clerk']);
 
         for ($i = 0; $i < 5; $i++) {
             $this->post(route('login.store'), ['username' => 'clerk', 'password' => 'nope']);
@@ -42,7 +42,7 @@ class AuditEventsTest extends TestCase
 
     public function test_opening_a_record_is_logged(): void
     {
-        $account = User::factory()->superAdmin()->create();
+        $account = User::factory()->create();
         $record = CivilRecord::factory()->create();
 
         $this->actingAs($account)->get(route('records.show', $record))->assertOk();
@@ -54,7 +54,7 @@ class AuditEventsTest extends TestCase
 
     public function test_the_log_page_shows_plain_event_and_target_names(): void
     {
-        $account = User::factory()->superAdmin()->create();
+        $account = User::factory()->create();
         $this->actingAs($account)->post(route('logout'));
 
         $this->actingAs($account)

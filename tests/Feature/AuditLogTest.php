@@ -33,9 +33,9 @@ class AuditLogTest extends TestCase
         $entry->delete();
     }
 
-    public function test_it_records_the_actor_and_their_role(): void
+    public function test_it_records_the_actor(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         $this->actingAs($user);
 
         app(AuditLogger::class)->log('user.created', $user, description: 'Provisioned an account.');
@@ -44,13 +44,14 @@ class AuditLogTest extends TestCase
 
         $this->assertSame($user->getKey(), $entry->user_id);
         $this->assertSame($user->name, $entry->actor_name);
-        $this->assertSame('super_admin', $entry->actor_role);
+        // There are no roles: new entries leave the old role column empty.
+        $this->assertNull($entry->actor_role);
         $this->assertSame(User::class, $entry->auditable_type);
     }
 
     public function test_it_redacts_secrets(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         $this->actingAs($user);
 
         app(AuditLogger::class)->log('user.updated', $user, old: [
@@ -75,7 +76,7 @@ class AuditLogTest extends TestCase
 
     public function test_save_and_log_records_only_what_moved(): void
     {
-        $user = User::factory()->superAdmin()->create(['name' => 'Original Name']);
+        $user = User::factory()->create(['name' => 'Original Name']);
         $this->actingAs($user);
 
         // Still dirty: Eloquent re-syncs originals on save, so the diff has to be
@@ -92,7 +93,7 @@ class AuditLogTest extends TestCase
 
     public function test_save_and_log_ignores_untouched_attributes(): void
     {
-        $user = User::factory()->superAdmin()->create(['name' => 'Same Name']);
+        $user = User::factory()->create(['name' => 'Same Name']);
         $this->actingAs($user);
 
         $user->username = 'changed';
@@ -106,7 +107,7 @@ class AuditLogTest extends TestCase
 
     public function test_the_actor_survives_deletion_of_their_account(): void
     {
-        $user = User::factory()->superAdmin()->create(['name' => 'Departed Encoder']);
+        $user = User::factory()->create(['name' => 'Departed Encoder']);
         $this->actingAs($user);
 
         app(AuditLogger::class)->log('record.submitted', description: 'Submitted a record.');
@@ -116,6 +117,6 @@ class AuditLogTest extends TestCase
 
         $this->assertNull($entry->user_id);
         $this->assertSame('Departed Encoder', $entry->actor_name);
-        $this->assertSame('super_admin', $entry->actor_role);
+        $this->assertNull($entry->actor_role);
     }
 }

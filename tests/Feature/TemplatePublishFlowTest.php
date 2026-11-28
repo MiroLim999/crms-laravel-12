@@ -29,7 +29,7 @@ class TemplatePublishFlowTest extends TestCase
     {
         parent::setUp();
         Storage::fake('local');
-        $this->admin = User::factory()->superAdmin()->create();
+        $this->admin = User::factory()->create();
     }
 
     /** @param  array<string, mixed>  $overrides */
@@ -433,7 +433,7 @@ class TemplatePublishFlowTest extends TestCase
         $this->assertTrue($second->refresh()->is_active);
         $this->assertSame(1, DocumentTemplate::where('document_type_id', $second->document_type_id)->where('is_active', true)->count());
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->get(route('documents.workspace', ['type' => 'birth']))
             ->assertOk()
             ->assertSee('templateId: '.$second->getKey().',', escape: false)

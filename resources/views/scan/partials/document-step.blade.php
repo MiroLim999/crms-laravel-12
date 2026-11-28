@@ -76,11 +76,7 @@
                 <i class="icon-base bx bx-lock-alt" aria-hidden="true"></i>
                 <div>
                     <strong>Upload is locked: no OCR model is active.</strong>
-                    @can('ocr.manage')
-                        Activate one in <a href="{{ route('ocr.index') }}" class="alert-link">OCR Workspace</a> before scanning.
-                    @else
-                        Ask an administrator to activate one before scanning.
-                    @endcan
+                    Activate one in <a href="{{ route('ocr.index') }}" class="alert-link">OCR Workspace</a> before scanning.
                 </div>
             </div>
         @endif
@@ -170,7 +166,6 @@
                             <div class="document-type-select__empty d-none" data-document-type-empty>No matching document type.</div>
                         </div>
 
-                        @can('templates.manage')
                             @if ($hasUnavailable || $documentTypes->isEmpty())
                                 <div class="dropdown-divider"></div>
                                 <a href="{{ route('templates.index') }}" class="dropdown-item document-type-select__manage">
@@ -178,7 +173,6 @@
                                     Manage templates
                                 </a>
                             @endif
-                        @endcan
                     </div>
                 </div>
             </div>

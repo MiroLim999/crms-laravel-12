@@ -38,7 +38,7 @@ class MultiPageSourceTest extends TestCase
         Storage::fake('local');
         OcrModel::create(['key' => 'test-model', 'label' => 'Test model']);
 
-        $this->actingAs(User::factory()->superAdmin()->create())->post(route('templates.store'), [
+        $this->actingAs(User::factory()->create())->post(route('templates.store'), [
             'name' => 'Death register',
             'doc_type' => DocumentType::Death->value,
             'page_ratio' => 11 / 8.5,
@@ -52,7 +52,7 @@ class MultiPageSourceTest extends TestCase
         ])->assertSessionHasNoErrors();
 
         $this->template = DocumentTemplate::firstOrFail();
-        $this->account = User::factory()->superAdmin()->create();
+        $this->account = User::factory()->create();
     }
 
     /** @param  array<string, mixed>  $source */

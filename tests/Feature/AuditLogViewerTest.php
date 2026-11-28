@@ -19,17 +19,17 @@ class AuditLogViewerTest extends TestCase
 
     public function test_admin_and_super_admin_may_view_it(): void
     {
-        foreach ([User::factory()->superAdmin()->create(), User::factory()->superAdmin()->create()] as $user) {
+        foreach ([User::factory()->create(), User::factory()->create()] as $user) {
             $this->actingAs($user)->get(route('audit.index'))->assertOk();
         }
     }
 
     public function test_it_paginates(): void
     {
-        $actor = User::factory()->superAdmin()->create();
+        $actor = User::factory()->create();
         $this->entries($actor, 15);
 
-        $first = $this->actingAs(User::factory()->superAdmin()->create())
+        $first = $this->actingAs(User::factory()->create())
             ->get(route('audit.index'))
             ->assertOk()
             ->viewData('entries');
@@ -38,7 +38,7 @@ class AuditLogViewerTest extends TestCase
         $this->assertCount(10, $first->items());
         $this->assertTrue($first->hasMorePages());
 
-        $second = $this->actingAs(User::factory()->superAdmin()->create())
+        $second = $this->actingAs(User::factory()->create())
             ->get(route('audit.index', ['page' => 2]))
             ->assertOk()
             ->viewData('entries');
@@ -48,9 +48,9 @@ class AuditLogViewerTest extends TestCase
 
     public function test_it_filters_by_action_and_free_text(): void
     {
-        $account = User::factory()->superAdmin()->create(['name' => 'Nina Encoder']);
-        $other = User::factory()->superAdmin()->create(['name' => 'Otto Encoder']);
-        $admin = User::factory()->superAdmin()->create();
+        $account = User::factory()->create(['name' => 'Nina Encoder']);
+        $other = User::factory()->create(['name' => 'Otto Encoder']);
+        $admin = User::factory()->create();
 
         $this->actingAs($account);
         app(AuditLogger::class)->log('record.submitted', description: 'Submitted a birth certificate.');
@@ -81,7 +81,7 @@ class AuditLogViewerTest extends TestCase
 
     public function test_before_and_after_values_are_shown(): void
     {
-        $account = User::factory()->superAdmin()->create();
+        $account = User::factory()->create();
         $this->actingAs($account);
 
         app(AuditLogger::class)->log(
@@ -91,7 +91,7 @@ class AuditLogViewerTest extends TestCase
             new: ['name' => 'After Name'],
         );
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->get(route('audit.index'))
             ->assertOk()
             ->assertSee('Before Name')
@@ -105,7 +105,7 @@ class AuditLogViewerTest extends TestCase
         app(AuditLogger::class)->log('record.submitted', description: 'Submitted overnight.');
         $this->travelBack();
 
-        $admin = User::factory()->superAdmin()->create();
+        $admin = User::factory()->create();
         $listed = fn ($entries) => $entries->pluck('description')->contains('Submitted overnight.');
 
         $this->actingAs($admin)

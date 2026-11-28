@@ -43,7 +43,7 @@ class TemplateBuilderGridChecksTest extends TestCase
 
     public function test_a_ledger_whose_row_lines_sit_in_its_columns_is_saved(): void
     {
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->post(route('templates.store'), $this->ledger())
             ->assertSessionHasNoErrors();
 
@@ -53,7 +53,7 @@ class TemplateBuilderGridChecksTest extends TestCase
     public function test_row_lines_moved_away_from_their_columns_are_refused(): void
     {
         // The columns cover 0.2-0.8; these rows start two rows below them.
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->post(route('templates.store'), $this->ledger([
                 'ruled_ys_json' => json_encode([0.5, 0.6, 0.7, 0.8, 0.9, 0.99], JSON_THROW_ON_ERROR),
             ]))
@@ -64,7 +64,7 @@ class TemplateBuilderGridChecksTest extends TestCase
 
     public function test_row_lines_almost_on_top_of_each_other_are_refused(): void
     {
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->post(route('templates.store'), $this->ledger([
                 'ruled_ys_json' => json_encode([0.2, 0.35, 0.3505, 0.5, 0.8], JSON_THROW_ON_ERROR),
             ]))
@@ -73,7 +73,7 @@ class TemplateBuilderGridChecksTest extends TestCase
 
     public function test_a_tilted_field_whose_corner_leaves_the_page_is_refused(): void
     {
-        $admin = User::factory()->superAdmin()->create();
+        $admin = User::factory()->create();
         $field = ['name' => 'Remarks', 'x' => 0.3, 'y' => 0.0, 'width' => 0.3, 'height' => 0.1];
 
         // Upright, the box touches the top edge: fine.
@@ -95,7 +95,7 @@ class TemplateBuilderGridChecksTest extends TestCase
 
     public function test_a_tilted_column_past_the_edge_is_refused(): void
     {
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->post(route('templates.store'), $this->ledger([
                 'columns_json' => json_encode([
                     ['name' => 'Entry', 'box' => [0.0, 0.2, 0.05, 0.6], 'angle' => 5],
@@ -107,7 +107,7 @@ class TemplateBuilderGridChecksTest extends TestCase
 
     public function test_field_names_share_the_column_name_limit(): void
     {
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->post(route('templates.store'), $this->ledger([
                 'fields_json' => json_encode([[
                     'name' => str_repeat('n', 121), 'x' => 0.1, 'y' => 0.05, 'width' => 0.2, 'height' => 0.05,
@@ -131,7 +131,7 @@ class TemplateBuilderGridChecksTest extends TestCase
             }
         });
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->post(route('templates.detect-grid'), ['image' => UploadedFile::fake()->image('sample.png', 400, 300)])
             ->assertOk()
             ->assertJsonPath('lines.horizontal', [0.1, 0.2, 0.3])

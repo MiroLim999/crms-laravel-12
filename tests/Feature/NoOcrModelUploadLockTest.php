@@ -4,7 +4,6 @@ namespace Tests\Feature;
 
 use App\Models\OcrModel;
 use App\Models\User;
-use Database\Seeders\DocumentTemplateSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -18,9 +17,9 @@ class NoOcrModelUploadLockTest extends TestCase
 
     public function test_upload_is_locked_when_no_model_is_active(): void
     {
-        $this->seed(DocumentTemplateSeeder::class);
+        $this->makeStarterLayouts();
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->get(route('documents.workspace', ['type' => 'birth']))
             ->assertOk()
             ->assertSee('Upload is locked: no OCR model is active.')
@@ -31,10 +30,10 @@ class NoOcrModelUploadLockTest extends TestCase
 
     public function test_upload_is_open_when_a_model_is_active(): void
     {
-        $this->seed(DocumentTemplateSeeder::class);
+        $this->makeStarterLayouts();
         OcrModel::create(['key' => 'trocr-base', 'label' => 'TrOCR base', 'is_active' => true]);
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->get(route('documents.workspace', ['type' => 'birth']))
             ->assertOk()
             ->assertDontSee('Upload is locked')

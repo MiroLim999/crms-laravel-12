@@ -87,7 +87,7 @@ class RecordCsvExportTest extends TestCase
 
     public function test_edits_after_saving_are_in_the_file(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         $record = $this->record($user);
         $field = $this->field($record, 1, 1, 'Name', 'Mana Santos', column: 'Name');
 

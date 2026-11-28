@@ -32,7 +32,7 @@ class PasswordRecoveryTest extends TestCase
 
     public function test_the_new_password_is_asked_only_after_the_code_is_accepted(): void
     {
-        $user = User::factory()->superAdmin()->create(['password' => 'password']);
+        $user = User::factory()->create(['password' => 'password']);
         $codes = $user->generateRecoveryCodes();
 
         // Step 1 shows no password fields.
@@ -68,7 +68,7 @@ class PasswordRecoveryTest extends TestCase
 
     public function test_step_two_needs_step_one_and_closes_after_ten_minutes(): void
     {
-        $user = User::factory()->superAdmin()->create(['password' => 'password']);
+        $user = User::factory()->create(['password' => 'password']);
         $codes = $user->generateRecoveryCodes();
 
         $this->post(route('password.recover.reset'), ['password' => 'newpass123', 'password_confirmation' => 'newpass123'])
@@ -88,7 +88,7 @@ class PasswordRecoveryTest extends TestCase
 
     public function test_use_another_code_goes_back_to_step_one(): void
     {
-        $user = User::factory()->superAdmin()->create(['password' => 'password']);
+        $user = User::factory()->create(['password' => 'password']);
         $codes = $user->generateRecoveryCodes();
 
         $this->post(route('password.recover.store'), ['username' => $user->username, 'code' => $codes[0]]);
@@ -107,7 +107,7 @@ class PasswordRecoveryTest extends TestCase
 
     public function test_settings_make_ten_long_codes_shown_once_and_stored_hashed(): void
     {
-        $user = User::factory()->superAdmin()->create(['password' => 'password']);
+        $user = User::factory()->create(['password' => 'password']);
 
         $response = $this->actingAs($user)
             ->from(route('settings.edit'))
@@ -130,7 +130,7 @@ class PasswordRecoveryTest extends TestCase
 
     public function test_making_codes_needs_the_current_password(): void
     {
-        $user = User::factory()->superAdmin()->create(['password' => 'password']);
+        $user = User::factory()->create(['password' => 'password']);
 
         $this->actingAs($user)
             ->from(route('settings.edit'))
@@ -142,7 +142,7 @@ class PasswordRecoveryTest extends TestCase
 
     public function test_a_code_sets_a_new_password_and_works_only_once(): void
     {
-        $user = User::factory()->superAdmin()->create(['password' => 'password']);
+        $user = User::factory()->create(['password' => 'password']);
         $codes = $user->generateRecoveryCodes();
 
         $this->recover($user->username, $codes[3])
@@ -178,7 +178,7 @@ class PasswordRecoveryTest extends TestCase
 
     public function test_a_wrong_code_or_username_is_refused_the_same_way(): void
     {
-        $user = User::factory()->superAdmin()->create(['password' => 'password']);
+        $user = User::factory()->create(['password' => 'password']);
         $codes = $user->generateRecoveryCodes();
         $wrong = '0000000000';
         while (in_array($wrong, $codes, true)) {
@@ -194,7 +194,7 @@ class PasswordRecoveryTest extends TestCase
 
     public function test_new_codes_replace_the_old_ones(): void
     {
-        $user = User::factory()->superAdmin()->create(['password' => 'password']);
+        $user = User::factory()->create(['password' => 'password']);
         $old = $user->generateRecoveryCodes();
         $new = $user->generateRecoveryCodes();
         $stale = collect($old)->first(fn ($code) => ! in_array($code, $new, true));
@@ -205,7 +205,7 @@ class PasswordRecoveryTest extends TestCase
 
     public function test_guessing_is_stopped_after_five_wrong_codes(): void
     {
-        $user = User::factory()->superAdmin()->create(['password' => 'password']);
+        $user = User::factory()->create(['password' => 'password']);
         $codes = $user->generateRecoveryCodes();
         $wrong = collect(range(0, 20))
             ->map(fn ($n) => str_pad((string) $n, 6, '0', STR_PAD_LEFT))
@@ -225,7 +225,7 @@ class PasswordRecoveryTest extends TestCase
 
     public function test_look_alike_letters_are_read_as_digits(): void
     {
-        $user = User::factory()->superAdmin()->create(['password' => 'password']);
+        $user = User::factory()->create(['password' => 'password']);
         $codes = $user->generateRecoveryCodes();
         $withZeroOrOne = collect($codes)->first(fn ($code) => strpbrk($code, '01') !== false);
         if ($withZeroOrOne === null) {
@@ -239,7 +239,7 @@ class PasswordRecoveryTest extends TestCase
 
     public function test_old_six_digit_codes_still_work_until_a_new_set_is_made(): void
     {
-        $user = User::factory()->superAdmin()->create(['password' => 'password']);
+        $user = User::factory()->create(['password' => 'password']);
         // A set made before the codes grew: plain keyed hashes of 6 digits.
         $old = ['123456', '654321'];
         $user->forceFill([

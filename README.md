@@ -60,7 +60,7 @@ Check that this file exists: `ml/models/trocr-finetuned-final/config.json` (if t
 
 ```bash
 sh docker-start.sh
-docker compose run --rm migrate --seed
+docker compose run --rm migrate
 docker compose restart
 ```
 
@@ -68,7 +68,7 @@ docker compose restart
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\docker-start.ps1
-docker compose run --rm migrate --seed
+docker compose run --rm migrate
 docker compose restart
 ```
 
@@ -117,7 +117,10 @@ Signing out happens by itself after **30 minutes** without a click (`SESSION_LIF
 - **Your details**: your name and username. They can be changed **once**; after that they are locked
   (`php artisan crms:unlock-details` on the CRMS computer allows one more change).
 
-Running `php artisan db:seed` never makes or changes an account.
+CRMS has no seeders: nothing ever makes an account, a default password or a scanning layout for you.
+
+**Before the first scan**, build the scanning layouts (Book of Birth, Book of Death, Book of Marriage) in the
+template builder: a new install starts with none.
 
 ### Forgot the password?
 
@@ -183,7 +186,7 @@ pip install uv
 .\ml\setup_kraken.ps1
 copy .env.example .env
 php artisan key:generate
-php artisan migrate --seed
+php artisan migrate
 .\serve.ps1
 ```
 

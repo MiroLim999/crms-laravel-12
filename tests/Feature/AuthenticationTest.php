@@ -36,7 +36,7 @@ class AuthenticationTest extends TestCase
 
     public function test_users_can_sign_in(): void
     {
-        $user = User::factory()->superAdmin()->create(['password' => 'password']);
+        $user = User::factory()->create(['password' => 'password']);
 
         // Step 1: the right password is not enough on its own.
         $this->post(route('login.store'), [
@@ -56,7 +56,7 @@ class AuthenticationTest extends TestCase
 
     public function test_the_username_is_not_case_sensitive(): void
     {
-        User::factory()->superAdmin()->create(['username' => 'registrar', 'password' => 'password']);
+        User::factory()->create(['username' => 'registrar', 'password' => 'password']);
 
         $this->post(route('login.store'), ['username' => '  Registrar ', 'password' => 'password'])
             ->assertRedirect(route('two-factor.challenge'));
@@ -64,7 +64,7 @@ class AuthenticationTest extends TestCase
 
     public function test_authenticated_layout_has_responsive_navigation_controls(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
 
         $this->actingAs($user)
             ->get(route('dashboard'))
@@ -78,7 +78,7 @@ class AuthenticationTest extends TestCase
 
     public function test_sign_in_is_audit_logged(): void
     {
-        $user = User::factory()->superAdmin()->create(['password' => 'password']);
+        $user = User::factory()->create(['password' => 'password']);
 
         $this->signInWithCode($user);
 
@@ -90,7 +90,7 @@ class AuthenticationTest extends TestCase
 
     public function test_users_cannot_sign_in_with_a_bad_password(): void
     {
-        $user = User::factory()->superAdmin()->create(['password' => 'password']);
+        $user = User::factory()->create(['password' => 'password']);
 
         $this->from(route('login'))->post(route('login.store'), [
             'username' => $user->username,
@@ -110,7 +110,7 @@ class AuthenticationTest extends TestCase
 
     public function test_an_unknown_username_is_named_as_the_wrong_one(): void
     {
-        User::factory()->superAdmin()->create(['username' => 'clerk', 'password' => 'password']);
+        User::factory()->create(['username' => 'clerk', 'password' => 'password']);
 
         $this->from(route('login'))->post(route('login.store'), [
             'username' => 'clark',
@@ -124,7 +124,7 @@ class AuthenticationTest extends TestCase
 
     public function test_users_can_sign_out(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
 
         $this->actingAs($user)
             ->post(route('logout'))
@@ -135,7 +135,7 @@ class AuthenticationTest extends TestCase
 
     public function test_sign_in_is_rate_limited(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
 
         for ($i = 0; $i < 5; $i++) {
             $this->post(route('login.store'), [
@@ -157,7 +157,7 @@ class AuthenticationTest extends TestCase
 
     public function test_a_new_username_each_time_cannot_fill_the_audit_log(): void
     {
-        $user = User::factory()->superAdmin()->create(['password' => 'password']);
+        $user = User::factory()->create(['password' => 'password']);
 
         // A script trying a different username every time, from one address.
         for ($i = 0; $i < 40; $i++) {
@@ -182,7 +182,7 @@ class AuthenticationTest extends TestCase
 
     public function test_a_temporary_password_locks_the_user_to_the_change_screen(): void
     {
-        $user = User::factory()->superAdmin()->withTemporaryPassword()->create();
+        $user = User::factory()->withTemporaryPassword()->create();
 
         foreach (['dashboard', 'records.index', 'documents.create', 'settings.edit'] as $route) {
             $this->actingAs($user)
@@ -195,7 +195,7 @@ class AuthenticationTest extends TestCase
 
     public function test_changing_the_temporary_password_releases_the_lock(): void
     {
-        $user = User::factory()->superAdmin()->withTemporaryPassword()->create([
+        $user = User::factory()->withTemporaryPassword()->create([
             'password' => 'temp-password',
         ]);
 
@@ -215,7 +215,7 @@ class AuthenticationTest extends TestCase
 
     public function test_the_temporary_password_cannot_be_reused(): void
     {
-        $user = User::factory()->superAdmin()->withTemporaryPassword()->create([
+        $user = User::factory()->withTemporaryPassword()->create([
             'password' => 'TempPass123',
         ]);
 
@@ -230,7 +230,7 @@ class AuthenticationTest extends TestCase
 
     public function test_logout_is_reachable_while_a_password_change_is_pending(): void
     {
-        $user = User::factory()->superAdmin()->withTemporaryPassword()->create();
+        $user = User::factory()->withTemporaryPassword()->create();
 
         $this->actingAs($user)
             ->post(route('logout'))
@@ -241,7 +241,7 @@ class AuthenticationTest extends TestCase
 
     public function test_any_role_can_change_their_own_password(): void
     {
-        $user = User::factory()->superAdmin()->create(['password' => 'password']);
+        $user = User::factory()->create(['password' => 'password']);
 
         $this->actingAs($user)->put(route('settings.password.update'), [
             'current_password' => 'password',
@@ -254,7 +254,7 @@ class AuthenticationTest extends TestCase
 
     public function test_password_change_requires_the_current_password(): void
     {
-        $user = User::factory()->superAdmin()->create(['password' => 'password']);
+        $user = User::factory()->create(['password' => 'password']);
 
         $this->actingAs($user)->put(route('settings.password.update'), [
             'current_password' => 'not-my-password',
@@ -265,7 +265,7 @@ class AuthenticationTest extends TestCase
 
     public function test_audit_entries_never_store_raw_passwords(): void
     {
-        $user = User::factory()->superAdmin()->create(['password' => 'password']);
+        $user = User::factory()->create(['password' => 'password']);
 
         $this->signInWithCode($user);
 

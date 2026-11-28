@@ -25,7 +25,7 @@ class AuditLogDatabaseLockTest extends TestCase
             $this->markTestSkipped('The triggers exist on MySQL only.');
         }
 
-        $this->actingAs(User::factory()->superAdmin()->create());
+        $this->actingAs(User::factory()->create());
         app(AuditLogger::class)->log('record.submitted', description: 'Original entry.');
     }
 
@@ -55,7 +55,7 @@ class AuditLogDatabaseLockTest extends TestCase
 
     public function test_deleting_a_user_keeps_their_entries(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         $this->actingAs($user);
         app(AuditLogger::class)->log('auth.login', $user, description: 'Signed in.');
 

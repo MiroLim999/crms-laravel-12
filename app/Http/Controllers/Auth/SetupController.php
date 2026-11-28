@@ -2,16 +2,14 @@
 
 namespace App\Http\Controllers\Auth;
 
-use App\Enums\RoleSlug;
 use App\Http\Controllers\Controller;
-use App\Models\DocumentTemplate;
-use App\Models\Role;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Support\FirstRunSetup;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rules\Password;
 use Illuminate\View\View;
@@ -67,33 +65,20 @@ class SetupController extends Controller
             'password' => ['required', 'confirmed', Password::min(8)->letters()->numbers()],
         ], User::USERNAME_MESSAGES);
 
-        $user = DB::transaction(function () use ($validated): ?User {
-            $role = Role::firstOrCreate(
-                ['slug' => RoleSlug::SuperAdmin->value],
-                ['name' => RoleSlug::SuperAdmin->label(), 'description' => RoleSlug::SuperAdmin->description()],
-            );
-            // Two setup forms sent at once: the second waits here, then finds the account.
-            Role::whereKey($role->getKey())->lockForUpdate()->first();
-
-            // A locking read: it sees what is committed now, not the snapshot the
-            // transaction's first read (firstOrCreate) took before the wait.
-            if (User::query()->lockForUpdate()->exists()) {
+        // Two setup forms sent at once: the second waits for the first to finish,
+        // then finds the account and makes none.
+        $user = Cache::lock('crms-setup', 30)->block(15, fn (): ?User => DB::transaction(function () use ($validated): ?User {
+            if (User::query()->exists()) {
                 return null;
             }
 
-            $user = User::create([
+            return User::create([
                 'name' => trim($validated['name']),
                 'username' => User::normalizeUsername($validated['username']),
                 'password' => $validated['password'],
-                'role_id' => $role->getKey(),
                 'must_change_password' => false,
             ]);
-
-            // The starter layouts were seeded before any account existed.
-            DocumentTemplate::whereNull('created_by')->update(['created_by' => $user->getKey()]);
-
-            return $user;
-        });
+        }));
 
         if ($user === null) {
             return redirect()->route('login')->with('info', 'CRMS is already set up. Sign in.');

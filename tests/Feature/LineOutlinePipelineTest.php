@@ -17,7 +17,6 @@ use App\Services\Lines\LineMarkersException;
 use App\Services\Lines\PageLineReader;
 use App\Services\Ocr\OcrServiceException;
 use Closure;
-use Database\Seeders\DocumentTemplateSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Http\Client\Request as HttpRequest;
@@ -48,7 +47,7 @@ class LineOutlinePipelineTest extends TestCase
         parent::setUp();
 
         Storage::fake('local');
-        $this->seed(DocumentTemplateSeeder::class);
+        $this->makeStarterLayouts();
         OcrModel::create(['key' => 'test-model', 'label' => 'Test model']);
 
         $this->ocrCalls = [];
@@ -72,7 +71,7 @@ class LineOutlinePipelineTest extends TestCase
     public function test_finishing_align_stores_the_page_and_queues_line_detection(): void
     {
         Queue::fake();
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         $template = $this->ledgerTemplate();
 
         $response = $this->actingAs($user)
@@ -103,7 +102,7 @@ class LineOutlinePipelineTest extends TestCase
             ['name' => 'Page', 'box' => [0.6, 0.8, 0.1, 0.05], 'angle' => 0],
         ];
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->withHeader('Accept', 'application/json')
             ->post(route('documents.pages.store'), [
                 'document_template_id' => $this->ledgerTemplate()->getKey(),
@@ -126,7 +125,7 @@ class LineOutlinePipelineTest extends TestCase
             ['name' => 'Remarks', 'box' => [0.1, 0.8, 0.3, 0.05], 'person_group' => 451, 'person_field_order' => 0],
         ];
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->withHeader('Accept', 'application/json')
             ->post(route('documents.pages.store'), [
                 'document_template_id' => $this->ledgerTemplate()->getKey(),
@@ -219,7 +218,7 @@ class LineOutlinePipelineTest extends TestCase
         // No scan yet: the defaults.
         $this->assertSame(['find' => 20.0, 'read' => 5.0, 'detect' => 20.0], PageRun::typicalSeconds());
 
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         $run = fn (string $mode, string $outcome, ?int $ms, ?int $readMs = null) => PageRun::create([
             'user_id' => $user->getKey(), 'mode' => $mode, 'outcome' => $outcome,
             'duration_ms' => $ms, 'read_ms' => $readMs,
@@ -333,7 +332,7 @@ class LineOutlinePipelineTest extends TestCase
     public function test_a_page_queued_again_without_its_file_gets_its_own_copy_of_the_original(): void
     {
         Queue::fake();
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         $template = $this->ledgerTemplate();
         $disk = Storage::disk('local');
         $upload = fn (array $extra) => $this->actingAs($user)
@@ -372,7 +371,7 @@ class LineOutlinePipelineTest extends TestCase
         $this->assertSame($before, DocumentPage::count());
 
         // Another account's page is never copied from.
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->withHeader('Accept', 'application/json')
             ->post(route('documents.pages.store'), [
                 'document_template_id' => $template->getKey(),
@@ -467,7 +466,7 @@ class LineOutlinePipelineTest extends TestCase
             ->assertStatus(409);
 
         $detected = $this->detectedPage();
-        $this->actingAs(User::factory()->superAdmin()->create())->withHeader('Accept', 'application/json')
+        $this->actingAs(User::factory()->create())->withHeader('Accept', 'application/json')
             ->post(route('documents.pages.queue', $detected), $scan())
             ->assertNotFound();
         $this->actingAs($detected->creator)->withHeader('Accept', 'application/json')
@@ -484,7 +483,7 @@ class LineOutlinePipelineTest extends TestCase
             ->postJson(route('documents.pages.cancel', $page))
             ->assertOk()
             ->assertJsonPath('status', DocumentPage::STATUS_READY);
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->postJson(route('documents.pages.cancel', $page))
             ->assertNotFound();
     }
@@ -494,7 +493,7 @@ class LineOutlinePipelineTest extends TestCase
         Queue::fake();
         $this->app->instance(LineMarkers::class, $this->stubMarkers());
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->withHeader('Accept', 'application/json')
             ->post(route('documents.pages.snap'), [
                 'page' => UploadedFile::fake()->image('page.png', 800, 600),
@@ -511,7 +510,7 @@ class LineOutlinePipelineTest extends TestCase
         $this->assertSame(0, DocumentPage::count());
         Queue::assertNothingPushed();
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->postJson(route('documents.pages.snap'), ['geometry_json' => json_encode($this->geometry())])
             ->assertUnprocessable()
             ->assertJsonValidationErrors('page');
@@ -521,7 +520,7 @@ class LineOutlinePipelineTest extends TestCase
     {
         Queue::fake();
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->withHeader('Accept', 'application/json')
             ->post(route('documents.pages.store'), [
                 'document_template_id' => $this->ledgerTemplate()->getKey(),
@@ -537,7 +536,7 @@ class LineOutlinePipelineTest extends TestCase
     public function test_row_lines_set_by_hand_are_marked_so_detect_keeps_them(): void
     {
         Queue::fake();
-        $account = User::factory()->superAdmin()->create();
+        $account = User::factory()->create();
         $send = fn (array $geometry) => $this->actingAs($account)
             ->withHeader('Accept', 'application/json')
             ->post(route('documents.pages.store'), [
@@ -621,7 +620,7 @@ class LineOutlinePipelineTest extends TestCase
             ->get(route('documents.pages.image', $page))
             ->assertOk()
             ->assertHeader('Content-Type', 'image/png');
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->get(route('documents.pages.image', $page))
             ->assertNotFound();
     }
@@ -659,7 +658,7 @@ class LineOutlinePipelineTest extends TestCase
         $geometry = $this->geometry();
         $geometry['ruled_ys'] = [];
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->withHeader('Accept', 'application/json')
             ->post(route('documents.pages.store'), [
                 'document_template_id' => $this->ledgerTemplate()->getKey(),
@@ -783,7 +782,7 @@ class LineOutlinePipelineTest extends TestCase
     {
         $page = $this->processedPage();
         $line = $page->lines->first();
-        $stranger = User::factory()->superAdmin()->create();
+        $stranger = User::factory()->create();
 
         $this->actingAs($stranger)->getJson(route('documents.pages.show', $page))->assertNotFound();
         $this->actingAs($stranger)
@@ -960,7 +959,7 @@ class LineOutlinePipelineTest extends TestCase
             ->assertJsonPath('line.text', $name->ocr_text);
 
         // Someone else's page, or a page still being outlined, is refused.
-        $this->actingAs(User::factory()->superAdmin()->create())->postJson($route, ['needed' => true])->assertNotFound();
+        $this->actingAs(User::factory()->create())->postJson($route, ['needed' => true])->assertNotFound();
         $page->forceFill(['status' => DocumentPage::STATUS_DETECTED])->save();
         $this->actingAs($page->creator)->postJson($route, ['needed' => true])->assertStatus(409);
         $this->assertSame([], $name->fresh()->flags);
@@ -1128,7 +1127,7 @@ class LineOutlinePipelineTest extends TestCase
         $page = $this->processedPage();
         $line = $page->lines->first();
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->withHeader('Accept', 'application/json')
             ->post(route('documents.store'), [
                 'doc_type' => DocumentType::Birth->value,
@@ -1291,7 +1290,7 @@ class LineOutlinePipelineTest extends TestCase
 
     public function test_scan_all_can_ask_whether_the_ocr_service_is_up(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         Http::swap(new HttpFactory);
         Http::fake(['*/health' => Http::failedConnection()]);
         $this->actingAs($user)->getJson(route('documents.ocr-status'))
@@ -1310,7 +1309,7 @@ class LineOutlinePipelineTest extends TestCase
 
     public function test_workspace_offers_ledger_columns_as_markers_and_legacy_rectangles_unchanged(): void
     {
-        $account = User::factory()->superAdmin()->create();
+        $account = User::factory()->create();
         $legacy = DocumentTemplate::activeFor(DocumentType::Birth);
         $legacyBoxes = $legacy->fields->map->toBox()->values()->all();
 
@@ -1637,7 +1636,7 @@ class LineOutlinePipelineTest extends TestCase
             ->assertJsonValidationErrors('geometry.ruled_ys');
 
         // Another user's unsubmitted page does not exist for them.
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->withHeader('Accept', 'application/json')
             ->putJson(route('documents.pages.reoutline', $page), [
                 'geometry_json' => json_encode($this->geometry(), JSON_THROW_ON_ERROR),
@@ -1848,7 +1847,7 @@ class LineOutlinePipelineTest extends TestCase
             ->assertJsonValidationErrors(['column_index', 'row']);
 
         // Not another user's page.
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->patchJson(route('documents.pages.lines.place', ['page' => $page, 'line' => $between]), [
                 'column_index' => 0,
                 'row' => 2,
@@ -1921,7 +1920,7 @@ class LineOutlinePipelineTest extends TestCase
         $this->actingAs($page->creator)
             ->patchJson(route('documents.pages.rows', $page), ['moves' => [['from' => 1, 'to' => 2], ['from' => 1, 'to' => 3]]])
             ->assertUnprocessable();
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->patchJson(route('documents.pages.rows', $page), ['moves' => [['from' => 1, 'to' => 2]]])
             ->assertNotFound();
     }
@@ -2107,7 +2106,7 @@ class LineOutlinePipelineTest extends TestCase
             ->assertStatus(409);
         $page->forceFill(['status' => DocumentPage::STATUS_READY])->save();
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->postJson(route('documents.pages.lines.store', $page), [
                 'polygon' => [[10, 10], [50, 10], [50, 30]],
             ])
@@ -2126,7 +2125,7 @@ class LineOutlinePipelineTest extends TestCase
             ->assertNotFound();
 
         // Another user's unsubmitted page does not exist for them.
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->deleteJson(route('documents.pages.lines.destroy', ['page' => $page, 'line' => $line]))
             ->assertNotFound();
 
@@ -2201,7 +2200,7 @@ class LineOutlinePipelineTest extends TestCase
         $template = $this->ledgerTemplate();
         $page = DocumentPage::create([
             'document_template_id' => $template->getKey(),
-            'created_by' => User::factory()->superAdmin()->create()->getKey(),
+            'created_by' => User::factory()->create()->getKey(),
             'status' => DocumentPage::STATUS_QUEUED,
             'image_path' => '',
             'width' => 800,

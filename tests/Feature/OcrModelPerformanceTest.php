@@ -94,7 +94,7 @@ class OcrModelPerformanceTest extends TestCase
     public function test_submitted_scan_results_are_never_used_as_benchmark_data(): void
     {
         OcrModel::create(['key' => 'scanned-model', 'label' => 'Scanned model']);
-        $account = User::factory()->superAdmin()->create();
+        $account = User::factory()->create();
         $record = CivilRecord::factory()->submitted($account)->create([
             'ocr_model_key' => 'scanned-model',
             'created_by' => $account,
@@ -129,7 +129,7 @@ class OcrModelPerformanceTest extends TestCase
             'models' => $remoteModels,
         ])]);
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->get(route('ocr.index'))
             ->assertOk()
             ->assertViewHas('modelPerformance', function (array $payload): bool {

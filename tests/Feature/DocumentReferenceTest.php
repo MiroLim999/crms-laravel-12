@@ -10,7 +10,6 @@ use App\Models\DocumentTemplate;
 use App\Models\MarriageRecord;
 use App\Models\OcrModel;
 use App\Models\User;
-use Database\Seeders\DocumentTemplateSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -33,7 +32,7 @@ class DocumentReferenceTest extends TestCase
 
     public function test_identify_reference_validates_required_parameters(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
 
         $this->actingAs($user)
             ->getJson(route('documents.identify-reference', []))
@@ -43,7 +42,7 @@ class DocumentReferenceTest extends TestCase
 
     public function test_identify_reference_identifies_birth_record(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
 
         BirthRecord::create([
             'book_no' => '7',
@@ -77,7 +76,7 @@ class DocumentReferenceTest extends TestCase
 
     public function test_identify_reference_identifies_death_record(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
 
         DeathRecord::create([
             'book_no' => '4',
@@ -108,7 +107,7 @@ class DocumentReferenceTest extends TestCase
 
     public function test_identify_reference_identifies_marriage_record(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
 
         MarriageRecord::create([
             'book_no' => '2',
@@ -140,7 +139,7 @@ class DocumentReferenceTest extends TestCase
 
     public function test_identify_reference_reports_new_document_when_not_found(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
 
         $response = $this->actingAs($user)->getJson(route('documents.identify-reference', [
             'doc_type' => 'birth',
@@ -163,8 +162,8 @@ class DocumentReferenceTest extends TestCase
 
     public function test_workspace_view_receives_existing_books_list(): void
     {
-        $this->seed(DocumentTemplateSeeder::class);
-        $user = User::factory()->superAdmin()->create();
+        $this->makeStarterLayouts();
+        $user = User::factory()->create();
 
         BirthRecord::create([
             'book_no' => '15',
@@ -192,10 +191,10 @@ class DocumentReferenceTest extends TestCase
     public function test_store_document_requires_book_no_and_page_no_when_provided_empty(): void
     {
         Storage::fake('local');
-        $this->seed(DocumentTemplateSeeder::class);
+        $this->makeStarterLayouts();
         $this->registerTestModel();
 
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         $template = DocumentTemplate::activeFor(DocumentType::Birth);
 
         $payload = [
@@ -228,10 +227,10 @@ class DocumentReferenceTest extends TestCase
     public function test_store_document_persists_book_no_and_page_no_on_civil_record(): void
     {
         Storage::fake('local');
-        $this->seed(DocumentTemplateSeeder::class);
+        $this->makeStarterLayouts();
         $this->registerTestModel();
 
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         $template = DocumentTemplate::activeFor(DocumentType::Birth);
 
         $birthRecord = BirthRecord::create([

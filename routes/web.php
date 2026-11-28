@@ -108,7 +108,7 @@ Route::middleware('auth')->group(function () {
         ->name('settings.two-factor.reset');
 
     // Digitisation: scanning, Align and Verify.
-    Route::middleware('can:documents.process')->group(function () {
+    Route::group([], function () {
         Route::get('documents/new', [DocumentScanController::class, 'create'])->name('documents.create');
         Route::get('documents/workspace', [DocumentScanController::class, 'workspace'])
             ->name('documents.workspace');
@@ -195,7 +195,7 @@ Route::middleware('auth')->group(function () {
      * Archive. There is no destroy route, and a saved record's values change
      * only in Review & Export below, which logs each old and new value.
      */
-    Route::middleware('can:records.view')->group(function () {
+    Route::group([], function () {
         Route::get('records', [RecordController::class, 'index'])->name('records.index');
         // One register book as one UTF-8 CSV: type + book number picked from dropdowns.
         Route::get('records/books/download', [RecordController::class, 'downloadBook'])
@@ -218,7 +218,7 @@ Route::middleware('auth')->group(function () {
      * downloaded as CSV or Excel. Saving writes every old and new value to the
      * audit log (record.edited).
      */
-    Route::middleware('can:records.edit')->group(function () {
+    Route::group([], function () {
         Route::get('records/{record}/review', [RecordReviewController::class, 'edit'])
             ->name('records.review');
         Route::patch('records/{record}/review', [RecordReviewController::class, 'update'])
@@ -230,14 +230,13 @@ Route::middleware('auth')->group(function () {
      * that could edit or remove an entry, and none may be added.
      */
     Route::get('audit', [AuditLogController::class, 'index'])
-        ->middleware('can:audit.view')
         ->name('audit.index');
 
     /*
      * Document template builder. Templates decide which fields a scan captures,
      * so changing one changes what the registry records.
      */
-    Route::middleware('can:templates.manage')->group(function () {
+    Route::group([], function () {
         Route::post('templates/document-types', [DocumentTypeDefinitionController::class, 'store'])
             ->name('templates.document-types.store');
         Route::put('templates/document-types/{documentType}', [DocumentTypeDefinitionController::class, 'update'])
@@ -286,7 +285,7 @@ Route::middleware('auth')->group(function () {
      * These routes still reach through to a service that has no authentication of
      * its own and can delete ~1.3 GB of weights, which is why it stays behind its gate.
      */
-    Route::middleware('can:ocr.manage')->prefix('ocr')->name('ocr.')->group(function () {
+    Route::prefix('ocr')->name('ocr.')->group(function () {
         Route::get('/', [OcrModelController::class, 'index'])->name('index');
         Route::post('rescan', [OcrModelController::class, 'rescan'])->name('rescan');
 

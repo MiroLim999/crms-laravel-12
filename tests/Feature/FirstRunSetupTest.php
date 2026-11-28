@@ -3,8 +3,6 @@
 namespace Tests\Feature;
 
 use App\Models\AuditLog;
-use App\Models\DocumentTemplate;
-use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
@@ -51,7 +49,6 @@ class FirstRunSetupTest extends TestCase
         $user = User::sole();
         $this->assertSame('Rosa Reyes', $user->name);
         $this->assertSame('rosa', $user->username);
-        $this->assertTrue($user->isSuperAdmin());
         $this->assertFalse($user->must_change_password);
         $this->assertNotNull($user->password_changed_at);
         $this->assertTrue(Hash::check('MyOwnPassword9', $user->password));
@@ -60,26 +57,6 @@ class FirstRunSetupTest extends TestCase
         $this->assertSame($user->getKey(), AuditLog::where('action', 'user.created')->sole()->user_id);
         // Two-factor sign-in is required: the authenticator is set up before anything else.
         $this->get(route('dashboard'))->assertRedirect(route('two-factor.setup'));
-    }
-
-    public function test_setup_works_without_the_role_seeded(): void
-    {
-        // `php artisan migrate` without --seed.
-        Role::query()->delete();
-
-        $this->post(route('setup.store'), self::FORM)->assertRedirect(route('settings.edit'));
-
-        $this->assertTrue(User::sole()->isSuperAdmin());
-    }
-
-    public function test_the_starter_layouts_are_credited_to_the_new_account(): void
-    {
-        $this->seed();
-        $this->assertTrue(DocumentTemplate::whereNull('created_by')->exists());
-
-        $this->post(route('setup.store'), self::FORM);
-
-        $this->assertFalse(DocumentTemplate::whereNull('created_by')->exists());
     }
 
     public function test_the_password_rules_apply(): void

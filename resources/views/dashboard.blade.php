@@ -247,14 +247,10 @@
                     </div>
 
                     <div class="d-flex align-items-center gap-1">
-                        @can('ocr.manage')
-                            <a href="{{ route('ocr.index') }}" class="btn btn-xs btn-label-primary px-2" title="Manage models in OCR Workspace">
-                                <span>Workspace</span>
-                                <i class="icon-base bx bx-right-arrow-alt ms-1" aria-hidden="true"></i>
-                            </a>
-                        @else
-                            <span class="badge bg-label-primary">Test benchmark</span>
-                        @endcan
+                        <a href="{{ route('ocr.index') }}" class="btn btn-xs btn-label-primary px-2" title="Manage models in OCR Workspace">
+                            <span>Workspace</span>
+                            <i class="icon-base bx bx-right-arrow-alt ms-1" aria-hidden="true"></i>
+                        </a>
                     </div>
                 </div>
 

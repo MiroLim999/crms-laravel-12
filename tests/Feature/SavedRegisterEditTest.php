@@ -10,7 +10,6 @@ use App\Models\DocumentTemplate;
 use App\Models\OcrModel;
 use App\Models\User;
 use App\Services\RecordCsv;
-use Database\Seeders\DocumentTemplateSeeder;
 use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -34,9 +33,9 @@ class SavedRegisterEditTest extends TestCase
     {
         parent::setUp();
         Storage::fake('local');
-        $this->seed(DocumentTemplateSeeder::class);
+        $this->makeStarterLayouts();
         OcrModel::firstOrCreate(['key' => 'test-model'], ['label' => 'Test model']);
-        $this->user = User::factory()->superAdmin()->create();
+        $this->user = User::factory()->create();
     }
 
     public function test_the_saved_records_review_page_holds_the_register_rows(): void

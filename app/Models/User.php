@@ -2,10 +2,8 @@
 
 namespace App\Models;
 
-use App\Enums\RoleSlug;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
-use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
@@ -19,7 +17,6 @@ class User extends Authenticatable
         'name',
         'username',
         'password',
-        'role_id',
         'must_change_password',
     ];
 
@@ -77,36 +74,11 @@ class User extends Authenticatable
 
     // ---------------------------------------------------------------- relations
 
-    public function role(): BelongsTo
-    {
-        return $this->belongsTo(Role::class);
-    }
-
     public function auditLogs(): HasMany
     {
         return $this->hasMany(AuditLog::class);
     }
 
-    // ------------------------------------------------------------ role identity
-    //
-    // There is one role, the Super Admin. Role checks still funnel through here.
-
-    public function roleSlug(): ?RoleSlug
-    {
-        return $this->role?->slug;
-    }
-
-    public function hasRole(RoleSlug ...$slugs): bool
-    {
-        $mine = $this->roleSlug();
-
-        return $mine !== null && in_array($mine, $slugs, true);
-    }
-
-    public function isSuperAdmin(): bool
-    {
-        return $this->hasRole(RoleSlug::SuperAdmin);
-    }
 
     // -------------------------------------------------------- two-factor sign-in
     //

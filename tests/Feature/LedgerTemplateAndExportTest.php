@@ -10,7 +10,6 @@ use App\Models\DocumentPage;
 use App\Models\DocumentTemplate;
 use App\Models\User;
 use App\Services\Lines\LineMarkers;
-use Database\Seeders\DocumentTemplateSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\File;
@@ -33,7 +32,7 @@ class LedgerTemplateAndExportTest extends TestCase
     public function test_a_ledger_template_stores_columns_and_ruled_lines_instead_of_row_rectangles(): void
     {
         Storage::fake('local');
-        $this->actingAs(User::factory()->superAdmin()->create())->post(route('templates.store'), [
+        $this->actingAs(User::factory()->create())->post(route('templates.store'), [
             'name' => 'Register of births 1950s',
             'doc_type' => DocumentType::Birth->value,
             'page_ratio' => 11 / 8.5,
@@ -60,7 +59,7 @@ class LedgerTemplateAndExportTest extends TestCase
 
     public function test_tilted_fields_and_a_tilted_grid_are_saved_and_offered_to_the_scan(): void
     {
-        $this->actingAs(User::factory()->superAdmin()->create())->post(route('templates.store'), [
+        $this->actingAs(User::factory()->create())->post(route('templates.store'), [
             'name' => 'Tilted register',
             'doc_type' => DocumentType::Birth->value,
             'page_ratio' => 11 / 8.5,
@@ -87,7 +86,7 @@ class LedgerTemplateAndExportTest extends TestCase
         $this->assertSame(0.0, $boxes['Page number']['angle']);
         $this->assertSame(1.5, $boxes["Child's Name"]['angle']);
 
-        $this->actingAs(User::factory()->superAdmin()->create())->post(route('templates.store'), [
+        $this->actingAs(User::factory()->create())->post(route('templates.store'), [
             'name' => 'Over-turned',
             'doc_type' => DocumentType::Birth->value,
             'page_ratio' => 11 / 8.5,
@@ -98,8 +97,8 @@ class LedgerTemplateAndExportTest extends TestCase
 
     public function test_row_line_column_bends_are_kept_with_the_layout_and_the_scan_starts_from_them(): void
     {
-        $this->seed(DocumentTemplateSeeder::class);
-        $admin = User::factory()->superAdmin()->create();
+        $this->makeStarterLayouts();
+        $admin = User::factory()->create();
         $this->actingAs($admin)->post(route('templates.store'), [
             'name' => 'Bent register',
             'doc_type' => DocumentType::Birth->value,
@@ -137,7 +136,7 @@ class LedgerTemplateAndExportTest extends TestCase
 
     public function test_each_row_line_keeps_its_own_tilt_and_the_builder_and_scan_are_given_it(): void
     {
-        $admin = User::factory()->superAdmin()->create();
+        $admin = User::factory()->create();
         $this->actingAs($admin)->post(route('templates.store'), [
             'name' => 'Wavy register',
             'doc_type' => DocumentType::Birth->value,
@@ -175,7 +174,7 @@ class LedgerTemplateAndExportTest extends TestCase
 
     public function test_columns_need_ruled_lines_running_top_to_bottom(): void
     {
-        $admin = User::factory()->superAdmin()->create();
+        $admin = User::factory()->create();
         $payload = [
             'name' => 'Broken ledger',
             'doc_type' => DocumentType::Birth->value,
@@ -193,7 +192,7 @@ class LedgerTemplateAndExportTest extends TestCase
 
     public function test_a_column_cannot_share_a_name_with_a_field(): void
     {
-        $this->actingAs(User::factory()->superAdmin()->create())->post(route('templates.store'), [
+        $this->actingAs(User::factory()->create())->post(route('templates.store'), [
             'name' => 'Clashing names',
             'doc_type' => DocumentType::Birth->value,
             'page_ratio' => 8.5 / 11,
@@ -207,14 +206,14 @@ class LedgerTemplateAndExportTest extends TestCase
 
     public function test_an_existing_rectangle_template_keeps_working_and_reopens_without_a_grid(): void
     {
-        $this->seed(DocumentTemplateSeeder::class);
+        $this->makeStarterLayouts();
         $template = DocumentTemplate::activeFor(DocumentType::Birth);
 
         $this->assertFalse($template->isLedger());
         $this->assertSame([], $template->columnBoxes());
         $this->assertCount($template->fields->count(), $template->markerBoxes());
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->get(route('templates.edit', $template))
             ->assertOk()
             // The grid controls are offered (the Rows control of the layout card).
@@ -237,7 +236,7 @@ class LedgerTemplateAndExportTest extends TestCase
             }
         });
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->post(route('templates.detect-grid'), ['image' => UploadedFile::fake()->image('sample.png', 400, 300)])
             ->assertOk()
             ->assertJson(['ruled_ys' => [0.2, 0.3, 0.4], 'estimated_ys' => 1]);
@@ -248,8 +247,8 @@ class LedgerTemplateAndExportTest extends TestCase
     public function test_training_export_writes_the_exact_crops_with_their_corrected_text(): void
     {
         Storage::fake('local');
-        $this->seed(DocumentTemplateSeeder::class);
-        $user = User::factory()->superAdmin()->create();
+        $this->makeStarterLayouts();
+        $user = User::factory()->create();
         $record = CivilRecord::create([
             'doc_type' => DocumentType::Birth->value,
             'status' => RecordStatus::Submitted,
@@ -292,8 +291,8 @@ class LedgerTemplateAndExportTest extends TestCase
     public function test_training_export_can_write_a_local_test_set_for_the_evaluation_script(): void
     {
         Storage::fake('local');
-        $this->seed(DocumentTemplateSeeder::class);
-        $user = User::factory()->superAdmin()->create();
+        $this->makeStarterLayouts();
+        $user = User::factory()->create();
         $record = CivilRecord::create([
             'doc_type' => DocumentType::Birth->value,
             'status' => RecordStatus::Submitted,
@@ -337,7 +336,7 @@ class LedgerTemplateAndExportTest extends TestCase
     public function test_unsubmitted_pages_are_pruned_with_their_files(): void
     {
         Storage::fake('local');
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         $make = function (string $age) use ($user) {
             $page = DocumentPage::create([
                 'created_by' => $user->getKey(), 'status' => 'ready', 'image_path' => 'x',
@@ -368,7 +367,7 @@ class LedgerTemplateAndExportTest extends TestCase
     {
         Storage::fake('local');
         $disk = Storage::disk('local');
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         $make = function (string $age) use ($user, $disk) {
             $page = DocumentPage::create([
                 'created_by' => $user->getKey(), 'status' => 'queued', 'image_path' => 'x',

@@ -21,7 +21,7 @@ class DocumentTemplateBuilderTest extends TestCase
 
     public function test_super_admin_sees_the_rebuilt_template_builder_workspace(): void
     {
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
 
         $this->actingAs($superAdmin)
             ->get(route('templates.index'))
@@ -61,7 +61,7 @@ class DocumentTemplateBuilderTest extends TestCase
 
     public function test_super_admin_can_create_a_template_with_its_fields(): void
     {
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
 
         $this->actingAs($superAdmin)->post(route('templates.store'), [
             'name' => 'Birth Certificate 2026',
@@ -86,7 +86,7 @@ class DocumentTemplateBuilderTest extends TestCase
 
     public function test_custom_person_groups_with_different_field_counts_are_saved_and_reopened(): void
     {
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
         $fields = [
             $this->personField('Person 1 Name', 1, 0),
             $this->personField('Person 1 Birth Date', 1, 1),
@@ -144,7 +144,7 @@ class DocumentTemplateBuilderTest extends TestCase
 
     public function test_eleven_person_fields_can_leave_one_document_field_ungrouped(): void
     {
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
         $personFields = collect(range(0, 10))
             ->map(fn (int $order) => $this->personField(
                 'Person field '.str_pad((string) ($order + 1), 2, '0', STR_PAD_LEFT),
@@ -181,7 +181,7 @@ class DocumentTemplateBuilderTest extends TestCase
 
     public function test_updating_a_custom_layout_persists_ungrouping_and_field_removal(): void
     {
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
 
         $this->actingAs($superAdmin)->post(route('templates.store'), [
             'name' => 'Editable person rows',
@@ -244,7 +244,7 @@ class DocumentTemplateBuilderTest extends TestCase
 
     public function test_malformed_custom_person_group_metadata_is_rejected(): void
     {
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
         $base = [
             'doc_type' => DocumentType::Birth->value,
             ...$this->pageShape(),
@@ -309,7 +309,7 @@ class DocumentTemplateBuilderTest extends TestCase
      */
     public function test_person_numbers_past_the_field_limit_are_rejected(): void
     {
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
         $base = [
             'doc_type' => DocumentType::Birth->value,
             ...$this->pageShape(),
@@ -347,7 +347,7 @@ class DocumentTemplateBuilderTest extends TestCase
     public function test_layout_sample_is_privately_stored_previewed_and_deleted(): void
     {
         Storage::fake('local');
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
 
         $this->actingAs($superAdmin)->post(route('templates.store'), [
             'name' => 'Birth Registry 2026',
@@ -399,7 +399,7 @@ class DocumentTemplateBuilderTest extends TestCase
     public function test_sample_survives_create_publish_and_reopening_the_layout(): void
     {
         Storage::fake('local');
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
 
         $this->actingAs($superAdmin)->post(route('templates.store'), [
             'name' => 'Published Sample Layout',
@@ -435,7 +435,7 @@ class DocumentTemplateBuilderTest extends TestCase
     public function test_sample_path_follows_layout_and_custom_document_type_names(): void
     {
         Storage::fake('local');
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
         $type = DocumentTypeDefinition::create([
             'key' => 'custom-residency-sample-test',
             'name' => 'Residency Certificate',
@@ -482,7 +482,7 @@ class DocumentTemplateBuilderTest extends TestCase
     public function test_unsupported_template_sample_is_rejected(): void
     {
         Storage::fake('local');
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
 
         $this->actingAs($superAdmin)->post(route('templates.store'), [
             'name' => 'Unsafe sample',
@@ -503,7 +503,7 @@ class DocumentTemplateBuilderTest extends TestCase
     public function test_a_tiff_sample_is_refused_with_a_clear_message(): void
     {
         Storage::fake('local');
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
 
         $this->actingAs($superAdmin)->post(route('templates.store'), [
             'name' => 'TIFF sample',
@@ -521,7 +521,7 @@ class DocumentTemplateBuilderTest extends TestCase
 
     public function test_validation_redirect_restores_the_working_field_layout(): void
     {
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
         $createUrl = route('templates.create', ['type' => DocumentType::Birth->value]);
 
         $response = $this->actingAs($superAdmin)
@@ -543,7 +543,7 @@ class DocumentTemplateBuilderTest extends TestCase
     public function test_create_can_save_and_publish_in_one_request(): void
     {
         Storage::fake('local');
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
         $previous = $this->template($superAdmin, DocumentType::Birth, 'Previous layout', active: true);
 
         $this->actingAs($superAdmin)->post(route('templates.store'), [
@@ -568,7 +568,7 @@ class DocumentTemplateBuilderTest extends TestCase
     public function test_edit_can_publish_a_draft(): void
     {
         Storage::fake('local');
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
         $previous = $this->template($superAdmin, DocumentType::Death, 'Old death layout', active: true);
         $draft = $this->template($superAdmin, DocumentType::Death, 'Draft death layout');
 
@@ -589,7 +589,7 @@ class DocumentTemplateBuilderTest extends TestCase
 
     public function test_existing_layout_can_update_many_fields_from_one_json_input(): void
     {
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
         $template = $this->template($superAdmin, DocumentType::Birth, 'Registry book');
         $fields = collect(range(1, 199))
             ->map(fn (int $number) => $this->field("Registry field {$number}"))
@@ -608,7 +608,7 @@ class DocumentTemplateBuilderTest extends TestCase
 
     public function test_legacy_publish_action_keeps_one_published_layout_per_type(): void
     {
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
         $previous = $this->template($superAdmin, DocumentType::Marriage, 'Previous', active: true);
         $next = $this->template($superAdmin, DocumentType::Marriage, 'Next', withSample: true);
 
@@ -623,7 +623,7 @@ class DocumentTemplateBuilderTest extends TestCase
 
     public function test_field_names_must_be_unique_ignoring_case(): void
     {
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
 
         $this->actingAs($superAdmin)->post(route('templates.store'), [
             'name' => 'Duplicate fields',
@@ -640,7 +640,7 @@ class DocumentTemplateBuilderTest extends TestCase
 
     public function test_field_markers_must_stay_inside_the_document(): void
     {
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
         $field = $this->field('Outside field');
         $field['x'] = 0.8;
         $field['width'] = 0.3;
@@ -655,7 +655,7 @@ class DocumentTemplateBuilderTest extends TestCase
 
     public function test_layouts_are_limited_to_four_hundred_fifty_fields(): void
     {
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
         $fields = collect(range(1, 451))
             ->map(fn (int $number) => $this->field("Field {$number}"))
             ->all();
@@ -670,7 +670,7 @@ class DocumentTemplateBuilderTest extends TestCase
 
     public function test_certificate_type_cannot_be_changed_after_creation(): void
     {
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
         $template = $this->template($superAdmin, DocumentType::Birth, 'Birth layout');
 
         $this->actingAs($superAdmin)->put(route('templates.update', $template), [
@@ -687,7 +687,7 @@ class DocumentTemplateBuilderTest extends TestCase
     public function test_the_published_template_is_deleted_only_after_another_is_published(): void
     {
         Storage::fake('local');
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
         $template = $this->template($superAdmin, DocumentType::Birth, 'Published layout', active: true);
         $samplePath = 'template-samples/001-book-of-birth/published-layout/sample.jpg';
         Storage::disk('local')->put($samplePath, 'sample');
@@ -726,8 +726,8 @@ class DocumentTemplateBuilderTest extends TestCase
 
     public function test_deleting_a_template_that_records_use_hides_it_and_the_records_keep_it(): void
     {
-        $superAdmin = User::factory()->superAdmin()->create();
-        $account = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
+        $account = User::factory()->create();
         $template = $this->template($superAdmin, DocumentType::Birth, 'Used layout');
         $record = CivilRecord::factory()->create([
             'doc_type' => DocumentType::Birth->value,
@@ -770,8 +770,8 @@ class DocumentTemplateBuilderTest extends TestCase
 
     public function test_a_deleted_template_is_listed_for_its_type_and_can_be_restored_as_a_draft(): void
     {
-        $superAdmin = User::factory()->superAdmin()->create();
-        $account = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
+        $account = User::factory()->create();
         $template = $this->template($superAdmin, DocumentType::Birth, 'Brought back');
         CivilRecord::factory()->create([
             'doc_type' => DocumentType::Birth->value,
@@ -804,7 +804,7 @@ class DocumentTemplateBuilderTest extends TestCase
 
     public function test_a_failed_delete_changes_nothing_and_says_so(): void
     {
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
         $template = $this->template($superAdmin, DocumentType::Birth, 'Stubborn layout');
 
         $this->mock(\App\Services\AuditLogger::class, function ($mock) {
@@ -822,7 +822,7 @@ class DocumentTemplateBuilderTest extends TestCase
 
     public function test_deleting_an_erased_template_twice_is_told_not_a_404(): void
     {
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
         $template = $this->template($superAdmin, DocumentType::Birth, 'Once only');
 
         $this->actingAs($superAdmin)->delete(route('templates.destroy', $template))->assertSessionHas('success');
@@ -833,7 +833,7 @@ class DocumentTemplateBuilderTest extends TestCase
 
     public function test_a_layout_no_record_used_still_offers_delete(): void
     {
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
         $template = $this->template($superAdmin, DocumentType::Birth, 'Unused layout');
 
         $this->actingAs($superAdmin)->get(route('templates.index'))
@@ -844,7 +844,7 @@ class DocumentTemplateBuilderTest extends TestCase
 
     public function test_pages_still_in_progress_do_not_stop_a_template_being_deleted(): void
     {
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
         $template = $this->template($superAdmin, DocumentType::Birth, 'Layout with a page in progress');
         $page = DocumentPage::create([
             'document_template_id' => $template->getKey(),
@@ -870,7 +870,7 @@ class DocumentTemplateBuilderTest extends TestCase
 
     public function test_an_impossible_page_shape_is_rejected(): void
     {
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
 
         foreach ([0, 'wide', 25] as $ratio) {
             $this->actingAs($superAdmin)->post(route('templates.store'), [
@@ -886,7 +886,7 @@ class DocumentTemplateBuilderTest extends TestCase
 
     public function test_the_page_shape_is_kept_from_the_builder_and_stays_without_one(): void
     {
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
 
         // Any paper: a tall Legal sheet (8.5 x 14 in), as the builder measured its sample.
         $this->actingAs($superAdmin)->post(route('templates.store'), [
@@ -921,7 +921,7 @@ class DocumentTemplateBuilderTest extends TestCase
 
     public function test_super_admin_can_create_and_rename_a_custom_document_type(): void
     {
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
 
         $response = $this->actingAs($superAdmin)->post(route('templates.document-types.store'), [
             'document_type_name' => 'Residency Certificate',
@@ -943,7 +943,7 @@ class DocumentTemplateBuilderTest extends TestCase
 
     public function test_builtin_document_type_cards_offer_rename_but_not_delete(): void
     {
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
         $response = $this->actingAs($superAdmin)->get(route('templates.index'));
 
         $response->assertOk();
@@ -957,8 +957,8 @@ class DocumentTemplateBuilderTest extends TestCase
 
     public function test_renamed_builtin_type_is_shown_on_its_layout_and_scan_picker(): void
     {
-        $superAdmin = User::factory()->superAdmin()->create();
-        $account = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
+        $account = User::factory()->create();
         $birth = DocumentTypeDefinition::where('key', DocumentType::Birth->value)->firstOrFail();
         $template = $this->template($superAdmin, DocumentType::Birth, 'Registry Book 2026', active: true);
 
@@ -984,8 +984,8 @@ class DocumentTemplateBuilderTest extends TestCase
 
     public function test_builtin_document_types_can_be_renamed_without_changing_keys_or_associations(): void
     {
-        $superAdmin = User::factory()->superAdmin()->create();
-        $account = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
+        $account = User::factory()->create();
 
         foreach ([
             [DocumentType::Birth, 'Certificate of Live Birth'],
@@ -1040,7 +1040,7 @@ class DocumentTemplateBuilderTest extends TestCase
     public function test_super_admin_can_delete_an_unused_custom_document_type_and_its_layouts(): void
     {
         Storage::fake('local');
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
         $type = DocumentTypeDefinition::create([
             'key' => 'custom-residency-delete-test',
             'name' => 'Temporary Residency Record',
@@ -1082,8 +1082,8 @@ class DocumentTemplateBuilderTest extends TestCase
 
     public function test_custom_document_type_with_records_cannot_be_deleted(): void
     {
-        $superAdmin = User::factory()->superAdmin()->create();
-        $account = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
+        $account = User::factory()->create();
         $type = DocumentTypeDefinition::create([
             'key' => 'custom-residency-record-test',
             'name' => 'Residency Record With History',
@@ -1108,7 +1108,7 @@ class DocumentTemplateBuilderTest extends TestCase
 
     public function test_builtin_document_types_cannot_be_deleted(): void
     {
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
         $birth = DocumentTypeDefinition::where('key', DocumentType::Birth->value)->firstOrFail();
 
         $this->actingAs($superAdmin)
@@ -1120,7 +1120,7 @@ class DocumentTemplateBuilderTest extends TestCase
 
     public function test_custom_document_type_layout_can_be_published(): void
     {
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
         $type = DocumentTypeDefinition::create([
             'key' => 'custom-residency-test',
             'name' => 'Residency Certificate',
@@ -1144,7 +1144,7 @@ class DocumentTemplateBuilderTest extends TestCase
         $this->assertSame($type->getKey(), $template->document_type_id);
         $this->assertTrue($template->is_active);
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->get(route('documents.create'))
             ->assertOk()
             ->assertSeeText('Residency Certificate')

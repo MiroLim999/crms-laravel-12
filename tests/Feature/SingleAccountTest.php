@@ -84,13 +84,6 @@ class SingleAccountTest extends TestCase
 
     // ------------------------------------------------------------------ G2
 
-    public function test_seeding_makes_no_account(): void
-    {
-        $this->seed();
-
-        $this->assertSame(0, User::count());
-    }
-
     public function test_a_temporary_password_must_be_replaced_at_sign_in(): void
     {
         // As after crms:reset-password: a temporary password, and the authenticator reset.

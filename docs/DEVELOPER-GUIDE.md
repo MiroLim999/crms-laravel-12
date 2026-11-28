@@ -128,7 +128,7 @@ CRMS runs as **four local processes** from a single repository: the Laravel web 
 
 ### 4. Record Archival & Edits in Review & Export
 - **Locked Records**: Once verified and submitted, a record's values change in one place only, its Review & Export page, and every change is logged.
-- **Edit in Review & Export**: On a record, **Edit in Review & Export** (`GET records/{record}/review`, ability `records.edit`) opens the same records table as the scan's step 4, beside the record's scan. Change cells, fill cells where nothing was read, download CSV or Excel, and **Save changes** writes the changed values at once (`RecordReviewController`, `PATCH records/{record}/review`). Each save is one Audit Log entry, `record.edited`, with every old and new value. The record page shows **Edit history** (each save, who, when and what changed, with a link to the Audit Log), "Edited 2 days ago" under each changed value, and an **Edited after saving** count.
+- **Edit in Review & Export**: On a record, **Edit in Review & Export** (`GET records/{record}/review`) opens the same records table as the scan's step 4, beside the record's scan. Change cells, fill cells where nothing was read, download CSV or Excel, and **Save changes** writes the changed values at once (`RecordReviewController`, `PATCH records/{record}/review`). Each save is one Audit Log entry, `record.edited`, with every old and new value. The record page shows **Edit history** (each save, who, when and what changed, with a link to the Audit Log), "Edited 2 days ago" under each changed value, and an **Edited after saving** count.
 - **Change Requests Removed (2026-11-15)**: Correct record, the **Corrections** page and the `change_requests` / `change_request_items` tables are gone; the migration `2026_11_15_000100_drop_change_requests_tables` drops the tables, and their rows are **not** restored on rollback. Old `change_request.*` and `record.corrected` entries stay in the Audit Log.
 - **Download CSV**: A record's **Download CSV** button gives that document's checked values (edits included), one row per person, for import into the client's old system. Columns follow the layout's field names, page 1 then page 2; fields that belong to no person repeat on every row. The pages of a two-page document join by their row on the page (`record_fields.line_row`), so row 5 of page 1 and row 5 of page 2 are one CSV row. UTF-8 with a byte-order mark, so Excel shows ñ correctly; each download is in the Audit Log as `record.exported` (`app/Services/RecordCsv.php`).
 - **Auditable Edits**: Every value a save changes or adds is kept in the `record.edited` entry, old and new, so nothing is lost. A save that changes nothing writes no entry. The Save button disables after the first click.
@@ -163,11 +163,10 @@ CRMS runs as **four local processes** from a single repository: the Laravel web 
 
 The client runs CRMS on one offline PC with one account, the Super Admin. The Staff and Admin roles, the User Accounts page, change-request approval, account deactivation and the demo logins were removed on 2026-11-11 (`docs/SUPER-ADMIN-ONLY-PLAN.md`).
 
-- **Roles**: `app/Enums/RoleSlug.php` has one case, `SuperAdmin`. The `roles` table keeps its one row so the permission checks have one place to ask.
-- **Abilities**: `app/Providers/AuthServiceProvider.php` defines `documents.process`, `records.edit` (Review & Export on a saved record), `records.view`, `audit.view`, `templates.manage` and `ocr.manage`, and each one asks only "is this the Super Admin?". Routes and views keep their `can:` checks, so a new page still needs an ability.
-- **Tests**: `tests/Feature/CapabilityMatrixTest.php` checks that the account opens every page, a guest is sent to sign in, and `/users` and `/analytics` give Not Found.
-- **The account**: no seeder makes it, so there is no default password. While the `users` table is empty, `EnsureSetupIsDone` (web group, ahead of `auth`) sends every page to **Set up CRMS** (`SetupController`, `/setup`), where the Super Admin types their own name, username and password once; then the page only redirects to sign-in. By default it opens only on the CRMS computer itself (`FirstRunSetup::allowedFrom`: client `127.0.0.1`/`::1`, or the client address equals the server's own, i.e. `https://<server IP>` opened on the server PC), so another PC on the LAN cannot claim the account first. `CRMS_SETUP_LOCAL_ONLY=false` turns that off (Docker does, because its port is published on `127.0.0.1` only). The starter layouts seeded before the account are credited to it. Audit: `user.created`. `php artisan crms:reset-password` gives it a new temporary password, printed once, and asks for a new one at the next sign-in.
-- **Old data**: the migration `2026_11_11_000200_remove_staff_and_admin_accounts` moved the other accounts' records and change requests to the Super Admin and deleted those accounts. Audit Log entries keep the person's name (`actor_name`, `actor_role`).
+- **No roles, no permissions**: the `roles` table and `users.role_id` were dropped on 2026-11-29 (`2026_11_29_000200_drop_roles`), with `RoleSlug`, `Role` and `AuthServiceProvider`. Routes need only `auth` (and the password and two-factor checks); there are no `can:` or `@can` checks, and the sidebar (`app/Support/Navigation.php`) shows every page.
+- **Tests**: `tests/Feature/CapabilityMatrixTest.php` checks that the account opens every page, a guest is sent to sign in, no route checks a permission, and `/users` and `/analytics` give Not Found.
+- **The account**: no seeder makes it, so there is no default password. While the `users` table is empty, `EnsureSetupIsDone` (web group, ahead of `auth`) sends every page to **Set up CRMS** (`SetupController`, `/setup`), where the Super Admin types their own name, username and password once; then the page only redirects to sign-in. By default it opens only on the CRMS computer itself (`FirstRunSetup::allowedFrom`: client `127.0.0.1`/`::1`, or the client address equals the server's own, i.e. `https://<server IP>` opened on the server PC), so another PC on the LAN cannot claim the account first. `CRMS_SETUP_LOCAL_ONLY=false` turns that off (Docker does, because its port is published on `127.0.0.1` only). Audit: `user.created`. `php artisan crms:reset-password` gives it a new temporary password, printed once, and asks for a new one at the next sign-in.
+- **Old data**: the migration `2026_11_11_000200_remove_staff_and_admin_accounts` moved the other accounts' records and change requests to the Super Admin and deleted those accounts. Audit Log entries keep the person's name (`actor_name`). Entries from before 2026-11-29 also keep their role (`actor_role`); new entries leave it empty.
 - **Two-factor sign-in** (required; `TwoFactorChallengeController`, `TwoFactorSetupController`, `App\Services\TwoFactor`, `EnsureTwoFactorIsEnabled`): TOTP (RFC 6238) from an authenticator app, offline, via `pragmarx/google2fa`; the QR code is drawn locally with `bacon/bacon-qr-code`. A right password does not sign in: `LoginRequest` only checks it, and `SignIn::await` keeps the account in the session for 5 minutes while the code is asked (`two-factor.challenge`). The secret is stored encrypted (`encrypted` cast); `two_factor_last_step` stops a code being used twice; 5 wrong codes pause the step for 15 minutes. A recovery code works instead of the code. An account without a confirmed authenticator is held on `two-factor.setup` (after the forced password change). `crms:reset-password` and **Account Settings → Set up on a new phone** forget the authenticator. Sessions end after 30 idle minutes (`SESSION_LIFETIME`).
 - **Recovery codes** (`PasswordRecoveryController`, `User::generateRecoveryCodes`): **Account Settings → Recovery codes** (with the current password) makes 10 one-time codes of 10 characters (Crockford base32, e.g. `ABCDE-12345`; older 6-digit sets keep working until replaced, and Account Settings asks for a new set), shown once; the old set stops working. Only an HMAC-SHA256 of each unused code, keyed with `APP_KEY`, is stored in `users.recovery_codes`, so a new `APP_KEY` voids them all. **Forgot password?** on the sign-in page takes the username and a code (at most 5 wrong codes per username an hour, and the same answer for a wrong username or a wrong code), then gives 10 minutes to choose the new password; the code is crossed off then. Audit: `user.recovery_codes_generated`, `user.recovery_failed` (a wrong code for the account's username), `user.password_recovered`.
 - **Name and username once**: the first save in **Your details** that changes them sets `users.details_locked_at`, and the form is locked after that. `php artisan crms:unlock-details` (audit `user.details_unlocked`) allows one more change.
@@ -181,14 +180,14 @@ crms-laravel-12/
 ├── .vscode/tasks.json                  # (local, gitignored) Kiro / VS Code tasks that start the four processes
 ├── app/                                # Core Laravel application logic
 │   ├── Console/Commands/               # documents:prune-pages, crms:export-training, crms:reset-password, crms:unlock-details, crms:normalize-dates
-│   ├── Enums/                          # RoleSlug, DocumentType, RecordStatus, etc.
+│   ├── Enums/                          # DocumentType, RecordStatus, etc.
 │   ├── Http/
 │   │   ├── Controllers/                # Gated web controllers (Scan, Record, RecordReview, etc.)
 │   │   ├── Middleware/                 # EnsurePasswordIsChanged
 │   │   └── Requests/                   # Form validation request classes
 │   ├── Jobs/                           # ProcessDocumentPage (Detect / outline / read)
 │   ├── Models/                         # Eloquent models (CivilRecord, RecordField, DocumentPage, PageLine, AuditLog, etc.)
-│   ├── Providers/                      # AuthServiceProvider (Capability Matrix Gate definitions)
+│   ├── Providers/                      # AppServiceProvider
 │   ├── Services/                       # Business logic (AuditLogger, RecordCsv, DashboardAnalytics, etc.)
 │   │   ├── Lines/                      # LineMarkers (runs ml/line_markers.py), PageLineReader, GeometryInput
 │   │   └── Ocr/                        # OcrClient (sends the service key), OcrModelManager, OcrUploadAuthorizer, EngineStatus
@@ -207,9 +206,8 @@ crms-laravel-12/
 │   ├── TRAINING-DATA.md                # What the AI model in use was trained and tested on
 │   └── *-PLAN.md, *-NOTE.md            # Plans and notes behind recent work (batches, one account, layouts)
 ├── database/
-│   ├── factories/                      # Model factories for testing and seeding
+│   ├── factories/                      # Model factories for testing
 │   ├── migrations/                     # Database migrations (records, templates, audit logs, OCR)
-│   └── seeders/                        # RoleSeeder, SuperAdminSeeder, DocumentTemplateSeeder
 ├── finetuning-kaggle/
 │   ├── trocr-finetuning-code.ipynb     # Fine-tuning from the base model, on Kaggle or a local GPU; writes both CRMS reports
 │   ├── trocr-finetuning-from-model.ipynb # Continues a fine-tuned model on real samples (made the model in use, section 5d)
@@ -354,11 +352,11 @@ CRMS_REPORTING_TIMEZONE=Asia/Manila
 
 The OCR service reads this same `.env` file, so the shared service key needs no extra setup. If you change `OCR_UPLOAD_SECRET` or `APP_KEY` later, run `php artisan queue:restart`, because the queue worker keeps the old value until it restarts.
 
-### 5. Migrate Database & Seed Initial Data
+### 5. Migrate the Database
 ```bash
-php artisan migrate --seed
+php artisan migrate
 ```
-`migrate --seed` seeds the core permission roles, default document templates (Birth, Death, Marriage), and the bootstrap Super Admin account.
+There are no seeders and no roles. The account is made on **Set up CRMS**, and the scanning layouts (Birth, Death, Marriage) are built by hand in the template builder before the first scan. Tests that need a layout call `makeStarterLayouts()` (`tests/TestCase.php`).
 
 After pulling new code later, run `php artisan migrate` again to apply any new migrations.
 
@@ -516,7 +514,7 @@ After `npm run build`, press **Ctrl+F5** in the browser.
 ```powershell
 php artisan migrate                              # Apply new migrations
 php artisan migrate:status                       # Which migrations have run
-php artisan migrate --seed                       # First setup: tables, roles, default templates, Super Admin
+php artisan migrate                              # First setup and after every update: the tables
 php artisan crms:reset-password                  # Forgot the password (no recovery code): prints a temporary one
 php artisan crms:unlock-details                  # Let the account change its name and username once more
 php artisan crms:normalize-dates --dry-run       # Register dates not yet YYYY-MM-DD: show what would change
@@ -844,7 +842,7 @@ tests/
 │   ├── AuditLogTest.php
 │   ├── AuditLogViewerTest.php               # Includes times shown in Philippine time
 │   ├── AuthenticationTest.php
-│   ├── CapabilityMatrixTest.php             # The one account opens every page; removed pages give Not Found
+│   ├── CapabilityMatrixTest.php             # The one account opens every page; no permission checks; removed pages give Not Found
 │   ├── DetailsLockTest.php                  # Name and username change once, then locked; crms:unlock-details
 │   ├── DocumentReferenceTest.php            # Book No. and Page No.: the "already saved" lookup per type, required on save
 │   ├── DocumentTemplateBuilderTest.php      # Includes refusing to delete a layout records use

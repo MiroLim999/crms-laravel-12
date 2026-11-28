@@ -17,7 +17,7 @@ class RecordDetailPresentationTest extends TestCase
 
     public function test_the_record_shows_grouped_verified_values_with_an_interactive_scan(): void
     {
-        $account = User::factory()->superAdmin()->create();
+        $account = User::factory()->create();
         $record = CivilRecord::factory()
             ->ofType(DocumentType::Birth)
             ->submitted($account)
@@ -59,7 +59,7 @@ class RecordDetailPresentationTest extends TestCase
 
     public function test_the_scan_card_draws_its_boxes_over_the_page_the_record_kept(): void
     {
-        $account = User::factory()->superAdmin()->create();
+        $account = User::factory()->create();
         $kept = CivilRecord::factory()->ofType(DocumentType::Birth)->submitted($account)->create([
             'scan_path' => 'scans/tilted.png',
             'scan_mime' => 'image/png',
@@ -89,7 +89,7 @@ class RecordDetailPresentationTest extends TestCase
     {
         Storage::fake('local');
         Storage::disk('local')->put('records/7/page.png', 'straightened page');
-        $account = User::factory()->superAdmin()->create();
+        $account = User::factory()->create();
         $kept = CivilRecord::factory()->submitted($account)->create(['page_image_path' => 'records/7/page.png']);
 
         $this->get(route('records.page-image', $kept))->assertRedirect(route('login'));

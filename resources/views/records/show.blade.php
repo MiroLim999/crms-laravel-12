@@ -18,12 +18,10 @@
             title="Download this document's values as a CSV file (opens in Excel)">
             <i class="icon-base bx bx-download icon-sm me-1" aria-hidden="true"></i> Download CSV
         </a>
-        @can('records.edit')
             <a href="{{ route('records.review', $record) }}" class="btn btn-sm btn-primary"
                 title="Edit this record's values as a table, then save or download them">
                 <i class="icon-base bx bx-edit icon-sm me-1" aria-hidden="true"></i> Edit in Review &amp; Export
             </a>
-        @endcan
         <a href="{{ route('records.index') }}" class="btn btn-sm btn-outline-secondary">Back to saved records</a>
     </div>
 </nav>
@@ -193,10 +191,8 @@
                                 @if (count($changed) > 4) · and {{ count($changed) - 4 }} more @endif
                             </p>
                         </div>
-                        @can('audit.view')
                             <a href="{{ route('audit.index', ['action' => 'record.edited', 'q' => '#' . $record->getKey()]) }}"
                                 class="small">Audit log</a>
-                        @endcan
                     </div>
                     @endforeach
                 </div>

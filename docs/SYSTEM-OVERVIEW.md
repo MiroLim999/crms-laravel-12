@@ -120,7 +120,7 @@ These rules shape the whole system. Each one is enforced in code, not only in th
 | **Local only** | Every part runs on one machine; the website, the OCR service and the line finder service listen on `127.0.0.1` only. | `docker-compose.yml`, `serve.ps1` |
 | **Records do not change silently** | Saved records are locked. Their values change only in Review & Export, and each save logs every old and new value (`record.edited`). There is no delete route. | `routes/web.php`, `RecordReviewController` |
 | **A register page is saved once** | A book and page that already has rows in its register table cannot be saved again, on a new scan or on an edit, not even from two tabs at once. | `DocumentScanController::refuseSavedPages`, `RecordReviewController::refuseOtherRecordsPages` |
-| **One account, everything logged** | There is one account, so the protection is the audit log, not a second person: sign-ins, saves, edits, downloads, layout and model changes all go into it, and the code refuses to edit or delete an entry. | `AuthServiceProvider`, `AuditLogger`, `AuditLog` model |
+| **One account, everything logged** | There is one account, so the protection is the audit log, not a second person: sign-ins, saves, edits, downloads, layout and model changes all go into it, and the code refuses to edit or delete an entry. | `AuditLogger`, `AuditLog` model |
 | **Honest numbers** | AI scores are shown only from a test-set report tied to the exact model file. Confidence is labelled as the model's own certainty, not accuracy. | `ml/api/main.py`, `OcrModelPerformance` |
 | **Slow work in the background** | Finding and reading the lines takes about 15 to 30 seconds a page, so it runs on a background worker and the website stays responsive. | `ProcessDocumentPage` job |
 
@@ -155,9 +155,9 @@ screen for managing users. (Until 11 November 2026 there were three: Staff, Admi
 
 Rules behind the table:
 
-- Each page still checks a permission (`app/Providers/AuthServiceProvider.php`), and each permission asks only "is this
-  the Super Admin?". An automated test checks that the account opens every page and a guest is sent to sign in
-  (`tests/Feature/CapabilityMatrixTest.php`).
+- There are **no roles and no permission checks**: signing in (password and authenticator code) is the only door. An
+  automated test checks that the account opens every page, a guest is sent to sign in, and no page checks a
+  permission (`tests/Feature/CapabilityMatrixTest.php`).
 - There is **no sign-up page** and no User Accounts page. The account is created at installation.
 - A saved record changes only in **Review & Export**, which logs the old and new values (see [4.8](#48-review--export-step-4-and-editing-a-saved-record)).
 
@@ -165,7 +165,7 @@ Rules behind the table:
 
 | Account | Created by | Sign-in |
 | :--- | :--- | :--- |
-| Super Admin | `php artisan migrate --seed` | `superadmin@admin.com`, first password `superadmin@admin.com`. At the first sign-in CRMS asks for a new password. Running the seeder again never resets an existing account. |
+| Super Admin | **Set up CRMS**, on the first visit | The username and password typed there. There is no default account or password, and no seeders. |
 
 **Forgot the password?** Two ways back in:
 
@@ -348,7 +348,7 @@ What each module contains:
 
 | Module | Used by | Main code |
 | :--- | :--- | :--- |
-| Access | Everyone (the sign-in pages); the Super Admin | `app/Http/Controllers/Auth/` (sign-in, password change, password recovery), `AccountSettingsController.php`, `app/Http/Middleware/`, `app/Providers/AuthServiceProvider.php` |
+| Access | Everyone (the sign-in pages); the Super Admin | `app/Http/Controllers/Auth/` (sign-in, password change, password recovery), `AccountSettingsController.php`, `app/Http/Middleware/` |
 | Dashboard | The Super Admin | `DashboardController.php`, `app/Services/DashboardAnalytics.php` |
 | Digitization | The Super Admin | `DocumentScanController.php`, `DocumentPageController.php`, `ScanBatchController.php`, `RecordController.php`, `RecordReviewController.php`, `app/Support/RegistryFields.php` |
 | History | The Super Admin | `AuditLogController.php`, `app/Services/AuditLogger.php` |
@@ -435,7 +435,6 @@ crms-laravel-12/
 │   │   └── Requests/                    the sign-in form check
 │   ├── Jobs/                            background job: page processing
 │   ├── Models/                          20 models, one per database table
-│   ├── Providers/                       the permission rules (AuthServiceProvider)
 │   ├── Services/                        business rules: audit log, record CSV, dashboard figures,
 │   │   │                                record grouping, layout samples
 │   │   ├── Lines/                       bridge to the line detector and the line finder service
@@ -448,7 +447,6 @@ crms-laravel-12/
 │                                        holds the OCR service and line detector settings
 ├── database/
 │   ├── migrations/                      69 files that build the tables
-│   ├── seeders/                         the role, first Super Admin, starter layouts
 │   └── factories/                       made-up data for the tests
 ├── docker/                              Docker images: app (PHP + Kraken), ocr (TrOCR),
 │                                        MySQL first-start script
@@ -1093,9 +1091,9 @@ In Docker the same files live in `docker-data/storage/` in the project folder, a
                                        |       own a page 2:              | 0..1
                                        |       page_two_template_id)      |
                                        | *                       +--------+---------+ *  1 +--------------+
- +-------+ 1  * +-------+ 1  *    +----+-----+ 1     * +------+  | scan_batch_pages +------+ scan_batches |
- | roles +------+ users +---------+ records  +---------+record_|  +------------------+      +------+-------+
- +-------+      +---+---+         +----+-----+         |fields |                                   | 1
+                +-------+ 1  *    +----+-----+ 1     * +------+  | scan_batch_pages +------+ scan_batches |
+                | users +---------+ records  +---------+record_|  +------------------+      +------+-------+
+                +---+---+         +----+-----+         |fields |                                   | 1
                     |                  |               +-------+                                   | *
                     |                  +-- * record_pages (pages after the first)       +----------+--------+
                     |                  +-- * birth_records / death_records /            | scan_batch_drafts |
@@ -1114,8 +1112,7 @@ In Docker the same files live in `docker-data/storage/` in the project folder, a
 
 | Table | Holds | Important columns |
 | :--- | :--- | :--- |
-| `roles` | The one role | `slug` (`super_admin`), `name`, `description` |
-| `users` | The account | `name`, `username` (signs in with it; lower case, unique; there is no email column), `password` (bcrypt hash), `role_id`, `must_change_password`, `password_changed_at`, `recovery_codes` (keyed hashes of the unused codes), `recovery_codes_generated_at`, `details_locked_at`, `last_login_at` |
+| `users` | The account | `name`, `username` (signs in with it; lower case, unique; there is no email column), `password` (bcrypt hash), `must_change_password`, `password_changed_at`, `recovery_codes` (keyed hashes of the unused codes), `recovery_codes_generated_at`, `details_locked_at`, `last_login_at` |
 | `document_types` | Kinds of document | `key`, `name`, `short_name`, `icon`, `is_system` (built-in), `archived_at` |
 | `document_templates` | Layouts and their duplicates | `name`, `document_type_id`, `page_ratio`, `columns` (ledger column markers, JSON), `ruled_ys` (row line positions), `ruled_tilts`, `ruled_spans`, `ruled_bends`, `field_map` (Columns → fields), `grouping_mode`, `sample_*`, `is_active` (published), `published_at`, `archived_at`, `revision`, `parent_id`, `page_two_template_id`, `is_page_two` |
 | `document_template_fields` | The rectangle fields of a layout | `name`, `x`, `y`, `width`, `height`, `angle`, `person_group`, `role` (name or entry number), `value_type`, `options`, `hint`, `is_required` |
@@ -1131,7 +1128,7 @@ In Docker the same files live in `docker-data/storage/` in the project folder, a
 | `scan_batches` | A batch being worked on | `user_id`, `doc_type`, `document_template_id`, `page_two_template_id`, `batch_key`, `status` (`open`, `done`, `abandoned`), `version`, `tab`, `seen_at` |
 | `scan_batch_pages` | One page of a batch | `scan_batch_id`, `client_key`, `position`, `source_name`, `source_hash`, `page_no`, `page_total`, `record_key`, `status`, `document_page_id`, `workspace_scan_path`, `alignment`, `flags`, `error`, `record_id` |
 | `scan_batch_drafts` | What was typed and ticked for a record of a batch, before it is saved | `scan_batch_id`, `record_key`, `draft` (JSON) |
-| `audit_logs` | The audit trail | `user_id`, `actor_name`, `actor_role`, `action`, `auditable_type`, `auditable_id`, `description`, `old_values`, `new_values`, `ip_address`, `user_agent`, `created_at` |
+| `audit_logs` | The audit trail | `user_id`, `actor_name`, `actor_role` (entries before 29 Nov only), `action`, `auditable_type`, `auditable_id`, `description`, `old_values`, `new_values`, `ip_address`, `user_agent`, `created_at` |
 | `ocr_models` | AI models CRMS knows | `key` (folder name), `label`, `color_slot`, `is_active`, `cer`, `wer`, `exact_match`, `evaluation_*` (dataset, split, sample count, hashes), `disk_deleted_at` |
 | `ocr_settings` | Scanning settings (one row) | `confidence_review_threshold` |
 
@@ -1400,7 +1397,7 @@ Measured during development (not a formal benchmark):
   stored; at most 5 wrong codes per username an hour; a wrong username and a wrong code get the same answer; a wrong code
   for the account's own username is logged (`user.recovery_failed`).
 - The account's name and username can be changed once from the screen; a second change needs the command line.
-- Every route checks a named permission (Laravel "gates"), and the menu is built from the same permissions.
+- There are no roles or permission checks: every page needs a signed-in account (password and authenticator code).
 
 ### 8.3 Protecting the records
 
@@ -1481,7 +1478,7 @@ All 5 failures of 3 November are gone too (their tests were updated or removed).
 
 | Area | Example tests |
 | :--- | :--- |
-| Permissions and the one account | `CapabilityMatrixTest` (every page, and removed pages give Not Found), `SingleAccountTest`, `AuthenticationTest`, `DetailsLockTest` (name and username once) |
+| The one account, no permissions | `CapabilityMatrixTest` (every page, and removed pages give Not Found), `SingleAccountTest`, `AuthenticationTest`, `DetailsLockTest` (name and username once) |
 | Forgot password | `PasswordRecoveryTest`: codes work once, wrong codes limited, same answer for a wrong username |
 | Scanning and saving | `DocumentUploadWorkflowTest`, `LineOutlinePipelineTest`, `TwoPageRecordTest`, `MultiPageSourceTest`: page job, outlines, line fixes, missing required fields, spreads, pages of one PDF |
 | Register tables | `RegistryRowsTest` (rows checked and saved, a book and page saved once, even from two tabs, Columns → fields kept), `SavedRegisterEditTest`, `DocumentReferenceTest` (the book and page check); `RegisterDatesTest` (dates to YYYY-MM-DD, repaired dates) |
@@ -1518,7 +1515,7 @@ Full steps are in the [README](../README.md) and [DOCKER-SETUP.md](DOCKER-SETUP.
 
 1. Get the code and copy `.env.example` to `.env`.
 2. Put a model folder in `ml/models/` (or add it later in the OCR Workspace).
-3. Run `docker-start.ps1` (Windows) or `docker-start.sh` (Mac/Linux), then `docker compose exec web php artisan key:generate` and `docker compose run --rm migrate --seed` (migrations run as the database owner, which the running app never uses).
+3. Run `docker-start.ps1` (Windows) or `docker-start.sh` (Mac/Linux), then `docker compose exec web php artisan key:generate` and `docker compose run --rm migrate` (migrations run as the database owner, which the running app never uses).
 4. Open http://localhost:8080, sign in, choose a new password, and activate the model in the OCR Workspace.
 5. In Account Settings, make the **recovery codes** and keep them somewhere safe.
 
@@ -1620,8 +1617,7 @@ In order of value for the defense and for real use:
 
 | Feature | Main files |
 | :--- | :--- |
-| All web addresses and their permissions | `routes/web.php` |
-| Permission rules | `app/Providers/AuthServiceProvider.php`, `app/Enums/RoleSlug.php` |
+| All web addresses | `routes/web.php` |
 | Sidebar menu | `app/Support/Navigation.php` |
 | Sign-in, forced password change | `app/Http/Controllers/Auth/LoginController.php`, `PasswordChangeController.php`, `app/Http/Middleware/`, `app/Http/Requests/Auth/LoginRequest.php` |
 | Forgot password, recovery codes | `app/Http/Controllers/Auth/PasswordRecoveryController.php`, `app/Models/User.php`, `resources/views/auth/forgot-password.blade.php` |

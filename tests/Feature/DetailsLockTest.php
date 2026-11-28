@@ -17,7 +17,7 @@ class DetailsLockTest extends TestCase
 
     public function test_the_first_change_saves_and_locks_both(): void
     {
-        $user = User::factory()->superAdmin()->create(['name' => 'Rosa', 'username' => 'rosa']);
+        $user = User::factory()->create(['name' => 'Rosa', 'username' => 'rosa']);
 
         $this->actingAs($user)
             ->from(route('settings.edit'))
@@ -31,7 +31,7 @@ class DetailsLockTest extends TestCase
 
     public function test_settings_shows_name_and_username_without_a_way_to_edit_them(): void
     {
-        $user = User::factory()->superAdmin()->create(['name' => 'Rosa', 'username' => 'rosa']);
+        $user = User::factory()->create(['name' => 'Rosa', 'username' => 'rosa']);
 
         $this->actingAs($user)
             ->get(route('settings.edit'))
@@ -43,7 +43,7 @@ class DetailsLockTest extends TestCase
 
     public function test_a_locked_account_cannot_change_them_again(): void
     {
-        $user = User::factory()->superAdmin()->create(['name' => 'Rosa', 'username' => 'rosa']);
+        $user = User::factory()->create(['name' => 'Rosa', 'username' => 'rosa']);
         $user->forceFill(['details_locked_at' => now()])->save();
 
         $this->actingAs($user)
@@ -59,7 +59,7 @@ class DetailsLockTest extends TestCase
 
     public function test_saving_without_a_change_does_not_lock(): void
     {
-        $user = User::factory()->superAdmin()->create(['name' => 'Rosa', 'username' => 'rosa']);
+        $user = User::factory()->create(['name' => 'Rosa', 'username' => 'rosa']);
 
         $this->actingAs($user)
             ->put(route('settings.profile.update'), ['name' => 'Rosa', 'username' => 'rosa'])
@@ -70,7 +70,7 @@ class DetailsLockTest extends TestCase
 
     public function test_the_unlock_command_allows_one_more_change(): void
     {
-        $user = User::factory()->superAdmin()->create(['name' => 'Rosa', 'username' => 'rosa']);
+        $user = User::factory()->create(['name' => 'Rosa', 'username' => 'rosa']);
         $user->forceFill(['details_locked_at' => now()])->save();
 
         $this->artisan('crms:unlock-details')->assertSuccessful();

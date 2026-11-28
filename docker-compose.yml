@@ -159,7 +159,7 @@ services:
   # Changes the tables (php artisan migrate) as the owner account, then stops.
   # Not started by "up": run it after an update with
   #   docker compose run --rm migrate
-  # (add --seed the first time). The running app never holds the owner's password.
+  # (also the first time). The running app never holds the owner's password.
   migrate:
     <<: *app
     profiles: ["tools"]
