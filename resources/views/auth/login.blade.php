@@ -19,10 +19,11 @@
         </div>
 
         {{-- form-password-toggle is what helpers.js binds the eye icon to. --}}
-        <div class="mb-6 form-password-toggle">
+        {{-- The link is after the password box in the page (so Tab goes username, then password)
+             and is placed on the label's line with position-absolute. --}}
+        <div class="mb-6 form-password-toggle position-relative">
             <div class="d-flex justify-content-between align-items-baseline">
                 <label class="form-label" for="password">Password</label>
-                <a href="{{ route('password.recover') }}" class="small">Forgot password?</a>
             </div>
             <div class="input-group input-group-merge @error('password') is-invalid @enderror">
                 <input type="password" id="password" name="password" class="form-control" @error('password') autofocus @enderror
@@ -35,6 +36,7 @@
             @error('password')
                 <div class="invalid-feedback d-block">{{ $message }}</div>
             @enderror
+            <a href="{{ route('password.recover') }}" class="small position-absolute top-0 end-0">Forgot password?</a>
         </div>
 
         <div class="mb-8">

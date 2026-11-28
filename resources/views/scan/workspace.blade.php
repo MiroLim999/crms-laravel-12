@@ -15433,9 +15433,8 @@
             // Verify's own buttons for this field, pressed from here.
             const tools = document.createElement('div');
             tools.className = 'review-inspector__actions';
-            // Adjust outline and Delete crop are not offered here (the reviewer checks
-            // values in the table); a crop deleted earlier can still be drawn again.
-            ['.validation-field__draw-again']
+            // Adjust outline and Delete crop (a crop deleted earlier is drawn again).
+            ['.validation-field__adjust:not(.validation-field__delete-crop)', '.validation-field__delete-crop', '.validation-field__draw-again']
                 .map((selector) => row.querySelector(selector))
                 .filter((button) => button instanceof HTMLButtonElement)
                 .forEach((button) => {

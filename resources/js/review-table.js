@@ -2000,6 +2000,28 @@ export class ReviewTable {
     }
 
     /**
+     * Pick the next row after `after` (wraps round) that still has a value to check,
+     * keeping the picked column. Stays put when every other row is checked.
+     */
+    selectNextRowToCheck(after = this.active?.row ?? 0) {
+        const rows = this.model.rows.length;
+        const columns = this.model.columns.length;
+        if (!this.active || rows * columns === 0) return false;
+        const wantsCheck = (row) => this.model.columns.some((_, column) => {
+            const cell = this.cell(row, column);
+            return cell.refs.length > 0 && String(this.valueOf(cell) ?? '').trim() !== '' && this.isUnverified(cell);
+        });
+        for (let step = 1; step < rows; step += 1) {
+            const row = (after + step) % rows;
+            if (wantsCheck(row)) {
+                this.select(row, this.active.column);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Write the date cells among `cells` as they are saved (YYYY-MM-DD: "2-18-57"
      * becomes 1957-02-18), so a checked date is the converted one. One change for
      * Ctrl+Z; a date that cannot be read whole is left as it is.
@@ -2685,10 +2707,17 @@ export class ReviewTable {
         if (event.key === ' ' && this.onToggle) {
             event.preventDefault();
             event.stopPropagation();
-            const cells = this.selectedRows().map((picked) => this.cell(picked, column)).filter(Boolean);
+            // The whole picked row (or rows): every scanned cell that has a value. Cells with
+            // nothing read have nothing to check, so they are left out without a warning.
+            const picked = this.selectedRows();
+            const rowCells = picked
+                .flatMap((pickedRow) => this.model.columns.map((_, index) => this.cell(pickedRow, index)))
+                .filter((cell) => cell && cell.refs.length > 0 && String(this.valueOf(cell) ?? '').trim() !== '');
+            // A row with nothing to check: the picked cell is asked alone, so it says why.
+            const cells = rowCells.length > 0 ? rowCells : [this.cell(row, column)].filter(Boolean);
             const checked = this.onToggle(cells);
-            // One cell checked: on to the next one still to check (the next column, then the next row).
-            if (checked && cells.length === 1) this.selectNextToCheck();
+            // Checked: on to the next row still to check, in the same column.
+            if (checked) this.selectNextRowToCheck(Math.max(...picked));
             return;
         }
         // Typing on a picked cell replaces its value, as in a spreadsheet.

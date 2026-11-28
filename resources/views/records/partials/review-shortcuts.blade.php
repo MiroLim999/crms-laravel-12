@@ -16,7 +16,7 @@
         <p class="marker-shortcuts-menu__note">On a Mac, <kbd>⌘</kbd> is Command and <kbd>Delete</kbd> is Backspace.</p>
         @if (empty($savedRecord))
             {{-- The scan workspace's Check & Save: each value checked against its handwriting. --}}
-            <div><span><kbd>Space</kbd></span><small>Checked against the handwriting (again: unchecked); goes to the next cell to check</small></div>
+            <div><span><kbd>Space</kbd></span><small>Checks the whole row against the handwriting (again: unchecked); goes to the next row to check</small></div>
             <div><span>Grey cell</span><small>Not checked yet: not saved until checked</small></div>
             <div><span>Orange cell</span><small>Read with low confidence: look at it first</small></div>
         @endif

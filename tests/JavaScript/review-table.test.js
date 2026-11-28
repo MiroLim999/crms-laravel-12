@@ -310,7 +310,7 @@ test('a person with nothing checked is shown but not downloaded, saved or checke
     assert.deepEqual(table.exportTable(), [['Row', 'Name', 'Sex'], ['01', 'ANA CRUZ', ''], ['02', 'BEN REYES', '']]);
 });
 
-test('Space checks the picked cell through onToggle and goes on to the next value to check; it never starts an edit', () => {
+test('Space checks the whole picked row through onToggle and goes on to the next row to check; it never starts an edit', () => {
     // No DOM here: the key handler only asks whether the target is an element.
     const hadElement = 'Element' in globalThis;
     if (!hadElement) globalThis.Element = class {};
@@ -345,7 +345,8 @@ test('Space checks the picked cell through onToggle and goes on to the next valu
     let edited = false;
     table.edit = () => { edited = true; };
     listeners.keydown({ key: ' ', target: null, preventDefault() {}, stopPropagation() {} });
-    assert.deepEqual(toggled, [['person-1']]);
+    // Both cells of row 1 are asked at once (not just the picked one).
+    assert.deepEqual(toggled, [['person-1', 'person-1']]);
     assert.equal(edited, false);
     assert.deepEqual(table.active, { row: 1, column: 0 });
     if (!hadElement) delete globalThis.Element;
