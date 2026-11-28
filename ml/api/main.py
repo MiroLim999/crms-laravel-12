@@ -767,7 +767,15 @@ def _run_at_full_speed():
         pass
 
 
-app = FastAPI(title="CRMS TrOCR service", lifespan=lifespan)
+# No /docs, /redoc or /openapi.json: they would list every endpoint to anyone
+# who can reach the port, without the service key.
+app = FastAPI(
+    title="CRMS TrOCR service",
+    lifespan=lifespan,
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+)
 
 app.add_middleware(
     CORSMiddleware,

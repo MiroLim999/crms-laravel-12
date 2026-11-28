@@ -2,6 +2,9 @@
 # Windows environment (.venv) that reads crops today, so a container reads them
 # the same way. Taken on 2026-10-23.
 #
+# Security updates on 2026-11-29 (pip-audit): Pillow 13.0.0, filelock 4.3.2,
+# and the web layer (fastapi, starlette, python-multipart, pydantic, uvicorn).
+#
 # torch and torchvision are not listed: the Dockerfile installs their CPU builds
 # first, from PyTorch's own index. matplotlib and pandas (in ml/requirements.txt)
 # are left out because only the training scripts use them.
@@ -11,16 +14,15 @@ tokenizers==0.22.2
 safetensors==0.8.0
 huggingface-hub==1.26.0
 numpy==2.4.4
-Pillow==12.2.0
+Pillow==13.0.0
 regex==2026.7.19
 pyyaml==6.0.3
 tqdm==4.70.0
 packaging==26.3
-filelock==3.29.0
+filelock==4.3.2
 
-fastapi==0.115.6
-starlette==0.41.3
-uvicorn[standard]==0.34.0
-python-multipart==0.0.20
-pydantic==2.10.5
-pydantic-core==2.27.2
+fastapi==0.165.0
+starlette==1.10.0
+uvicorn[standard]==0.55.0
+python-multipart==0.0.34
+pydantic==2.14.4

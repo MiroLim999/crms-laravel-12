@@ -102,6 +102,9 @@ x-app: &app
     # Signed out after 30 minutes without a click, so a PC left unattended does
     # not stay signed in for long (Laravel's default is 120).
     SESSION_LIFETIME: "30"
+    # The session's contents are encrypted with APP_KEY before they are stored
+    # in the database, so a copy of the sessions table reveals nothing.
+    SESSION_ENCRYPT: "true"
     # The Set up CRMS page normally opens only on the CRMS computer itself. Inside
     # Docker every request comes from Docker's network, never 127.0.0.1, so the
     # address check is off here. The page asks for a one-time setup token

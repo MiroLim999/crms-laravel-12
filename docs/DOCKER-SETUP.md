@@ -141,6 +141,9 @@ The start script sets all of this up by itself, and checks it again on every sta
 | **No root in the containers** | The website, worker, scheduler and handwriting reader run as an ordinary user (`crms`), with every Linux capability dropped and `no-new-privileges`. The code in the image belongs to root, so they can read it but never change it; they write only scans, logs and models. |
 | **No test tools in the running image** | The image the website runs has no PHPUnit, Faker or Composer. The tests have their own image: `docker compose run --rm --build test`. |
 | **Memory and process limits** | A runaway page or upload stops its own container, not the computer: website 2 GB, worker 6 GB, reader 6 GB, scheduler 512 MB. Change them with `CRMS_WEB_MEMORY`, `CRMS_WORKER_MEMORY` and `CRMS_OCR_MEMORY` in `.env` (e.g. `8g`). |
+| **Encrypted sessions** | Sign-in sessions are encrypted with `APP_KEY` before they are stored (`SESSION_ENCRYPT`), so a copy of the sessions table reveals nothing. |
+| **No API map** | The handwriting reader does not publish `/docs` or `/openapi.json`, so nothing lists its endpoints to whoever can reach the port. |
+| **Patched packages** | Python packages checked with `pip-audit` on 29 Nov 2026 and updated (Pillow 13, Starlette 1.10, python-multipart 0.0.34, aiohttp, filelock, setuptools, certifi). |
 | **Host names** | The site answers only to `localhost`, `127.0.0.1` and `APP_URL`'s host. To open it by another name or address, add it to `CRMS_TRUSTED_HOSTS` in `.env` (comma-separated). |
 
 **Check it:**
