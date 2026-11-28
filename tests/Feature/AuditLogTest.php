@@ -95,13 +95,13 @@ class AuditLogTest extends TestCase
         $user = User::factory()->superAdmin()->create(['name' => 'Same Name']);
         $this->actingAs($user);
 
-        $user->email = 'changed@example.test';
+        $user->username = 'changed';
         app(AuditLogger::class)->saveAndLog('user.updated', $user);
 
         $entry = AuditLog::latest('id')->first();
 
         $this->assertArrayNotHasKey('name', $entry->new_values);
-        $this->assertArrayHasKey('email', $entry->new_values);
+        $this->assertArrayHasKey('username', $entry->new_values);
     }
 
     public function test_the_actor_survives_deletion_of_their_account(): void

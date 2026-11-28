@@ -41,14 +41,15 @@
             </div>
 
             <div class="mb-6">
-                <label for="email" class="form-label">Email</label>
-                <input type="email" id="email" name="email" value="{{ old('email') }}"
-                    class="form-control @error('email') is-invalid @enderror" placeholder="you@example.com" required
-                    autocomplete="username">
-                @error('email')
+                <label for="username" class="form-label">Username</label>
+                <input type="text" id="username" name="username" value="{{ old('username') }}"
+                    class="form-control @error('username') is-invalid @enderror" placeholder="e.g. registrar" required
+                    minlength="3" maxlength="30" pattern="[A-Za-z0-9._\-]+" autocomplete="username"
+                    autocapitalize="none" spellcheck="false">
+                @error('username')
                     <div class="invalid-feedback">{{ $message }}</div>
                 @enderror
-                <div class="form-text">You sign in with this. It does not need to receive mail.</div>
+                <div class="form-text">You sign in with this. 3 to 30 letters or digits; dots, dashes and underscores are allowed, spaces are not.</div>
             </div>
 
             <div class="mb-6 form-password-toggle">

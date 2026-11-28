@@ -22,7 +22,6 @@ Good to know:
 
 - Before `migrate --seed` runs, the worker may show `Restarting`. That is normal.
 - **Linux, upgrading from an older CRMS:** its containers ran as root, so files they wrote may belong to root. `docker-start.sh` says so; hand them over with `sudo chown -R 1000:1000 docker-data/storage ml/models`.
-- After an update, run `docker compose run --rm migrate`: it adds what two-factor sign-in needs. The next sign-in then asks to set up the authenticator app.
 - The first visit opens **Set up CRMS**, which asks for a **setup token**. See it with `docker compose exec web php artisan crms:setup-token`. It stops working once the account is made.
 - `docker compose ps` should show `crms-ocr-1` and `crms-mysql-1` as `Up (healthy)`.
 - Docker Desktop is free for personal use, education and small businesses. Larger companies may need a paid subscription.
@@ -96,9 +95,17 @@ Docker builds whatever is in the project folder, so first make sure the folder h
 
 Docker Desktop only has to show **Engine running**; the start script builds and starts the containers itself, so there is no need to start them first. Records and models are not touched.
 
+`migrate` prints `Nothing to migrate` when the database is already up to date. That is normal.
+
 The rebuild also gives the **worker** the new code. If you ever change the code without rebuilding (or a scan behaves like the old version), restart it: `docker compose restart worker`.
 
-> **Updating past 15 November 2026:** `migrate` deletes the old correction requests (the `change_requests` tables), because saved records are now edited in **Review & Export**. The records and their current values stay, and the Audit Log keeps every old correction. Make a [backup](#backup-and-restore) first if you might need those requests as they were.
+**Free disk space after a few updates:** each rebuild leaves the previous images behind (several GB). Once CRMS runs well on the new version, remove them with `docker image prune`. Records, scans and models are not touched.
+
+> **Updating past 15 November 2026:** `migrate` deletes the old correction requests (the `change_requests` tables), because saved records are now edited in **Check & Save** (it was called Review & Export). The records and their current values stay, and the Audit Log keeps every old correction. Make a [backup](#backup-and-restore) first if you might need those requests as they were.
+
+> **Updating past 28 November 2026:** `migrate` adds two-factor sign-in. The next sign-in asks you to set up an authenticator app on your phone (see the [README](../README.md#first-login)). Signed-in sessions now end after 30 minutes without a click.
+
+> **Updating past 29 November 2026:** CRMS signs in with a **username** instead of an email. `migrate` gives the existing account the part of its email before the `@` (`superadmin@admin.com` becomes `superadmin`), then removes the email from the database. Not sure what it is? `docker compose exec web php artisan crms:reset-password` prints it, with a temporary password.
 
 ---
 
@@ -173,10 +180,12 @@ It refuses a backup that was changed or damaged since it was made. Every table i
 | :--- | :--- |
 | `port is already allocated` / `address already in use` | Another program uses 8080 or 8081. Close it, or change the port in `docker-compose.yml` (8080 under `web`; 8081 under `ocr` **and** in `OCR_BROWSER_API_URL`). |
 | `fatal: not a git repository` (or `docker compose` says it found no configuration file) | The terminal is not in the project folder. Run `cd` to the project folder (see [Updates](#updates)). |
-| `bind source path does not exist` (mentions `.env`) | `.env` is missing. Create it (step 2), then start again. |
+| `bind source path does not exist` (mentions `.env`) | `.env` is missing. Create it ([README step 1](../README.md#step-1-get-the-code)), then start again. |
 | `secret ... not found` / `docker-data/secrets/... no such file` | You started with `docker compose up` before the start script ever ran. Run the start script once: it makes the secrets. |
 | `Access denied for user 'crms_app'` | The database was not secured yet. Run `docker compose exec mysql crms-secure-database`. |
 | `CREATE command denied to user 'crms_app'` | A migration was run in the `web` container. Use `docker compose run --rm migrate` instead. |
+| Forgot the password, or lost the phone with the authenticator app | Use a recovery code (**Forgot password?** on the sign-in page), or run `docker compose exec web php artisan crms:reset-password`. It prints a temporary password; the next sign-in sets up the authenticator app again. |
+| An NVIDIA card is here, but the start script says Docker cannot use it (Linux) | Install the NVIDIA Container Toolkit, or keep using the processor (see [NVIDIA GPU](#nvidia-gpu)). |
 | A scan waits forever | Worker is not running. Run `docker compose ps` and `docker compose logs worker`. |
 | **OCR service offline** | Reader is still starting. Wait a minute and reload. Still offline: `docker compose logs ocr`. |
 | Windows: WSL or virtualization missing | Enable virtualization in the BIOS, restart, run `wsl --update`. |

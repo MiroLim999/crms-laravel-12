@@ -94,7 +94,7 @@ Route::middleware('auth')->group(function () {
 
     Route::get('dashboard', DashboardController::class)->name('dashboard');
 
-    // Your own name, email and password.
+    // Your own name, username and password.
     Route::get('settings', [AccountSettingsController::class, 'edit'])->name('settings.edit');
     Route::put('settings/profile', [AccountSettingsController::class, 'updateProfile'])
         ->name('settings.profile.update');

@@ -18,7 +18,7 @@ use Illuminate\View\View;
 
 /**
  * Set up CRMS: the one-time page where the Super Admin chooses their own name,
- * email and password. There is no default account with a known password.
+ * username and password. There is no default account with a known password.
  *
  * Open only while no account exists, and by default only on the CRMS computer
  * itself (FirstRunSetup::allowedFrom).
@@ -63,9 +63,9 @@ class SetupController extends Controller
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'string', 'email', 'max:255'],
+            'username' => User::usernameRules(),
             'password' => ['required', 'confirmed', Password::min(8)->letters()->numbers()],
-        ]);
+        ], User::USERNAME_MESSAGES);
 
         $user = DB::transaction(function () use ($validated): ?User {
             $role = Role::firstOrCreate(
@@ -83,7 +83,7 @@ class SetupController extends Controller
 
             $user = User::create([
                 'name' => trim($validated['name']),
-                'email' => mb_strtolower(trim($validated['email'])),
+                'username' => User::normalizeUsername($validated['username']),
                 'password' => $validated['password'],
                 'role_id' => $role->getKey(),
                 'must_change_password' => false,

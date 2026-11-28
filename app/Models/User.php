@@ -17,7 +17,7 @@ class User extends Authenticatable
 
     protected $fillable = [
         'name',
-        'email',
+        'username',
         'password',
         'role_id',
         'must_change_password',
@@ -29,6 +29,30 @@ class User extends Authenticatable
         'recovery_codes',
         'two_factor_secret',
     ];
+
+    /**
+     * What a username may be: 3 to 30 letters, digits, dots, dashes and
+     * underscores. Stored in lower case; signing in ignores case.
+     *
+     * @return array<int, mixed>
+     */
+    public static function usernameRules(): array
+    {
+        return ['required', 'string', 'min:3', 'max:30', 'regex:/^[A-Za-z0-9._-]+$/'];
+    }
+
+    /** @var array<string, string> */
+    public const USERNAME_MESSAGES = [
+        'username.required' => 'Enter a username.',
+        'username.min' => 'A username is at least 3 characters.',
+        'username.max' => 'A username is at most 30 characters.',
+        'username.regex' => 'Use only letters, digits, dots (.), dashes (-) and underscores (_), with no spaces.',
+    ];
+
+    public static function normalizeUsername(?string $username): string
+    {
+        return mb_strtolower(trim((string) $username));
+    }
 
     /** How many recovery codes are made at a time. */
     public const RECOVERY_CODE_COUNT = 10;
@@ -43,7 +67,7 @@ class User extends Authenticatable
             'two_factor_secret' => 'encrypted',
             'two_factor_confirmed_at' => 'datetime',
             'two_factor_last_step' => 'integer',
-            // Name and email changed once from settings: locked since then (null: still editable).
+            // Name and username changed once from settings: locked since then (null: still editable).
             'details_locked_at' => 'datetime',
             'must_change_password' => 'boolean',
             'password_changed_at' => 'datetime',

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\User;
 use App\Services\AuditLogger;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -10,7 +11,7 @@ use Illuminate\Validation\Rules\Password;
 use Illuminate\View\View;
 
 /**
- * Account settings: the account's own name, email and password, its
+ * Account settings: the account's own name, username and password, its
  * recovery codes.
  */
 class AccountSettingsController extends Controller
@@ -23,7 +24,7 @@ class AccountSettingsController extends Controller
     }
 
     /**
-     * Name and email can be changed once: the first save that changes them
+     * Name and username can be changed once: the first save that changes them
      * locks both (`php artisan crms:unlock-details` opens them again).
      */
     public function updateProfile(Request $request): RedirectResponse
@@ -31,16 +32,16 @@ class AccountSettingsController extends Controller
         $user = $request->user();
 
         if ($user->details_locked_at !== null) {
-            return back()->with('error', 'Your name and email were already changed once and can no longer be edited here.');
+            return back()->with('error', 'Your name and username were already changed once and can no longer be edited here.');
         }
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'string', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->getKey())],
-        ]);
+            'username' => [...User::usernameRules(), Rule::unique('users', 'username')->ignore($user->getKey())],
+        ], User::USERNAME_MESSAGES + ['username.unique' => 'Another account already uses this username.']);
 
         $validated['name'] = trim($validated['name']);
-        $validated['email'] = mb_strtolower(trim($validated['email']));
+        $validated['username'] = User::normalizeUsername($validated['username']);
 
         $user->fill($validated);
 
@@ -48,11 +49,11 @@ class AccountSettingsController extends Controller
             return back()->with('info', 'Nothing to save: your details were already like that.');
         }
 
-        $this->audit->saveAndLog('user.updated', $user, 'Name or email changed from account settings.');
+        $this->audit->saveAndLog('user.updated', $user, 'Name or username changed from account settings.');
         // That was the one change allowed: both are locked from now on.
         $user->forceFill(['details_locked_at' => now()])->save();
 
-        return back()->with('success', 'Your details have been saved. Your name and email are now locked.');
+        return back()->with('success', 'Your details have been saved. Your name and username are now locked.');
     }
 
     public function updatePassword(Request $request): RedirectResponse

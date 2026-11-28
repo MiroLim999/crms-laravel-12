@@ -111,6 +111,6 @@ class TwoFactorChallengeController extends Controller
     {
         return redirect()
             ->route('login')
-            ->with('warning', 'Sign in again: enter your email and password first.');
+            ->with('warning', 'Sign in again: enter your username and password first.');
     }
 }

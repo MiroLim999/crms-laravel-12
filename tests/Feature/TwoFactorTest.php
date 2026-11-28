@@ -24,7 +24,7 @@ class TwoFactorTest extends TestCase
 
     private function password(User $user): \Illuminate\Testing\TestResponse
     {
-        return $this->post(route('login.store'), ['email' => $user->email, 'password' => 'password']);
+        return $this->post(route('login.store'), ['username' => $user->username, 'password' => 'password']);
     }
 
     // ------------------------------------------------------------- required
@@ -41,12 +41,12 @@ class TwoFactorTest extends TestCase
 
         $page = $this->get(route('two-factor.setup'))->assertOk()->assertSee('<svg', false)->assertSee('Google Authenticator');
 
-        // The key on the page is the one the code must come from.
+        // The key the code must come from is only in the QR code, never shown as text.
         $secret = session()->has('two_factor_setup')
             ? \Illuminate\Support\Facades\Crypt::decryptString(session('two_factor_setup'))
             : null;
         $this->assertNotNull($secret);
-        $page->assertSee($this->twoFactor()->formatSecret($secret));
+        $page->assertDontSee($secret)->assertDontSee('Cannot scan?');
 
         // A wrong code: not turned on.
         $this->post(route('two-factor.setup.store'), ['code' => '000000'])->assertSessionHasErrors('code');
@@ -71,13 +71,13 @@ class TwoFactorTest extends TestCase
         $this->assertArrayNotHasKey('two_factor_secret', $user->toArray());
     }
 
-    public function test_the_app_shows_the_email_with_a_plain_at_sign(): void
+    public function test_the_app_lists_the_account_by_its_username(): void
     {
-        $user = User::factory()->create(['email' => 'clerk@gmail.com']);
+        $user = User::factory()->create(['username' => 'clerk']);
 
         $url = $this->twoFactor()->otpauthUrl($user, $user->two_factor_secret);
 
-        $this->assertStringStartsWith('otpauth://totp/CRMS:clerk@gmail.com?secret=', $url);
+        $this->assertStringStartsWith('otpauth://totp/CRMS:clerk?secret=', $url);
         $this->assertStringNotContainsString('%40', $url);
         $this->assertStringContainsString('&issuer=CRMS', $url);
     }

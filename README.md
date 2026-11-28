@@ -97,7 +97,7 @@ Updates, backups, the NVIDIA GPU and troubleshooting: **[docs/DOCKER-SETUP.md](d
 ## First Login
 
 CRMS has **one account**, the Super Admin. There is **no default password**: the first time CRMS is opened, it shows
-**Set up CRMS**, where you type your name, the email you will sign in with, and your own password. This page works
+**Set up CRMS**, where you type your name, the username you will sign in with, and your own password. This page works
 **once**, and only on the CRMS computer itself, so nobody else on the network can make the account first.
 In Docker the page also asks for a **setup token**; see it with `docker compose exec web php artisan crms:setup-token`.
 
@@ -114,7 +114,7 @@ Then, in **Account Settings** (CRMS opens it right after that; later: initials b
 - **Two-factor sign-in → Set up on a new phone**: for a new or lost phone (needs your password).
 
 Signing out happens by itself after **30 minutes** without a click (`SESSION_LIFETIME`).
-- **Your details**: your name and email. They can be changed **once**; after that they are locked
+- **Your details**: your name and username. They can be changed **once**; after that they are locked
   (`php artisan crms:unlock-details` on the CRMS computer allows one more change).
 
 Running `php artisan db:seed` never makes or changes an account.
@@ -123,7 +123,7 @@ Running `php artisan db:seed` never makes or changes an account.
 
 There is no email when offline. Two ways back in:
 
-1. On the sign-in page, click **Forgot password?**, type your email and one of your **recovery codes**, then choose a
+1. On the sign-in page, click **Forgot password?**, type your username and one of your **recovery codes**, then choose a
    new password. Each code works once.
 2. On the CRMS computer, in the project folder, run:
 

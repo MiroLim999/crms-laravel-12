@@ -16,10 +16,10 @@ class PasswordRecoveryTest extends TestCase
 {
     use RefreshDatabase;
 
-    /** Both steps: email + code, then (when the code is accepted) the new password. */
-    private function recover(string $email, string $code, string $password = 'newpass123'): \Illuminate\Testing\TestResponse
+    /** Both steps: username + code, then (when the code is accepted) the new password. */
+    private function recover(string $username, string $code, string $password = 'newpass123'): \Illuminate\Testing\TestResponse
     {
-        $step1 = $this->post(route('password.recover.store'), ['email' => $email, 'code' => $code]);
+        $step1 = $this->post(route('password.recover.store'), ['username' => $username, 'code' => $code]);
         if (! session()->has('password_recovery')) {
             return $step1;
         }
@@ -42,7 +42,7 @@ class PasswordRecoveryTest extends TestCase
             ->assertDontSee('name="password"', false);
 
         // The code is accepted but not used up yet.
-        $this->post(route('password.recover.store'), ['email' => $user->email, 'code' => $codes[0]])
+        $this->post(route('password.recover.store'), ['username' => $user->username, 'code' => $codes[0]])
             ->assertRedirect(route('password.recover'));
         $this->assertSame(10, $user->refresh()->recoveryCodesLeft());
         $this->assertStringNotContainsString($codes[0], json_encode(session('password_recovery')));
@@ -76,7 +76,7 @@ class PasswordRecoveryTest extends TestCase
             ->assertSessionHas('warning');
         $this->assertTrue(Hash::check('password', $user->refresh()->password));
 
-        $this->post(route('password.recover.store'), ['email' => $user->email, 'code' => $codes[0]]);
+        $this->post(route('password.recover.store'), ['username' => $user->username, 'code' => $codes[0]]);
         $this->travel(11)->minutes();
 
         $this->post(route('password.recover.reset'), ['password' => 'newpass123', 'password_confirmation' => 'newpass123'])
@@ -91,7 +91,7 @@ class PasswordRecoveryTest extends TestCase
         $user = User::factory()->superAdmin()->create(['password' => 'password']);
         $codes = $user->generateRecoveryCodes();
 
-        $this->post(route('password.recover.store'), ['email' => $user->email, 'code' => $codes[0]]);
+        $this->post(route('password.recover.store'), ['username' => $user->username, 'code' => $codes[0]]);
         $this->get(route('password.recover', ['start-over' => 1]))->assertRedirect(route('password.recover'));
         $this->get(route('password.recover'))->assertSee('Recovery code')->assertDontSee('Code accepted for');
         $this->assertSame(10, $user->refresh()->recoveryCodesLeft());
@@ -145,7 +145,7 @@ class PasswordRecoveryTest extends TestCase
         $user = User::factory()->superAdmin()->create(['password' => 'password']);
         $codes = $user->generateRecoveryCodes();
 
-        $this->recover($user->email, $codes[3])
+        $this->recover($user->username, $codes[3])
             ->assertRedirect(route('login'))
             ->assertSessionHas('success');
 
@@ -155,28 +155,28 @@ class PasswordRecoveryTest extends TestCase
         $this->assertTrue(AuditLog::where('action', 'user.password_recovered')->exists());
 
         // The same code again: refused, and the password stays.
-        $this->recover($user->email, $codes[3], 'another123')->assertSessionHasErrors('code');
+        $this->recover($user->username, $codes[3], 'another123')->assertSessionHasErrors('code');
         $this->assertTrue(Hash::check('newpass123', $user->refresh()->password));
 
         // Another code still works; written with a space it is the same code.
-        $this->recover($user->email, substr($codes[5], 0, 5).' '.substr($codes[5], 5), 'third1234')
+        $this->recover($user->username, substr($codes[5], 0, 5).' '.substr($codes[5], 5), 'third1234')
             ->assertRedirect(route('login'));
         $this->assertTrue(Hash::check('third1234', $user->refresh()->password));
         $this->assertSame(8, $user->recoveryCodesLeft());
 
         // Pasted with a narrow no-break space or a dash, or typed in lower case: still the code.
-        $this->recover($user->email, ' '.substr($codes[6], 0, 5)."\u{202F}".substr($codes[6], 5).' ', 'fourth123')
+        $this->recover($user->username, ' '.substr($codes[6], 0, 5)."\u{202F}".substr($codes[6], 5).' ', 'fourth123')
             ->assertRedirect(route('login'));
-        $this->recover($user->email, strtolower(substr($codes[7], 0, 5).'-'.substr($codes[7], 5)), 'fifth1234')
+        $this->recover($user->username, strtolower(substr($codes[7], 0, 5).'-'.substr($codes[7], 5)), 'fifth1234')
             ->assertRedirect(route('login'));
         $this->assertSame(6, $user->refresh()->recoveryCodesLeft());
 
         // Not a code's shape: the format message.
-        $this->recover($user->email, '12345')
+        $this->recover($user->username, '12345')
             ->assertSessionHasErrors(['code' => 'A recovery code is 10 letters and digits, like ABCDE-12345.']);
     }
 
-    public function test_a_wrong_code_or_email_is_refused_the_same_way(): void
+    public function test_a_wrong_code_or_username_is_refused_the_same_way(): void
     {
         $user = User::factory()->superAdmin()->create(['password' => 'password']);
         $codes = $user->generateRecoveryCodes();
@@ -185,8 +185,8 @@ class PasswordRecoveryTest extends TestCase
             $wrong = str_pad((string) ((int) $wrong + 1), 10, '0', STR_PAD_LEFT);
         }
 
-        $this->recover($user->email, $wrong)->assertSessionHasErrors(['code' => 'That email and recovery code do not match.']);
-        $this->recover('nobody@example.com', $codes[0])->assertSessionHasErrors(['code' => 'That email and recovery code do not match.']);
+        $this->recover($user->username, $wrong)->assertSessionHasErrors(['code' => 'That username and recovery code do not match.']);
+        $this->recover('nobody', $codes[0])->assertSessionHasErrors(['code' => 'That username and recovery code do not match.']);
 
         $this->assertTrue(Hash::check('password', $user->refresh()->password));
         $this->assertSame(10, $user->recoveryCodesLeft());
@@ -199,7 +199,7 @@ class PasswordRecoveryTest extends TestCase
         $new = $user->generateRecoveryCodes();
         $stale = collect($old)->first(fn ($code) => ! in_array($code, $new, true));
 
-        $this->recover($user->email, $stale)->assertSessionHasErrors('code');
+        $this->recover($user->username, $stale)->assertSessionHasErrors('code');
         $this->assertTrue(Hash::check('password', $user->refresh()->password));
     }
 
@@ -213,11 +213,11 @@ class PasswordRecoveryTest extends TestCase
             ->take(5);
 
         foreach ($wrong as $code) {
-            $this->recover($user->email, $code)->assertSessionHasErrors('code');
+            $this->recover($user->username, $code)->assertSessionHasErrors('code');
         }
 
         // Even the right code waits now.
-        $this->recover($user->email, $codes[0])->assertSessionHasErrors('code');
+        $this->recover($user->username, $codes[0])->assertSessionHasErrors('code');
         $this->assertStringContainsString('Too many tries', session('errors')->first('code'));
         $this->assertTrue(Hash::check('password', $user->refresh()->password));
         $this->assertSame(10, $user->recoveryCodesLeft());
@@ -234,7 +234,7 @@ class PasswordRecoveryTest extends TestCase
 
         // Read off paper: O for 0, l for 1.
         $typed = strtr(strtolower($withZeroOrOne), ['0' => 'O', '1' => 'l']);
-        $this->recover($user->email, $typed)->assertRedirect(route('login'));
+        $this->recover($user->username, $typed)->assertRedirect(route('login'));
     }
 
     public function test_old_six_digit_codes_still_work_until_a_new_set_is_made(): void
@@ -251,13 +251,13 @@ class PasswordRecoveryTest extends TestCase
         $this->actingAs($user)->get(route('settings.edit'))->assertOk()->assertSee('Make a new set of codes.');
         auth()->logout();
 
-        $this->recover($user->email, '123 456')->assertRedirect(route('login'));
+        $this->recover($user->username, '123 456')->assertRedirect(route('login'));
         $this->assertSame(1, $user->refresh()->recoveryCodesLeft());
 
         // A new set retires the rest, and the warning goes.
         $user->generateRecoveryCodes();
         $this->assertFalse($user->refresh()->hasOldRecoveryCodes());
-        $this->recover($user->email, '654321')->assertSessionHasErrors('code');
+        $this->recover($user->username, '654321')->assertSessionHasErrors('code');
         $this->actingAs($user)->get(route('settings.edit'))->assertDontSee('Make a new set of codes.');
     }
 }

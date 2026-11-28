@@ -36,15 +36,9 @@ class TwoFactor
         return $this->engine->generateSecretKey(32);
     }
 
-    /** The key as people type it into an app by hand: groups of four. */
-    public function formatSecret(string $secret): string
-    {
-        return implode(' ', str_split($secret, 4));
-    }
-
     /**
      * The QR code the app scans, as inline SVG (made here, offline). It holds
-     * only otpauth://totp/CRMS:<email>?secret=...&issuer=CRMS.
+     * only otpauth://totp/CRMS:<username>?secret=...&issuer=CRMS.
      */
     public function qrCodeSvg(User $user, string $secret): string
     {
@@ -56,13 +50,13 @@ class TwoFactor
     }
 
     /**
-     * The link in the QR code. The library writes the email's "@" as "%40",
-     * and some authenticator apps show that as it is ("name%40gmail.com");
-     * "@" is allowed there, so it is kept as it is.
+     * The link in the QR code; the app lists the account as CRMS (username).
+     * The library writes an "@" as "%40", which some authenticator apps show
+     * as it is; "@" is allowed there, so it is kept as it is.
      */
     public function otpauthUrl(User $user, string $secret): string
     {
-        $url = $this->engine->getQRCodeUrl('CRMS', $user->email, $secret);
+        $url = $this->engine->getQRCodeUrl('CRMS', $user->username, $secret);
         [$label, $query] = explode('?', $url, 2);
 
         return str_replace('%40', '@', $label).'?'.$query;

@@ -51,7 +51,7 @@ class ResetPassword extends Command
             actor: $user,
         );
 
-        $this->info("Email:              {$user->email}");
+        $this->info("Username:           {$user->username}");
         $this->info("Temporary password: {$temporary}");
         $this->line('Sign in with these. You will then be asked to choose your own password,');
         $this->line('then to set up the authenticator app on your phone again.');

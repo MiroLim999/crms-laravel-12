@@ -38,8 +38,8 @@ class TwoFactorSetupController extends Controller
         $secret = $this->pendingSecret($request);
 
         return view('auth.two-factor-setup', [
+            // Only the QR code: the key itself is never shown as text.
             'qrCode' => $this->twoFactor->qrCodeSvg($user, $secret),
-            'secret' => $this->twoFactor->formatSecret($secret),
         ]);
     }
 

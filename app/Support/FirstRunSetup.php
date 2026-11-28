@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\Storage;
  * The one-time Set up CRMS step: needed while no account exists.
  *
  * Replaces a seeded account with a published default password. The Super Admin
- * chooses their own email and password on the first visit instead.
+ * chooses their own username and password on the first visit instead.
  *
  * Who may do it:
  *  - by default (crms.setup.local_only) only the CRMS computer itself, judged by

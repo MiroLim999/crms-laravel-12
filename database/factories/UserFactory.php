@@ -26,7 +26,7 @@ class UserFactory extends Factory
     {
         return [
             'name' => fake()->name(),
-            'email' => fake()->unique()->safeEmail(),
+            'username' => fn () => strtolower(fake()->unique()->bothify('user.????##')),
             'password' => static::$password ??= Hash::make('password'),
             'role_id' => fn () => Role::of(RoleSlug::SuperAdmin)->getKey(),
             'must_change_password' => false,

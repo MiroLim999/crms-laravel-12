@@ -40,7 +40,7 @@ class AuthenticationTest extends TestCase
 
         // Step 1: the right password is not enough on its own.
         $this->post(route('login.store'), [
-            'email' => $user->email,
+            'username' => $user->username,
             'password' => 'password',
         ])->assertRedirect(route('two-factor.challenge'));
         $this->assertGuest();
@@ -52,6 +52,14 @@ class AuthenticationTest extends TestCase
 
         $this->assertAuthenticatedAs($user);
         $this->assertNotNull($user->fresh()->last_login_at);
+    }
+
+    public function test_the_username_is_not_case_sensitive(): void
+    {
+        User::factory()->superAdmin()->create(['username' => 'registrar', 'password' => 'password']);
+
+        $this->post(route('login.store'), ['username' => '  Registrar ', 'password' => 'password'])
+            ->assertRedirect(route('two-factor.challenge'));
     }
 
     public function test_authenticated_layout_has_responsive_navigation_controls(): void
@@ -85,32 +93,32 @@ class AuthenticationTest extends TestCase
         $user = User::factory()->superAdmin()->create(['password' => 'password']);
 
         $this->from(route('login'))->post(route('login.store'), [
-            'email' => $user->email,
+            'username' => $user->username,
             'password' => 'wrong-password',
         ])->assertRedirect(route('login'))
             ->assertSessionHasErrors(['password' => 'Wrong password. Check it and try again.'])
-            ->assertSessionDoesntHaveErrors('email');
+            ->assertSessionDoesntHaveErrors('username');
 
         $this->assertGuest();
 
-        // Back on the form: the email is still there, the password is not.
+        // Back on the form: the username is still there, the password is not.
         $this->get(route('login'))
-            ->assertSee('value="'.$user->email.'"', false)
+            ->assertSee('value="'.$user->username.'"', false)
             ->assertSee('Wrong password.')
             ->assertDontSee('wrong-password');
     }
 
-    public function test_an_unknown_email_is_named_as_the_wrong_one(): void
+    public function test_an_unknown_username_is_named_as_the_wrong_one(): void
     {
-        User::factory()->superAdmin()->create(['email' => 'clerk@example.test', 'password' => 'password']);
+        User::factory()->superAdmin()->create(['username' => 'clerk', 'password' => 'password']);
 
         $this->from(route('login'))->post(route('login.store'), [
-            'email' => 'clark@example.test',
+            'username' => 'clark',
             'password' => 'password',
-        ])->assertSessionHasErrors(['email' => 'No account uses this email. Check it and try again.'])
+        ])->assertSessionHasErrors(['username' => 'No account uses this username. Check it and try again.'])
             ->assertSessionDoesntHaveErrors('password');
 
-        $this->get(route('login'))->assertSee('value="clark@example.test"', false);
+        $this->get(route('login'))->assertSee('value="clark"', false);
         $this->assertGuest();
     }
 
@@ -131,42 +139,42 @@ class AuthenticationTest extends TestCase
 
         for ($i = 0; $i < 5; $i++) {
             $this->post(route('login.store'), [
-                'email' => $user->email,
+                'username' => $user->username,
                 'password' => 'wrong-password',
             ]);
         }
 
         $this->post(route('login.store'), [
-            'email' => $user->email,
+            'username' => $user->username,
             'password' => 'wrong-password',
-        ])->assertSessionHasErrors('email');
+        ])->assertSessionHasErrors('username');
 
         $this->assertStringContainsString(
             'Too many sign-in attempts',
-            session('errors')->first('email'),
+            session('errors')->first('username'),
         );
     }
 
-    public function test_a_new_email_each_time_cannot_fill_the_audit_log(): void
+    public function test_a_new_username_each_time_cannot_fill_the_audit_log(): void
     {
         $user = User::factory()->superAdmin()->create(['password' => 'password']);
 
-        // A script trying a different email every time, from one address.
+        // A script trying a different username every time, from one address.
         for ($i = 0; $i < 40; $i++) {
             $this->post(route('login.store'), [
-                'email' => "guess{$i}@example.com",
+                'username' => "guess{$i}",
                 'password' => 'wrong-password',
-            ])->assertSessionHasErrors('email');
+            ])->assertSessionHasErrors('username');
         }
 
         // 30 failures are logged, then one note that the address is paused; the rest never reach the log.
         $this->assertSame(30, AuditLog::where('action', 'auth.login_failed')->count());
         $this->assertSame(1, AuditLog::where('action', 'auth.locked_out')->count());
-        $this->assertStringContainsString('Too many sign-in attempts', session('errors')->first('email'));
+        $this->assertStringContainsString('Too many sign-in attempts', session('errors')->first('username'));
 
         // The right password from that address waits too, until the pause ends.
-        $this->post(route('login.store'), ['email' => $user->email, 'password' => 'password'])
-            ->assertSessionHasErrors('email');
+        $this->post(route('login.store'), ['username' => $user->username, 'password' => 'password'])
+            ->assertSessionHasErrors('username');
         $this->assertGuest();
     }
 
@@ -271,7 +279,7 @@ class AuthenticationTest extends TestCase
     /** Both steps of signing in: the password, then the authenticator code. */
     private function signInWithCode(User $user, string $password = 'password'): void
     {
-        $this->post(route('login.store'), ['email' => $user->email, 'password' => $password])
+        $this->post(route('login.store'), ['username' => $user->username, 'password' => $password])
             ->assertRedirect(route('two-factor.challenge'));
         $this->post(route('two-factor.challenge.store'), [
             'code' => app(TwoFactor::class)->currentCode($user->two_factor_secret),

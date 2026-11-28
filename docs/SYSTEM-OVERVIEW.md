@@ -151,7 +151,7 @@ screen for managing users. (Until 11 November 2026 there were three: Staff, Admi
 | View the audit log | ✔ |
 | Template Builder | ✔ |
 | OCR Workspace (AI models) | ✔ |
-| Change own password; change name and email once; make recovery codes | ✔ |
+| Change own password; change name and username once; make recovery codes | ✔ |
 
 Rules behind the table:
 
@@ -169,7 +169,7 @@ Rules behind the table:
 
 **Forgot the password?** Two ways back in:
 
-1. On the sign-in page, **Forgot password?**: the email and one of the account's **recovery codes** (made in
+1. On the sign-in page, **Forgot password?**: the username and one of the account's **recovery codes** (made in
    Account Settings), then a new password. Each code works once.
 2. On the CRMS computer, `php artisan crms:reset-password`: it prints a new temporary password once, and at the next
    sign-in CRMS asks for a new one.
@@ -305,9 +305,9 @@ What each module contains:
  CRMS
  ├── ACCESS
  │   ├── Sign in and sign out (after 5 wrong attempts, a short wait)
- │   ├── Forgot password? (email + one-time recovery code, then a new password)
+ │   ├── Forgot password? (username + one-time recovery code, then a new password)
  │   ├── Forced password change (first sign-in, temporary passwords)
- │   └── Account Settings: password; name and email (once); recovery codes
+ │   └── Account Settings: password; name and username (once); recovery codes
  ├── DASHBOARD
  │   └── New document card, OCR Quality, OCR Performance, Volume and Trend,
  │       Archive by type, Processing, Edits after saving, Recent changes
@@ -368,7 +368,7 @@ What each module contains:
      ├── Audit Log
      ├── OCR Workspace
      ├── Template Builder
-     └── Account Settings: password, name and email (once), recovery codes
+     └── Account Settings: password, name and username (once), recovery codes
 ```
 
 A saved record is edited only in **Review & Export**, which logs every old and new value
@@ -427,7 +427,7 @@ The main folders and files of the project. Anything marked "not in git" exists o
 crms-laravel-12/
 ├── app/                                 Laravel application code (PHP)
 │   ├── Console/Commands/                5 commands: hourly clean-up, training export, password
-│   │                                    reset, unlock name and email, register dates to YYYY-MM-DD
+│   │                                    reset, unlock name and username, register dates to YYYY-MM-DD
 │   ├── Enums/                           fixed lists: the role, document types, record status
 │   ├── Http/
 │   │   ├── Controllers/                 16 controllers, one per screen area (3 of them for sign-in)
@@ -526,12 +526,12 @@ Where each feature's code is, file by file, is listed in [section 12](#12-where-
 
 ### 4.1 Sign-in and the account
 
-- Sign in with email and password. There is no sign-up page.
-- After **5 wrong attempts** for the same email from the same computer, sign-in is blocked for a short time, and the screen says how long.
+- Sign in with username and password. There is no sign-up page.
+- After **5 wrong attempts** for the same username from the same computer, sign-in is blocked for a short time, and the screen says how long.
 - At the **first sign-in** (and after `php artisan crms:reset-password`) the account must choose its own password before it can open anything else.
-- **Forgot password?** on the sign-in page: type the email and one of the account's **recovery codes** (10 letters and digits, like `ABCDE-12345`), then
-  choose a new password. The code is used up. After **5 wrong codes** for an email the page waits an hour. A wrong
-  email and a wrong code get the same answer, so the page does not reveal which email exists. When 2 codes or fewer are
+- **Forgot password?** on the sign-in page: type the username and one of the account's **recovery codes** (10 letters and digits, like `ABCDE-12345`), then
+  choose a new password. The code is used up. After **5 wrong codes** for a username the page waits an hour. A wrong
+  username and a wrong code get the same answer, so the page does not reveal which username exists. When 2 codes or fewer are
   left, CRMS says to make a new set.
 - New passwords need **at least 8 characters, with letters and numbers**, and must differ from the current one.
 - Sessions are stored in the database and last 120 minutes by default. Passwords are stored as bcrypt hashes.
@@ -888,8 +888,8 @@ setting that let Staff choose a model was removed with the Staff role.)
 
 Opened from the initials badge at the top right.
 
-- **Your details**: the account's name and email. They can be changed **once**; the first save that changes them locks
-  both (`php artisan crms:unlock-details` on the CRMS computer allows one more change). The email must be unused, and
+- **Your details**: the account's name and username. They can be changed **once**; the first save that changes them locks
+  both (`php artisan crms:unlock-details` on the CRMS computer allows one more change). The username must be unused, and
   the change is in the audit log as `user.updated`.
 - **Change password**: needs the current password.
 - **Recovery codes**: with the current password, makes **10 new one-time codes** (10 letters and digits each) for Forgot password?. They are
@@ -901,7 +901,7 @@ Opened from the initials badge at the top right.
 | :--- | :--- | :--- |
 | `documents:prune-pages` | Deletes pages nobody saved, once untouched for 24 hours, and batches discarded or left open more than 7 days, with their files | Every hour, by the scheduler |
 | `crms:reset-password` | Gives the account a temporary password, printed once | By hand, when the password is forgotten |
-| `crms:unlock-details` | Lets the account change its name and email once more | By hand |
+| `crms:unlock-details` | Lets the account change its name and username once more | By hand |
 | `crms:normalize-dates` | Rewrites the register tables' dates as YYYY-MM-DD where they can be worked out (`--dry-run` only shows what would change) | By hand, once after upgrading |
 | `crms:export-training` | Exports verified line images and their corrected text as a TrOCR training CSV | By hand |
 | `crms:export-training --test-set=<name>` | Exports the same lines as a local test set, to score a model on real lines on this computer | By hand |
@@ -1004,8 +1004,8 @@ their audit entries (`change_request.*`, `record.corrected`) are kept.
 
  Super Admin                       CRMS
  -----------                       ----
- Forgot password? email + code --> checks the code against the stored hashes
-                                   (5 wrong codes per email: wait an hour;
+ Forgot password? username + code --> checks the code against the stored hashes
+                                   (5 wrong codes per username: wait an hour;
                                    a wrong code: audit entry user.recovery_failed)
  chooses a new password (within
  10 minutes)                  --> saves it, crosses the code off, audit entry
@@ -1115,7 +1115,7 @@ In Docker the same files live in `docker-data/storage/` in the project folder, a
 | Table | Holds | Important columns |
 | :--- | :--- | :--- |
 | `roles` | The one role | `slug` (`super_admin`), `name`, `description` |
-| `users` | The account | `name`, `email`, `password` (bcrypt hash), `role_id`, `must_change_password`, `password_changed_at`, `recovery_codes` (keyed hashes of the unused codes), `recovery_codes_generated_at`, `details_locked_at`, `last_login_at` |
+| `users` | The account | `name`, `username` (signs in with it; lower case, unique; there is no email column), `password` (bcrypt hash), `role_id`, `must_change_password`, `password_changed_at`, `recovery_codes` (keyed hashes of the unused codes), `recovery_codes_generated_at`, `details_locked_at`, `last_login_at` |
 | `document_types` | Kinds of document | `key`, `name`, `short_name`, `icon`, `is_system` (built-in), `archived_at` |
 | `document_templates` | Layouts and their duplicates | `name`, `document_type_id`, `page_ratio`, `columns` (ledger column markers, JSON), `ruled_ys` (row line positions), `ruled_tilts`, `ruled_spans`, `ruled_bends`, `field_map` (Columns → fields), `grouping_mode`, `sample_*`, `is_active` (published), `published_at`, `archived_at`, `revision`, `parent_id`, `page_two_template_id`, `is_page_two` |
 | `document_template_fields` | The rectangle fields of a layout | `name`, `x`, `y`, `width`, `height`, `angle`, `person_group`, `role` (name or entry number), `value_type`, `options`, `hint`, `is_required` |
@@ -1394,12 +1394,12 @@ Measured during development (not a formal benchmark):
 
 - No public sign-up; the one account is created at installation.
 - Passwords stored as bcrypt hashes; temporary passwords shown once, never stored in plain text, never logged.
-- Sign-in limited to 5 attempts per email and computer; the session is renewed at sign-in.
+- Sign-in limited to 5 attempts per username and computer; the session is renewed at sign-in.
 - Forced password change at the first sign-in and after a temporary password, on every page (a new page cannot forget it).
 - **Recovery codes**: 10 one-time codes of 10 characters (about 50 bits each; old 6-digit sets work until replaced); only a keyed hash of each (HMAC-SHA256 with the app's secret key) is
-  stored; at most 5 wrong codes per email an hour; a wrong email and a wrong code get the same answer; a wrong code
-  for the account's own email is logged (`user.recovery_failed`).
-- The account's name and email can be changed once from the screen; a second change needs the command line.
+  stored; at most 5 wrong codes per username an hour; a wrong username and a wrong code get the same answer; a wrong code
+  for the account's own username is logged (`user.recovery_failed`).
+- The account's name and username can be changed once from the screen; a second change needs the command line.
 - Every route checks a named permission (Laravel "gates"), and the menu is built from the same permissions.
 
 ### 8.3 Protecting the records
@@ -1481,8 +1481,8 @@ All 5 failures of 3 November are gone too (their tests were updated or removed).
 
 | Area | Example tests |
 | :--- | :--- |
-| Permissions and the one account | `CapabilityMatrixTest` (every page, and removed pages give Not Found), `SingleAccountTest`, `AuthenticationTest`, `DetailsLockTest` (name and email once) |
-| Forgot password | `PasswordRecoveryTest`: codes work once, wrong codes limited, same answer for a wrong email |
+| Permissions and the one account | `CapabilityMatrixTest` (every page, and removed pages give Not Found), `SingleAccountTest`, `AuthenticationTest`, `DetailsLockTest` (name and username once) |
+| Forgot password | `PasswordRecoveryTest`: codes work once, wrong codes limited, same answer for a wrong username |
 | Scanning and saving | `DocumentUploadWorkflowTest`, `LineOutlinePipelineTest`, `TwoPageRecordTest`, `MultiPageSourceTest`: page job, outlines, line fixes, missing required fields, spreads, pages of one PDF |
 | Register tables | `RegistryRowsTest` (rows checked and saved, a book and page saved once, even from two tabs, Columns → fields kept), `SavedRegisterEditTest`, `DocumentReferenceTest` (the book and page check); `RegisterDatesTest` (dates to YYYY-MM-DD, repaired dates) |
 | Batches | `ScanBatchTest`: kept on the server, versions, resume where it was left, release; `scan-source.test.js`: fingerprints, pages, page pairs, batch states |
@@ -1758,7 +1758,7 @@ In order of value for the defense and for real use:
 | Area | Actions |
 | :--- | :--- |
 | Sign-in | `auth.login`, `auth.logout` |
-| The account | `user.updated` (name or email), `user.password_changed`, `user.password_reset` (command line), `user.password_recovered` (recovery code), `user.recovery_failed`, `user.recovery_codes_generated`, `user.details_unlocked` |
+| The account | `user.updated` (name or username), `user.password_changed`, `user.password_reset` (command line), `user.password_recovered` (recovery code), `user.recovery_failed`, `user.recovery_codes_generated`, `user.details_unlocked` |
 | Records | `record.submitted`, `record.edited` (a save in Review & Export, with every old and new value), `record.exported` (one record, several records, or one book) |
 | Register tables | `registry.dates_normalized` (`crms:normalize-dates`) |
 | Exports | `training.exported` |

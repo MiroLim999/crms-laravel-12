@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
 /**
- * Set up CRMS: the one-time page that makes the Super Admin with an email and
+ * Set up CRMS: the one-time page that makes the Super Admin with a username and
  * password of their own, in place of a seeded account with a known password.
  */
 class FirstRunSetupTest extends TestCase
@@ -20,7 +20,7 @@ class FirstRunSetupTest extends TestCase
 
     private const FORM = [
         'name' => ' Rosa Reyes ',
-        'email' => 'Rosa@Example.test',
+        'username' => 'Rosa',
         'password' => 'MyOwnPassword9',
         'password_confirmation' => 'MyOwnPassword9',
     ];
@@ -50,7 +50,7 @@ class FirstRunSetupTest extends TestCase
 
         $user = User::sole();
         $this->assertSame('Rosa Reyes', $user->name);
-        $this->assertSame('rosa@example.test', $user->email);
+        $this->assertSame('rosa', $user->username);
         $this->assertTrue($user->isSuperAdmin());
         $this->assertFalse($user->must_change_password);
         $this->assertNotNull($user->password_changed_at);
@@ -87,15 +87,15 @@ class FirstRunSetupTest extends TestCase
         $this->post(route('setup.store'), ['password' => 'short', 'password_confirmation' => 'other'] + self::FORM)
             ->assertSessionHasErrors('password');
 
-        $this->post(route('setup.store'), ['email' => 'not-an-email'] + self::FORM)
-            ->assertSessionHasErrors('email');
+        $this->post(route('setup.store'), ['username' => 'not valid!'] + self::FORM)
+            ->assertSessionHasErrors('username');
 
         $this->assertSame(0, User::count());
     }
 
     public function test_setup_is_closed_once_the_account_exists(): void
     {
-        User::factory()->create(['email' => 'first@example.test']);
+        User::factory()->create(['username' => 'first']);
 
         $this->get(route('setup'))->assertRedirect(route('login'));
         $this->post(route('setup.store'), self::FORM)->assertRedirect(route('login'));

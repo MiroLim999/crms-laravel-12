@@ -9,11 +9,11 @@
         @csrf
 
         <div class="mb-6">
-            <label for="email" class="form-label">Email</label>
-            <input type="email" id="email" name="email" value="{{ old('email') }}"
-                class="form-control @error('email') is-invalid @enderror" placeholder="you@example.com" required @unless($errors->has('password')) autofocus @endunless
-                autocomplete="username">
-            @error('email')
+            <label for="username" class="form-label">Username</label>
+            <input type="text" id="username" name="username" value="{{ old('username') }}"
+                class="form-control @error('username') is-invalid @enderror" placeholder="Your username" required @unless($errors->has('password')) autofocus @endunless
+                autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="255">
+            @error('username')
                 <div class="invalid-feedback">{{ $message }}</div>
             @enderror
         </div>

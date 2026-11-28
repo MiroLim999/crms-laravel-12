@@ -9,7 +9,7 @@ use App\Services\AuditLogger;
 use Illuminate\Console\Command;
 
 /**
- * The account's name and email can be changed once from Account Settings.
+ * The account's name and username can be changed once from Account Settings.
  * A mistake in that one change? Run this on the CRMS computer: they can be
  * changed once more.
  */
@@ -17,7 +17,7 @@ class UnlockDetails extends Command
 {
     protected $signature = 'crms:unlock-details';
 
-    protected $description = 'Let the CRMS account change its name and email once more';
+    protected $description = 'Let the CRMS account change its name and username once more';
 
     public function handle(AuditLogger $audit): int
     {
@@ -30,7 +30,7 @@ class UnlockDetails extends Command
         }
 
         if ($user->details_locked_at === null) {
-            $this->info('The name and email are not locked: they can already be changed once in Account Settings.');
+            $this->info('The name and username are not locked: they can already be changed once in Account Settings.');
 
             return self::SUCCESS;
         }
@@ -40,11 +40,11 @@ class UnlockDetails extends Command
         $audit->log(
             'user.details_unlocked',
             $user,
-            description: 'Name and email unlocked from the command line (crms:unlock-details).',
+            description: 'Name and username unlocked from the command line (crms:unlock-details).',
             actor: $user,
         );
 
-        $this->info('Done. The name and email can be changed once more in Account Settings.');
+        $this->info('Done. The name and username can be changed once more in Account Settings.');
 
         return self::SUCCESS;
     }

@@ -18,22 +18,22 @@ class AuditEventsTest extends TestCase
 
     public function test_a_failed_sign_in_is_logged_without_the_password(): void
     {
-        User::factory()->superAdmin()->create(['email' => 'clerk@example.test']);
+        User::factory()->superAdmin()->create(['username' => 'clerk']);
 
-        $this->post(route('login.store'), ['email' => 'clerk@example.test', 'password' => 'wrong-secret']);
+        $this->post(route('login.store'), ['username' => 'clerk', 'password' => 'wrong-secret']);
 
         $entry = AuditLog::query()->where('action', 'auth.login_failed')->sole();
         $this->assertNull($entry->user_id);
-        $this->assertStringContainsString('clerk@example.test', $entry->description);
+        $this->assertStringContainsString('clerk', $entry->description);
         $this->assertStringNotContainsString('wrong-secret', $entry->description);
     }
 
     public function test_the_fifth_failed_sign_in_logs_a_lockout(): void
     {
-        User::factory()->superAdmin()->create(['email' => 'clerk@example.test']);
+        User::factory()->superAdmin()->create(['username' => 'clerk']);
 
         for ($i = 0; $i < 5; $i++) {
-            $this->post(route('login.store'), ['email' => 'clerk@example.test', 'password' => 'nope']);
+            $this->post(route('login.store'), ['username' => 'clerk', 'password' => 'nope']);
         }
 
         $this->assertSame(5, AuditLog::query()->where('action', 'auth.login_failed')->count());
