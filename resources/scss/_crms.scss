@@ -13188,6 +13188,20 @@ body.review-table-dragging {
     background: linear-gradient(rgba(var(--review-pick-rgb, 37, 99, 235), .22), rgba(var(--review-pick-rgb, 37, 99, 235), .22)), var(--bs-paper-bg);
   }
 
+  // A row with every value it read checked: a green tick after its number (kept
+  // when the row is picked, whose blue shows through the number's colour).
+  tr.is-row-checked > .review-table__row-head {
+    box-shadow: inset 3px 0 0 var(--bs-success);
+
+    &::after {
+      margin-inline-start: .25rem;
+      font-size: .8em;
+      font-weight: 700;
+      color: var(--bs-success);
+      content: "\2713";
+    }
+  }
+
   tbody .review-table__row-head,
   thead th:not(.review-table__row-head) {
     cursor: text;
@@ -13276,8 +13290,11 @@ body.review-table-dragging {
   }
 
   // Emptied by the reviewer (Delete, cut): red, over the row's orange.
+  // A deleted crop shows red the same way (nothing is typed in its cell yet).
   &.is-cleared,
-  tr.is-active > &.is-cleared {
+  &.is-crop-deleted,
+  tr.is-active > &.is-cleared,
+  tr.is-active > &.is-crop-deleted {
     color: var(--bs-danger-text-emphasis);
     background-color: rgba(var(--bs-danger-rgb), .13);
   }
@@ -13301,7 +13318,10 @@ body.review-table-dragging {
   // Emptied and picked: still red; the blue frame marks the pick.
   &.is-selected.is-cleared,
   &.is-active.is-cleared,
-  tr.is-active > &.is-active.is-cleared {
+  &.is-selected.is-crop-deleted,
+  &.is-active.is-crop-deleted,
+  tr.is-active > &.is-active.is-cleared,
+  tr.is-active > &.is-active.is-crop-deleted {
     background-color: rgba(var(--bs-danger-rgb), .16);
   }
 

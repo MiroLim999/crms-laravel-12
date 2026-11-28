@@ -886,6 +886,8 @@ const MAX_AUTO_WIDTH = 420;
  *   onActive(cell)  the picked cell changed (null: none), e.g. to show its crop (optional)
  *   isRowLeftOut(row)  nothing on the row is checked or typed: shown, but not
  *                   saved, downloaded or checked for missing values (optional)
+ *   isCropDeleted(cell)  the reviewer deleted the crop that was read for this cell: it
+ *                   shows red while empty, until typed in or drawn again (optional)
  *
  * The picked cell (blue) and its row (orange) are marked is-active. Several
  * cells of one column can be picked together, by dragging down or up it, by
@@ -901,9 +903,10 @@ export class ReviewTable {
         snapshotOf = () => null, restore = () => {}, onRange = () => {}, onCleared = () => {},
         isUnverified = () => false, onColumnsChange = () => {}, removableFields = false,
         isReadOnly = () => null, isLow = () => false, onToggle = null, onActive = () => {},
-        isRowLeftOut = () => false, showChecked = false,
+        isRowLeftOut = () => false, showChecked = false, isCropDeleted = () => false,
     }) {
         this.showChecked = showChecked;
+        this.isCropDeleted = isCropDeleted;
         this.isRowLeftOut = isRowLeftOut;
         this.isLow = isLow;
         this.onToggle = onToggle;
@@ -1557,9 +1560,33 @@ export class ReviewTable {
             if (problem?.kind === 'empty') empty += 1;
         }));
         this.issueCounts = { invalid, empty };
+        this._paintRowChecks();
         this.onIssues(this.issueCounts);
         this._reportCleared();
         this._autoSizeColumns();
+    }
+
+    /**
+     * A row with every value it read checked (and at least one) is marked as done: its
+     * row number gets a green tick, so a checked row is clear even when it is not picked.
+     */
+    _paintRowChecks() {
+        if (!this.showChecked) return;
+        this.model.rows.forEach((_, rowIndex) => {
+            let checked = 0;
+            let open = 0;
+            this.model.columns.forEach((__, columnIndex) => {
+                const cell = this.cell(rowIndex, columnIndex);
+                if (cell.refs.length === 0 || String(this.valueOf(cell) ?? '').trim() === '') return;
+                if (this.isUnverified(cell)) open += 1;
+                else checked += 1;
+            });
+            const done = checked > 0 && open === 0;
+            this.cellNodes[rowIndex]?.[0]?.parentElement?.classList.toggle('is-row-checked', done);
+            const head = this.rowHeadNodes?.[rowIndex];
+            if (done) head?.setAttribute('aria-label', `Row ${this.rowLabelOf(this.model.rows[rowIndex])}, checked`);
+            else head?.removeAttribute('aria-label');
+        });
     }
 
     /** Tell the page which fields hold an emptied cell, to mark them on the scan. */
@@ -1593,11 +1620,15 @@ export class ReviewTable {
         td.classList.toggle('is-empty', problem?.kind === 'empty');
         td.classList.toggle('is-cleared', problem?.kind === 'empty' && this.cleared.has(`${cell.row.id}|${cell.column.key}`));
         td.classList.toggle('is-invalid', problem?.kind === 'invalid');
+        // Its crop was deleted and nothing is typed in yet: red, to be typed in or drawn again.
+        const cropDeleted = value.trim() === '' && Boolean(this.isCropDeleted(cell));
+        td.classList.toggle('is-crop-deleted', cropDeleted);
         td.classList.toggle('is-unverified', unverified);
         td.classList.toggle('is-low', value.trim() !== '' && Boolean(this.isLow(cell)));
         // Checked against the handwriting: light green (the text as it is).
         td.classList.toggle('is-checked', this.showChecked && cell.refs.length > 0 && value.trim() !== '' && !unverified);
-        td.title = problem?.message
+        td.title = (cropDeleted ? 'Crop deleted: type the value in this cell, or draw the field again.' : null)
+            ?? problem?.message
             ?? (repaired ? `Read as "${value.trim()}": taken as ${iso ?? value.trim()} from the other dates in this column. Check it on the scan.` : null)
             ?? (unverified ? 'Not checked yet: compare it with the handwriting, then press Space (or edit it) to keep it. Unchecked values are not saved.' : '');
         td.setAttribute('aria-invalid', String(Boolean(problem)));
@@ -1978,47 +2009,18 @@ export class ReviewTable {
     }
 
     /**
-     * Pick the next cell still to check after the picked one: across its row, then
-     * the rows below (wraps round). Stays put when every value is checked.
+     * Pick the cell to the right of the picked one; at the end of a row, the first cell of
+     * the next row (as Tab does). Every cell is stopped on. Stays put at the last cell.
      */
-    selectNextToCheck() {
-        const rows = this.model.rows.length;
-        const columns = this.model.columns.length;
-        if (!this.active || rows * columns === 0) return false;
-        const start = this.active.row * columns + this.active.column + 1;
-        for (let step = 0; step < rows * columns - 1; step += 1) {
-            const index = (start + step) % (rows * columns);
-            const row = Math.floor(index / columns);
-            const column = index % columns;
-            const cell = this.cell(row, column);
-            if (cell.refs.length > 0 && String(this.valueOf(cell) ?? '').trim() !== '' && this.isUnverified(cell)) {
-                this.select(row, column);
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * Pick the next row after `after` (wraps round) that still has a value to check,
-     * keeping the picked column. Stays put when every other row is checked.
-     */
-    selectNextRowToCheck(after = this.active?.row ?? 0) {
-        const rows = this.model.rows.length;
-        const columns = this.model.columns.length;
-        if (!this.active || rows * columns === 0) return false;
-        const wantsCheck = (row) => this.model.columns.some((_, column) => {
-            const cell = this.cell(row, column);
-            return cell.refs.length > 0 && String(this.valueOf(cell) ?? '').trim() !== '' && this.isUnverified(cell);
-        });
-        for (let step = 1; step < rows; step += 1) {
-            const row = (after + step) % rows;
-            if (wantsCheck(row)) {
-                this.select(row, this.active.column);
-                return true;
-            }
-        }
-        return false;
+    selectNextCell() {
+        if (!this.active) return false;
+        const { row, column } = this.active;
+        const next = column + 1 < this.model.columns.length
+            ? { row, column: column + 1 }
+            : (row + 1 < this.model.rows.length ? { row: row + 1, column: 0 } : null);
+        if (!next) return false;
+        this.select(next.row, next.column);
+        return true;
     }
 
     /**
@@ -2707,17 +2709,10 @@ export class ReviewTable {
         if (event.key === ' ' && this.onToggle) {
             event.preventDefault();
             event.stopPropagation();
-            // The whole picked row (or rows): every scanned cell that has a value. Cells with
-            // nothing read have nothing to check, so they are left out without a warning.
-            const picked = this.selectedRows();
-            const rowCells = picked
-                .flatMap((pickedRow) => this.model.columns.map((_, index) => this.cell(pickedRow, index)))
-                .filter((cell) => cell && cell.refs.length > 0 && String(this.valueOf(cell) ?? '').trim() !== '');
-            // A row with nothing to check: the picked cell is asked alone, so it says why.
-            const cells = rowCells.length > 0 ? rowCells : [this.cell(row, column)].filter(Boolean);
-            const checked = this.onToggle(cells);
-            // Checked: on to the next row still to check, in the same column.
-            if (checked) this.selectNextRowToCheck(Math.max(...picked));
+            const cells = this.selectedRows().map((picked) => this.cell(picked, column)).filter(Boolean);
+            // null: the cell was refused (nothing to check yet), so the pick stays to be fixed.
+            // Otherwise on to the next cell to the right, whatever it holds: none is skipped.
+            if (this.onToggle(cells) !== null) this.selectNextCell();
             return;
         }
         // Typing on a picked cell replaces its value, as in a spreadsheet.

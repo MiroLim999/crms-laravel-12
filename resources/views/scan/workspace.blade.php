@@ -15036,6 +15036,28 @@
             return typed || group.indexes.some((index) => Boolean(verifyTickOf(index)?.checked));
         }
 
+        /**
+         * A table cell whose crop was deleted. Its field is left out of the table, so it is
+         * found again from the person and the scanned column it was in (as reviewInput names them).
+         */
+        function cropDeletedAt(cell) {
+            if (cell.column.detail) return false;
+            const lines = cell.row.lines;
+            const lineTwo = cell.column.key.endsWith('#2');
+            const key = lineTwo ? cell.column.key.slice(0, -2) : cell.column.key;
+            // A two-line entry: the first line's column holds row one, its "#2" column row two.
+            const ids = lines
+                ? (lineTwo ? [lines[1]] : (cell.column.line === 1 ? [lines[0]] : lines)).filter(Boolean)
+                : [cell.row.id];
+            return cropped.some((item, index) => {
+                if (!item?.cropDeleted) return false;
+                const group = validationGroups.find((candidate) => candidate.kind === 'person' && candidate.indexes.includes(index));
+                if (!group || !ids.includes(group.id)) return false;
+                const name = item.label || readings[index]?.name || `Field ${index + 1}`;
+                return `${item.pageIndex ?? 0}|${nameKey(name)}` === key;
+            });
+        }
+
         function updateReviewSummary() {
             if (!reviewModel) return;
             const people = reviewModel.rows.length;
@@ -15044,14 +15066,27 @@
             const unplaced = (validationGroups.find((group) => group.id === 'needs-review')?.indexes ?? [])
                 .filter((index) => !cropped[index]?.cropDeleted).length;
             const leftOut = reviewModel.rows.filter((row) => !reviewRowKept(row)).length;
+            // A row is checked once every value read on it is (and at least one is).
+            const rowChecked = (row) => {
+                let any = false;
+                for (const column of reviewModel.columns) {
+                    const refs = row.cells[column.key]?.refs ?? [];
+                    if (refs.length === 0 || !refs.some((index) => verifyValueOf(index).trim() !== '')) continue;
+                    if (refs.every((index) => !verifyTickOf(index)?.checked)) return false;
+                    any = true;
+                }
+                return any;
+            };
+            const checkedRows = reviewModel.rows.filter(rowChecked).length;
             // A register's table: its own columns (scanned columns no field takes are not saved).
             const savedColumns = reviewModel.columns.filter((column) => !column.noExport).length;
             el('reviewPaneSummary').textContent = `${people} ${people === 1 ? 'person' : 'people'} · `
                 + `${savedColumns} column${savedColumns === 1 ? '' : 's'}`
                 + (pages > 1 ? ` · ${pages} pages` : '')
+                + ` · ${checkedRows} of ${people} ${people === 1 ? 'row' : 'rows'} checked`
+                + (leftOut > 0 ? ` (${leftOut} not saved)` : '')
                 + (unchecked > 0 ? ` · ${unchecked} to check (greyed)` : '')
-                + (unplaced > 0 ? ` · ${unplaced} need a row` : '')
-                + (leftOut > 0 ? ` · ${leftOut} row${leftOut === 1 ? '' : 's'} with nothing checked (not saved)` : '');
+                + (unplaced > 0 ? ` · ${unplaced} need a row` : '');
         }
 
         // Required fields left out were accepted on the way in (Continue anyway):
@@ -15178,6 +15213,8 @@
                     onActive: () => renderReviewInspector(),
                     // A person with nothing checked or typed is not saved (nor downloaded).
                     isRowLeftOut: (row) => !reviewRowKept(row),
+                    // A deleted crop: its cell shows red until it is typed in or drawn again.
+                    isCropDeleted: (cell) => cropDeletedAt(cell),
                     // A checked value shows light green.
                     showChecked: true,
                     // The book and page are entered in step 1 (Document), for the whole record:
@@ -15343,7 +15380,10 @@
             updateReviewSummary();
         }
 
-        /** Tick (or untick) the cells' fields; true when they are checked now. */
+        /**
+         * Tick (or untick) the cells' fields: true when they are checked now, false when
+         * unchecked (or nothing to check), null when an empty value could not be checked.
+         */
         function checkReviewCells(cells, force = null) {
             const indexes = [...new Set(cells.flatMap((cell) => cell.refs))].filter((index) => !cropped[index]?.cropDeleted);
             // A value typed by hand is saved as it is: nothing to check.
@@ -15359,7 +15399,7 @@
             } else {
                 clearValidationSubmitError();
             }
-            return checked && blank.length === 0;
+            return blank.length > 0 ? null : checked;
         }
 
         function inspectorWarnings(row) {
@@ -15506,10 +15546,10 @@
             const input = check.querySelector('input');
             input.addEventListener('change', () => {
                 const current = reviewTable.active ? reviewTable.cell(reviewTable.active.row, reviewTable.active.column) : null;
-                const checked = current ? checkReviewCells([current], input.checked) : false;
+                const result = current ? checkReviewCells([current], input.checked) : null;
                 syncInspectorCheck(current);
-                // Checked: on to the next value still to check, as Space does.
-                if (checked) reviewTable.selectNextToCheck();
+                // As Space does: on to the next cell to the right (not when the cell was refused).
+                if (result !== null) reviewTable.selectNextCell();
             });
             box.append(check);
             syncInspectorCheck(cell);

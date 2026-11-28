@@ -310,11 +310,12 @@ test('a person with nothing checked is shown but not downloaded, saved or checke
     assert.deepEqual(table.exportTable(), [['Row', 'Name', 'Sex'], ['01', 'ANA CRUZ', ''], ['02', 'BEN REYES', '']]);
 });
 
-test('Space checks the whole picked row through onToggle and goes on to the next row to check; it never starts an edit', () => {
+test('Space checks the picked cell through onToggle and goes on to the next cell on the right (the next row at the end of a row); it never starts an edit', () => {
     // No DOM here: the key handler only asks whether the target is an element.
     const hadElement = 'Element' in globalThis;
     if (!hadElement) globalThis.Element = class {};
     const toggled = [];
+    let refused = false;
     const listeners = {};
     const node = () => ({ focus() {}, classList: { add() {}, remove() {}, toggle() {}, contains: () => false }, parentElement: null, offsetTop: 0, offsetHeight: 0, offsetLeft: 0, offsetWidth: 0 });
     const table = new ReviewTable({
@@ -330,7 +331,7 @@ test('Space checks the whole picked row through onToggle and goes on to the next
         isUnverified: (cell) => !(cell.row.id === 'person-1' && cell.column.key === 'sex'),
         onToggle: (cells) => {
             toggled.push(cells.map((cell) => cell.row.id));
-            return true;
+            return refused ? null : true;
         },
     });
     table.model = {
@@ -345,11 +346,50 @@ test('Space checks the whole picked row through onToggle and goes on to the next
     let edited = false;
     table.edit = () => { edited = true; };
     listeners.keydown({ key: ' ', target: null, preventDefault() {}, stopPropagation() {} });
-    // Both cells of row 1 are asked at once (not just the picked one).
-    assert.deepEqual(toggled, [['person-1', 'person-1']]);
+    assert.deepEqual(toggled, [['person-1']]);
     assert.equal(edited, false);
+    // On to the next cell to the right: not down, not up.
+    assert.deepEqual(table.active, { row: 0, column: 1 });
+    // At the end of the row: the first cell of the next row.
+    listeners.keydown({ key: ' ', target: null, preventDefault() {}, stopPropagation() {} });
     assert.deepEqual(table.active, { row: 1, column: 0 });
+    // An empty value is refused: the pick stays so it can be fixed.
+    refused = true;
+    listeners.keydown({ key: ' ', target: null, preventDefault() {}, stopPropagation() {} });
+    assert.deepEqual(table.active, { row: 1, column: 0 });
+    refused = false;
+    // The last cell of the last row has nowhere to go.
+    table.active = { row: 1, column: 1 };
+    listeners.keydown({ key: ' ', target: null, preventDefault() {}, stopPropagation() {} });
+    assert.deepEqual(table.active, { row: 1, column: 1 });
     if (!hadElement) delete globalThis.Element;
+});
+
+test('a cell whose crop was deleted shows red while it is empty, and not once a value is typed in', () => {
+    const classes = new Set();
+    const td = {
+        classList: { contains: () => false, toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)) },
+        setAttribute() {},
+        textContent: '',
+    };
+    let value = '';
+    const table = new ReviewTable({
+        container: { addEventListener() {}, querySelectorAll: () => [] },
+        valueOf: () => value,
+        onChange() {},
+        isCropDeleted: (cell) => cell.row.id === 'person-1',
+    });
+    table.model = {
+        columns: [{ key: '0|name', header: 'name', type: {} }],
+        rows: [{ id: 'person-1', cells: { '0|name': { refs: [] } } }],
+    };
+    table.cellNodes = [[td]];
+    table._paint(0, 0);
+    assert.equal(classes.has('is-crop-deleted'), true);
+    // Typed in by hand: it is a value now.
+    value = 'Ana Cruz';
+    table._paint(0, 0);
+    assert.equal(classes.has('is-crop-deleted'), false);
 });
 
 test('a checked date is written as it is saved: 2-18-57 becomes 1957-02-18, one change for undo', () => {
