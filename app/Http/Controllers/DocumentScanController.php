@@ -20,6 +20,7 @@ use App\Models\ScanBatch;
 use App\Services\AuditLogger;
 use App\Services\Ocr\OcrClient;
 use App\Services\Ocr\ScanModelChoice;
+use App\Support\FileVault;
 use App\Support\Limits;
 use App\Support\RegistryFields;
 use Illuminate\Http\JsonResponse;
@@ -580,6 +581,15 @@ class DocumentScanController extends Controller
         } catch (Throwable $exception) {
             Storage::disk('local')->delete([$path, ...$copiedFiles]);
             throw $exception;
+        }
+
+        // The record's own files (its scans, page images and crops) are
+        // encrypted on disk. Should this fail, they stay readable as they are,
+        // and crms:encrypt-files (daily) encrypts them later.
+        try {
+            FileVault::encryptStored([$path, ...$copiedFiles]);
+        } catch (Throwable $exception) {
+            report($exception);
         }
 
         // The record now holds its own copies of every crop it kept, and of the

@@ -15,12 +15,16 @@ ENV PIP_NO_CACHE_DIR=1 \
     PIP_RETRIES=10 \
     PYTHONUNBUFFERED=1
 
-# torch 2.6, the version the service runs on Windows. A CPU build unless told
-# otherwise: Docker cannot use an Apple GPU, and a Mac has no NVIDIA card.
-# docker-compose.gpu.yml builds it with TORCH_BUILD=cu124, the CUDA 12.4 build
-# the Windows environment uses, for computers with an NVIDIA card.
+# torch 2.14, the version Kraken uses in the app image (2.6 had 23 known
+# security advisories; pip-audit, 2026-11-29). Before switching, 200 real line
+# crops were read with both and compared. A CPU build unless told otherwise:
+# Docker cannot use an Apple GPU, and a Mac has no NVIDIA card.
+# docker-compose.gpu.yml builds it with TORCH_BUILD=cu126 (CUDA 12.6), for
+# computers with an NVIDIA card.
 ARG TORCH_BUILD=cpu
-RUN pip install torch==2.6.0 torchvision==0.21.0 \
+ARG TORCH_VERSION=2.14.0
+ARG TORCHVISION_VERSION=0.29.0
+RUN pip install torch==${TORCH_VERSION} torchvision==${TORCHVISION_VERSION} \
     --index-url https://download.pytorch.org/whl/${TORCH_BUILD}
 
 COPY docker/ocr/requirements.txt /tmp/requirements.txt

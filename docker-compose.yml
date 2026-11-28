@@ -1,6 +1,7 @@
-# CRMS in Docker: five containers that together are the whole system.
+# CRMS in Docker: six containers that together are the whole system.
 #
-#   web        the website            http://localhost:8080
+#   nginx      the web server         http://localhost:8080
+#   web        the website's PHP (PHP-FPM, behind nginx)
 #   worker     outlines (Kraken) and reads (via ocr) aligned pages
 #   scheduler  deletes pages nobody submitted, every hour
 #   ocr        the TrOCR reading service, http://127.0.0.1:8081
@@ -99,9 +100,9 @@ x-app: &app
     # localhost:8080 and a Windows setup on localhost:8000 would share the login
     # cookie, and signing in to one would sign you out of the other.
     SESSION_COOKIE: crms_docker_session
-    # Signed out after 30 minutes without a click, so a PC left unattended does
-    # not stay signed in for long (Laravel's default is 120).
-    SESSION_LIFETIME: "30"
+    # Signed out after 4 hours without a click: a whole working session without
+    # signing in again, while a PC left overnight is signed out.
+    SESSION_LIFETIME: "240"
     # The session's contents are encrypted with APP_KEY before they are stored
     # in the database, so a copy of the sessions table reveals nothing.
     SESSION_ENCRYPT: "true"
@@ -116,21 +117,49 @@ x-app: &app
       condition: service_healthy
 
 services:
+  # The website's PHP: PHP-FPM (docker/app/php-fpm.conf), reached only by nginx
+  # on port 9000 inside Docker's network. It has no port on this computer.
   web:
     <<: *app
-    command: php artisan serve --host=0.0.0.0 --port=8000 --no-reload
-    environment:
-      <<: *app-env
-      # Four PHP processes answer requests at once (Linux can; Windows could not).
-      PHP_CLI_SERVER_WORKERS: "4"
+    command: ["php-fpm8.2", "--nodaemonize", "--fpm-config", "/etc/php/8.2/fpm/php-fpm-crms.conf"]
     # Four PHP processes of up to 512 MB each (php.ini memory_limit). A flood of
     # huge uploads stops here instead of taking the computer's memory. Set
     # CRMS_WEB_MEMORY in .env to change it.
     mem_limit: ${CRMS_WEB_MEMORY:-2g}
+
+  # The web server in front of the website (docker/nginx): serves the built
+  # CSS, JavaScript and images itself and hands the rest to web. It holds no
+  # code and no settings, runs as an ordinary user, and cannot write to its
+  # own files (read_only); nginx's temporary files go to memory (tmpfs).
+  nginx:
+    build:
+      context: .
+      dockerfile: docker/app/Dockerfile
+      target: nginx
+    image: crms-nginx
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 128
+    mem_limit: 256m
+    depends_on:
+      - web
     ports:
       # 127.0.0.1: only this computer can open the site; phones and other
-      # computers on the same network cannot.
-      - "127.0.0.1:8080:8000"
+      # computers on the same network cannot. For the office network, see
+      # docker-compose.lan.yml (HTTPS).
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/build/manifest.json"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
   worker:
     <<: *app

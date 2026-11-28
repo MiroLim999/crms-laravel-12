@@ -224,7 +224,7 @@
 @endsection
 
 @push('scripts')
-<script>
+<script @nonce>
     // Smooth slide for audit diff panels.
     //
     // Bootstrap collapse animates height but misfires inside <table> because tables

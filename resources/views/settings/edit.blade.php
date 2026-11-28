@@ -389,7 +389,7 @@
 
 
 @push('scripts')
-    <script>
+    <script @nonce>
         // The new codes as a text file: downloaded by itself as soon as they are shown
         // (they are shown once), and again with Download codes.
         (() => {

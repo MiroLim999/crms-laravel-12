@@ -52,7 +52,7 @@
                 </ul>
             </li>
             <li class="nav-item navbar-dropdown dropdown-user dropdown">
-                <a class="nav-link dropdown-toggle hide-arrow p-0" href="javascript:void(0);"
+                <a class="nav-link dropdown-toggle hide-arrow p-0" href="#"
                    data-bs-toggle="dropdown" aria-expanded="false">
                     <div class="avatar avatar-online">
                         <span class="avatar-initial rounded-circle bg-label-primary">

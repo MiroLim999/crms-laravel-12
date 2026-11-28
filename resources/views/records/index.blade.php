@@ -41,7 +41,7 @@
         </form>
     </x-card>
 
-    <script>
+    <script @nonce>
         // Fill the book-number dropdown for the chosen type; nothing to download without a book.
         (() => {
             const booksByType = @js($booksByType ?? []);
@@ -258,7 +258,7 @@
 @endsection
 
 @push('scripts')
-    <script type="module">
+    <script type="module" @nonce>
         // ---------------------------------------------------------------- in place
         // A filter, a search, a page of results or a Batch link loads the results
         // into this page (no whole-page reload): the page is fetched, its filters

@@ -7,6 +7,7 @@
 
 // Bootstrap, PerfectScrollbar, and the SNEAT runtime are global-oriented scripts.
 // Keep these imports ordered by dependency rather than alphabetically.
+import './fonts'; // Public Sans, Rubik, IBM Plex Sans: served by CRMS, not Google
 import './sneat/runtime-globals';
 import './sneat/helpers';
 import './sneat/theme-config';

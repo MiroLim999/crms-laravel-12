@@ -6,6 +6,7 @@ use App\Enums\RecordStatus;
 use App\Models\AuditLog;
 use App\Models\BirthRecord;
 use App\Models\CivilRecord;
+use App\Support\FileVault;
 use App\Models\DeathRecord;
 use App\Models\DocumentTypeDefinition;
 use App\Models\MarriageRecord;
@@ -557,7 +558,7 @@ class RecordController extends Controller
         abort_if($record->scan_path === null, 404);
         abort_unless(Storage::disk('local')->exists($record->scan_path), 404);
 
-        return Response::file(
+        return FileVault::response(
             Storage::disk('local')->path($record->scan_path),
             ['Content-Type' => $record->scan_mime ?? 'application/octet-stream', 'X-Content-Type-Options' => 'nosniff'],
         );
@@ -575,7 +576,7 @@ class RecordController extends Controller
         abort_if($record->page_image_path === null, 404);
         abort_unless(Storage::disk('local')->exists($record->page_image_path), 404);
 
-        return Response::file(
+        return FileVault::response(
             Storage::disk('local')->path($record->page_image_path),
             ['Content-Type' => 'image/png', 'X-Content-Type-Options' => 'nosniff'],
         );
@@ -588,7 +589,7 @@ class RecordController extends Controller
         abort_if($page->page_image_path === null, 404);
         abort_unless(Storage::disk('local')->exists($page->page_image_path), 404);
 
-        return Response::file(
+        return FileVault::response(
             Storage::disk('local')->path($page->page_image_path),
             ['Content-Type' => 'image/png', 'X-Content-Type-Options' => 'nosniff'],
         );
@@ -601,7 +602,7 @@ class RecordController extends Controller
         abort_if($page->scan_path === null, 404);
         abort_unless(Storage::disk('local')->exists($page->scan_path), 404);
 
-        return Response::file(
+        return FileVault::response(
             Storage::disk('local')->path($page->scan_path),
             ['Content-Type' => $page->scan_mime ?? 'application/octet-stream', 'X-Content-Type-Options' => 'nosniff'],
         );

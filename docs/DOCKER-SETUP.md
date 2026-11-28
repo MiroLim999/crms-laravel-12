@@ -2,7 +2,7 @@
 
 Extra Docker help for CRMS. **The installation steps are in the [README](../README.md#installation-docker).** This page covers what to prepare first, and running, updating, backing up and fixing CRMS afterwards.
 
-**Contents:** [Prepare the computer](#prepare-the-computer) · [Every day](#every-day) · [Updates](#updates) · [NVIDIA GPU](#nvidia-gpu) · [Database security](#database-security) · [Backup](#backup-and-restore) · [Troubleshooting](#troubleshooting)
+**Contents:** [Prepare the computer](#prepare-the-computer) · [Every day](#every-day) · [Updates](#updates) · [NVIDIA GPU](#nvidia-gpu) · [Database security](#database-security) · [Office network](#open-crms-to-the-office-network) · [Backup](#backup-and-restore) · [Troubleshooting](#troubleshooting)
 
 ---
 
@@ -104,7 +104,7 @@ The rebuild also gives the **worker** the new code. If you ever change the code 
 
 > **Updating past 15 November 2026:** `migrate` deletes the old correction requests (the `change_requests` tables), because saved records are now edited in **Check & Save** (it was called Review & Export). The records and their current values stay, and the Audit Log keeps every old correction. Make a [backup](#backup-and-restore) first if you might need those requests as they were.
 
-> **Updating past 28 November 2026:** `migrate` adds two-factor sign-in. The next sign-in asks you to set up an authenticator app on your phone (see the [README](../README.md#first-login)). Signed-in sessions now end after 30 minutes without a click.
+> **Updating past 28 November 2026:** `migrate` adds two-factor sign-in. The next sign-in asks you to set up an authenticator app on your phone (see the [README](../README.md#first-login)). Signed-in sessions end after 4 hours without a click (`SESSION_LIFETIME=240`).
 
 > **Updating past 29 November 2026:** CRMS signs in with a **username** instead of an email. `migrate` gives the existing account the part of its email before the `@` (`superadmin@admin.com` becomes `superadmin`), then removes the email from the database. Not sure what it is? `docker compose exec web php artisan crms:reset-password` prints it, with a temporary password.
 
@@ -143,7 +143,11 @@ The start script sets all of this up by itself, and checks it again on every sta
 | **Memory and process limits** | A runaway page or upload stops its own container, not the computer: website 2 GB, worker 6 GB, reader 6 GB, scheduler 512 MB. Change them with `CRMS_WEB_MEMORY`, `CRMS_WORKER_MEMORY` and `CRMS_OCR_MEMORY` in `.env` (e.g. `8g`). |
 | **Encrypted sessions** | Sign-in sessions are encrypted with `APP_KEY` before they are stored (`SESSION_ENCRYPT`), so a copy of the sessions table reveals nothing. |
 | **No API map** | The handwriting reader does not publish `/docs` or `/openapi.json`, so nothing lists its endpoints to whoever can reach the port. |
-| **Patched packages** | Python packages checked with `pip-audit` on 29 Nov 2026 and updated (Pillow 13, Starlette 1.10, python-multipart 0.0.34, aiohttp, filelock, setuptools, certifi). |
+| **Patched packages** | Python packages checked with `pip-audit` on 29 Nov 2026 and updated (Pillow 13, Starlette 1.10, python-multipart 0.0.34, aiohttp, filelock, setuptools, certifi, and torch 2.14 in the reader; its readings were compared line by line with torch 2.6 and were identical). |
+| **Encrypted scans** | A saved record's scans, page images and line crops are encrypted on disk (AES-256-GCM, a key made from `APP_KEY`), so a copy of `docker-data/storage` shows nothing. A file that was changed or cut short is refused. Files saved earlier are encrypted by `crms:encrypt-files`, which runs daily (or by hand: `docker compose exec web php artisan crms:encrypt-files`). A scan still being worked on stays plain until it is saved, at most 24 hours (7 days in a kept batch). |
+| **Real web server** | nginx (an ordinary user, read-only file system) serves the site and hands PHP requests to PHP-FPM; never PHP's development server. Only `public/index.php` runs as PHP, and hidden files (`.env`, `.git`) are never served. |
+| **Content-Security-Policy** | The browser runs only CRMS's own scripts (each inline one carries a per-request nonce), and a page may talk to no other site but the handwriting reader. If a page ever breaks, `CRMS_CSP=report-only` in `.env` turns blocking off while it is fixed. |
+| **No outside requests** | The fonts are served by CRMS itself: no page contacts Google or any other site. |
 | **Host names** | The site answers only to `localhost`, `127.0.0.1` and `APP_URL`'s host. To open it by another name or address, add it to `CRMS_TRUSTED_HOSTS` in `.env` (comma-separated). |
 
 **Check it:**
@@ -154,7 +158,57 @@ docker compose exec mysql crms-secure-database
 
 It ends with `done. N crms table(s) encrypted`, or stops with an error if anything is not encrypted.
 
-> **Keep `docker-data/secrets` safe.** Copy it to a password manager or a separate USB stick kept apart from the backups. Without `backup_passphrase` no backup can be opened, by anyone, including you.
+> **Keep `docker-data/secrets` and `.env` safe.** Copy them to a password manager or a separate USB stick kept apart from the backups. Without `backup_passphrase` no backup can be opened, and without `.env`'s `APP_KEY` no saved scan, sign-in code or recovery code can be read: by anyone, including you.
+>
+> **Encrypt the computer's disk too** (BitLocker on Windows, FileVault on a Mac, LUKS on Linux), with a Windows password and a screen lock. `.env` and `docker-data/secrets` hold the keys to everything else, and only disk encryption protects them if the computer is stolen.
+
+---
+
+## Open CRMS to the office network
+
+By default only the CRMS computer can open CRMS. To let other computers in the office use it, do **all** of these steps; leaving one out leaves a gap.
+
+1. **Give the CRMS computer a fixed address** on the office network (in the router, or in Windows network settings), for example `192.168.1.50`.
+
+2. **Tell CRMS that address**, in `.env`:
+
+   ```ini
+   CRMS_LAN_IP=192.168.1.50
+   CRMS_TRUSTED_HOSTS=localhost,127.0.0.1,192.168.1.50
+   ```
+
+3. **Make the HTTPS certificate** (once; valid about two years). Put the same address after `IP:`:
+
+   ```bash
+   docker run --rm --user 101 -v "${PWD}/docker-data/tls:/tls" alpine/openssl req -x509 -newkey rsa:3072 -sha256 -days 825 -nodes -keyout /tls/crms.key -out /tls/crms.crt -subj "/CN=crms" -addext "subjectAltName=IP:192.168.1.50,DNS:localhost"
+   ```
+
+   (Create the folder `docker-data/tls` first.) Browsers will warn about this certificate the first time, because no public authority signed it. On each office computer, import `docker-data/tls/crms.crt` as a trusted certificate once, and the warning goes away. Never ignore the warning on a computer that has not imported it.
+
+4. **Let only the office network in.** Windows, in PowerShell **as administrator** (use your office network's range):
+
+   ```powershell
+   New-NetFirewallRule -DisplayName "CRMS HTTPS (office only)" -Direction Inbound -Protocol TCP -LocalPort 443,80 -RemoteAddress 192.168.1.0/24 -Profile Private -Action Allow
+   ```
+
+   Set the office network's profile to **Private** in Windows (Settings → Network → the network → Private), and if Windows asks whether Docker Desktop may use public networks, say **no**. On **Linux**, Docker's published ports bypass `ufw`; restrict them in Docker's own chain instead:
+
+   ```bash
+   sudo iptables -I DOCKER-USER -p tcp --dport 8443 ! -s 192.168.1.0/24 -j DROP
+   sudo iptables -I DOCKER-USER -p tcp --dport 8080 ! -s 192.168.1.0/24 -j DROP
+   ```
+
+5. **Start CRMS with the office-network file** (and use the same two `-f` flags for every later command):
+
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.lan.yml up -d --build
+   ```
+
+   Other computers open **https://192.168.1.50**. Plain `http://` is sent to `https://`, the sign-in cookie only travels over HTTPS, and browsers are told to use HTTPS from then on.
+
+6. **Check it from outside the office:** from a phone on mobile data (not the office Wi-Fi), `https://<the office's public address>` must **not** open. From an office computer it must.
+
+Model uploads in **OCR Workspace** still work only on the CRMS computer itself. To go back to this computer only: `docker compose up -d` (without the second file).
 
 ---
 

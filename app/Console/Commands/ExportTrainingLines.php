@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Support\FileVault;
 use App\Models\RecordField;
 use App\Services\AuditLogger;
 use Illuminate\Console\Command;
@@ -73,7 +74,7 @@ class ExportTrainingLines extends Command
                 }
 
                 $fileName = sprintf('images/%d-%d.png', $field->record_id, $field->getKey());
-                File::copy($disk->path($field->crop_path), $out.DIRECTORY_SEPARATOR.$fileName);
+                FileVault::decryptTo($disk->path($field->crop_path), $out.DIRECTORY_SEPARATOR.$fileName);
 
                 fputcsv($csv, [
                     $fileName,
@@ -167,7 +168,7 @@ class ExportTrainingLines extends Command
                 }
 
                 $fileName = sprintf('%d-%d.png', $field->record_id, $field->getKey());
-                File::copy($disk->path($field->crop_path), $root.DIRECTORY_SEPARATOR.'test'.DIRECTORY_SEPARATOR.$fileName);
+                FileVault::decryptTo($disk->path($field->crop_path), $root.DIRECTORY_SEPARATOR.'test'.DIRECTORY_SEPARATOR.$fileName);
 
                 // The reading was changed by hand. The other lines keep the app's own
                 // reading as their answer, which flatters the model that made it.

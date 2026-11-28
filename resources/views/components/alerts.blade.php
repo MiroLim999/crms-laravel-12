@@ -47,7 +47,7 @@
     @media (prefers-reduced-motion: reduce) { .alert[role="alert"], .alert[role="alert"].alert-leaving { animation: none; } }
 </style>
 
-<script>
+<script @nonce>
     (() => {
         // Slide the message down, then remove it. Used by the timer and the × button alike.
         const leave = (alert) => {

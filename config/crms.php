@@ -79,4 +79,18 @@ return [
         'keep_days' => (int) env('CRMS_SCAN_BATCH_KEEP_DAYS', 7),
     ],
 
+    /*
+    | Content-Security-Policy (App\Http\Middleware\SecurityHeaders): "enforce"
+    | (the browser blocks what the policy does not allow), "report-only" (it
+    | only warns in the console, for checking a change) or "off".
+    */
+    'csp' => env('CRMS_CSP', 'enforce'),
+
+    /*
+    | Saved records' files (scans, page images, line crops) are encrypted on
+    | disk with a key made from APP_KEY (App\Support\FileVault). Losing APP_KEY
+    | loses them: keep a copy of .env with the backups' passphrase.
+    */
+    'encrypt_files' => (bool) env('CRMS_ENCRYPT_FILES', true),
+
 ];

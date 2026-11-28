@@ -113,7 +113,7 @@ Then, in **Account Settings** (CRMS opens it right after that; later: initials b
   also the way in when the phone is lost: on the code page, choose **Use a recovery code**.
 - **Two-factor sign-in → Set up on a new phone**: for a new or lost phone (needs your password).
 
-Signing out happens by itself after **30 minutes** without a click (`SESSION_LIFETIME`).
+Signing out happens by itself after **4 hours** without a click (`SESSION_LIFETIME`, in minutes).
 - **Your details**: your name and username. They can be changed **once**; after that they are locked
   (`php artisan crms:unlock-details` on the CRMS computer allows one more change).
 

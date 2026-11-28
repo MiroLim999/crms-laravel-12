@@ -210,6 +210,31 @@ class DocumentUploadWorkflowTest extends TestCase
         Storage::disk('local')->assertExists($record->scan_path);
     }
 
+    public function test_a_saved_scan_is_encrypted_on_disk_and_served_plain(): void
+    {
+        Storage::fake('local');
+        $this->makeStarterLayouts();
+        $this->registerTestModel();
+
+        $user = User::factory()->create();
+        $template = DocumentTemplate::activeFor(DocumentType::Birth);
+        $payload = $this->submissionPayload($template, [$this->verifiedField('Child Full Name', 'Maria Santos')]);
+        $upload = file_get_contents($payload['scan']->getRealPath());
+
+        $this->actingAs($user)
+            ->withHeader('Accept', 'application/json')
+            ->post(route('documents.store'), [...$payload, 'allow_missing' => '1'])
+            ->assertCreated();
+
+        $record = CivilRecord::firstOrFail();
+        $file = Storage::disk('local')->path($record->scan_path);
+        $this->assertTrue(\App\Support\FileVault::isEncrypted($file));
+        $this->assertNotSame($upload, file_get_contents($file));
+
+        $response = $this->actingAs($user)->get(route('records.scan', $record))->assertOk();
+        $this->assertSame($upload, $response->streamedContent());
+    }
+
     public function test_submission_snapshots_person_grouping_for_the_archive(): void
     {
         Storage::fake('local');

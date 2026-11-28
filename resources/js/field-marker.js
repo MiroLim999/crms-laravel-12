@@ -442,7 +442,7 @@ export class FieldMarker {
     async loadFromUrl(url, isPdf = false) {
         if (isPdf) {
             this._closePdf();
-            this.pdfDoc = await pdfjsLib.getDocument({ url }).promise;
+            this.pdfDoc = await pdfjsLib.getDocument({ url, isEvalSupported: false }).promise;
             await this.renderPdfPage(1);
         } else {
             await this._drawImage(url);

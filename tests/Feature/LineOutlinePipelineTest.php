@@ -1083,12 +1083,17 @@ class LineOutlinePipelineTest extends TestCase
         $this->assertSame(1, $field->line_row);
         $this->assertSame([], $field->line_flags);
         $this->assertEqualsWithDelta(0.05, $field->polygon[0][0], 0.00001);
-        $this->assertSame($cropBytes, Storage::disk('local')->get($field->crop_path));
+        // Kept byte for byte, and encrypted on disk (App\Support\FileVault).
+        $cropFile = Storage::disk('local')->path($field->crop_path);
+        $this->assertTrue(\App\Support\FileVault::isEncrypted($cropFile));
+        $this->assertSame($cropBytes, \App\Support\FileVault::contents($cropFile));
 
         // The outlines are fractions of this page, which Detect may have
         // straightened, so the record keeps it, byte for byte.
         $this->assertSame('records/'.$record->getKey().'/page.png', $record->page_image_path);
-        $this->assertSame($pageBytes, Storage::disk('local')->get($record->page_image_path));
+        $pageFile = Storage::disk('local')->path($record->page_image_path);
+        $this->assertTrue(\App\Support\FileVault::isEncrypted($pageFile));
+        $this->assertSame($pageBytes, \App\Support\FileVault::contents($pageFile));
 
         $this->assertDatabaseCount('document_pages', 0);
         $this->assertDatabaseCount('page_lines', 0);

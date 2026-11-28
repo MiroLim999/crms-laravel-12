@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 #
 # The CRMS application image. docker-compose.yml starts it three times with a
-# different command each: the website (php artisan serve), the queue worker
+# different command each: the website (PHP-FPM, behind nginx), the queue worker
 # that outlines and reads aligned pages (php artisan queue:work), and the
 # scheduler that deletes unsubmitted pages (php artisan schedule:work).
 #
@@ -17,6 +17,8 @@
 #         and every process runs as the unprivileged user crms, never root.
 #   test  app plus the development packages, to run the tests inside Docker
 #         (docker compose run --rm test).
+#   nginx the web server in front of the website: only public/ (the built CSS,
+#         JavaScript and images) and its settings, no PHP and no code.
 
 # ---------------------------------------------------------------------------
 # Stage 1: front-end files (npm run build)
@@ -49,6 +51,7 @@ FROM python:3.13-slim-bookworm AS build
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         php8.2-cli \
+        php8.2-fpm \
         php8.2-mysql \
         php8.2-mbstring \
         php8.2-xml \
@@ -64,6 +67,10 @@ RUN apt-get update \
 
 # Upload limits as on Windows, plus production settings (php.ini explains each).
 COPY docker/app/php.ini /etc/php/8.2/cli/conf.d/99-crms.ini
+COPY docker/app/php.ini /etc/php/8.2/fpm/conf.d/99-crms.ini
+# The website's PHP processes (docker-compose.yml: web). The package's own pool
+# and service files are for a root-run system service; this image never uses them.
+COPY docker/app/php-fpm.conf /etc/php/8.2/fpm/php-fpm-crms.conf
 
 # The user every process runs as. Its number matches the usual first account on
 # a Linux computer (1000), so the scans it writes into docker-data/ belong to
@@ -134,6 +141,17 @@ USER crms
 CMD ["php", "artisan", "test"]
 
 # ---------------------------------------------------------------------------
+# nginx: the web server (docker-compose.yml: nginx). It runs as an ordinary
+# user (nginx-unprivileged) on a read-only file system, and holds only public/:
+# no PHP, no code, no settings of CRMS's.
+# ---------------------------------------------------------------------------
+FROM nginxinc/nginx-unprivileged:1.29-alpine AS nginx
+COPY --from=build /var/www/html/public /var/www/html/public
+COPY docker/nginx/crms.conf /etc/nginx/crms/crms.conf
+COPY docker/nginx/lan.conf /etc/nginx/crms/lan.conf
+COPY docker/nginx/default.conf /etc/nginx/conf.d/default.conf
+
+# ---------------------------------------------------------------------------
 # app: what docker-compose.yml runs. Last, so a plain build makes this one.
 # ---------------------------------------------------------------------------
 FROM build AS app
@@ -146,9 +164,7 @@ ENV HOME=/home/crms
 
 USER crms
 
-EXPOSE 8000
-
-# --no-reload: without it artisan serve ignores PHP_CLI_SERVER_WORKERS and
-# drops the settings docker-compose.yml passes in. On Linux the workers are
-# real, so the website answers several requests at once (Windows cannot).
-CMD ["php", "artisan", "serve", "--host=0.0.0.0", "--port=8000", "--no-reload"]
+# The website: PHP-FPM, behind nginx (docker-compose.yml). The worker and the
+# scheduler run other commands with this same image.
+EXPOSE 9000
+CMD ["php-fpm8.2", "--nodaemonize", "--fpm-config", "/etc/php/8.2/fpm/php-fpm-crms.conf"]

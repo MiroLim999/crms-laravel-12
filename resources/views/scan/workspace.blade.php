@@ -1568,7 +1568,7 @@
 @endsection
 
 @push('scripts')
-    <script type="module">
+    <script type="module" @nonce>
         import {
             canVerifyValue,
             FieldMarker,

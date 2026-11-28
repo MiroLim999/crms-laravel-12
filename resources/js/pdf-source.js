@@ -20,7 +20,7 @@ const RANGE_CHUNK_BYTES = 1024 * 1024;
 /** A PDF.js document for `file` (a File or Blob). Destroy it when done. */
 export function openPdfFile(file) {
     if (file.size <= PDF_IN_MEMORY_BYTES) {
-        return file.arrayBuffer().then((data) => pdfjsLib.getDocument({ data }).promise);
+        return file.arrayBuffer().then((data) => pdfjsLib.getDocument({ data, isEvalSupported: false }).promise);
     }
 
     const transport = new pdfjsLib.PDFDataRangeTransport(file.size, null);
@@ -37,6 +37,8 @@ export function openPdfFile(file) {
         // Only what a page needs is read, never the whole file in the background.
         disableAutoFetch: true,
         disableStream: true,
+        // The Content-Security-Policy forbids eval: pdf.js draws fonts without it.
+        isEvalSupported: false,
     }).promise;
 }
 

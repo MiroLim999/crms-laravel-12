@@ -576,7 +576,7 @@
 @endsection
 
 @push('scripts')
-    <script>
+    <script @nonce>
         // Archived document types: opened and closed with a short slide.
         (() => {
             const toggle = document.getElementById('archivedTypesToggle');
