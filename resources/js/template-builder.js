@@ -793,7 +793,7 @@ function neededLabel(key) {
 
 /**
  * A column's field dropdown (register books only): the register's fields, each
- * offered once across both pages (one taken by another column is greyed), and
+ * offered once across both pages (one taken by another column is left out), and
  * "Other…" for a name of the admin's own, typed in the box that then shows. Not
  * rebuilt while it is open. A plain field, or a book with no register, types its name.
  */
@@ -827,11 +827,10 @@ function showFieldPick(pick, input, box, others, item) {
         };
         pick.replaceChildren(
             option('', 'Choose a field…'),
-            ...neededFields.map((field) => {
-                const holder = takenBy.get(field.key);
-                const label = neededLabel(field.key);
-                return option(field.key, holder ? `${label} (page ${holder.page}, column ${holder.index + 1})` : label, Boolean(holder));
-            }),
+            // A field another column already holds is left out, so only free ones are listed.
+            ...neededFields
+                .filter((field) => !takenBy.has(field.key))
+                .map((field) => option(field.key, neededLabel(field.key))),
             option(OTHER_FIELD, 'Other…'),
         );
         pick.value = key ?? (custom ? OTHER_FIELD : '');
