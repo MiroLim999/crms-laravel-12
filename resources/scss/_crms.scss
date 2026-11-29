@@ -12929,6 +12929,12 @@ $dashboard-reveal-step: 40ms;
   }
 }
 
+// Person and Column of the picked cell's field, under its tools: moves the field.
+.review-inspector__place {
+  max-inline-size: 24rem;
+  margin-block-start: .375rem;
+}
+
 .review-unplaced__body {
   display: flex;
   flex: 1 1 auto;

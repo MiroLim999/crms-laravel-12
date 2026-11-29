@@ -15495,8 +15495,18 @@
                     proxy.addEventListener('click', () => button.click());
                     tools.append(proxy);
                 });
-            // The person and column are the table's own row and column: not repeated here.
             if (tools.childElementCount > 0) body.append(tools);
+            // Move the field: its Person (the table's row) and Column. Verify's own
+            // controls, made again for this field (the row's copy stays hidden in
+            // Verify, or is lent to "N fields need a row"). A crop deleted earlier has none.
+            const item = cropped[index];
+            const place = item && !item.cropDeleted ? fieldPlacementControls(index) : null;
+            if (place) {
+                place.classList.add('review-inspector__place');
+                // Remove is Verify's, for fields without a person: those are listed above the table.
+                place.querySelector('.validation-field__remove')?.remove();
+                body.append(place);
+            }
             part.append(body);
             return part;
         }
