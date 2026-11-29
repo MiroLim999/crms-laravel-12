@@ -15333,6 +15333,9 @@
         // above the table with its crop, what was read, and Verify's own Person /
         // Column choices (lent from its row); once placed, the table is drawn again.
         const unplacedLent = new WeakMap();
+        // The "fields need a row" panel folded away by the reviewer: kept while the
+        // table is drawn again (every move redraws it), single scan and batch alike.
+        let unplacedCollapsed = false;
 
         function renderUnplacedFields() {
             const box = el('reviewUnplaced');
@@ -15343,14 +15346,39 @@
             box.classList.toggle('d-none', indexes.length === 0);
             if (indexes.length === 0) return;
 
-            const head = document.createElement('div');
+            // The header is the fold button: the icon, the count, and a chevron.
+            const head = document.createElement('button');
+            head.type = 'button';
             head.className = 'review-unplaced__head';
+            head.setAttribute('aria-controls', 'reviewUnplacedBody');
             head.innerHTML = '<i class="icon-base bx bx-error-circle" aria-hidden="true"></i>';
             const title = document.createElement('span');
+            title.className = 'review-unplaced__title';
             title.innerHTML = `<strong>${indexes.length} ${indexes.length === 1 ? 'field needs' : 'fields need'} a row</strong>`
-                + ' · the writing crosses a row line, so its person is not known. Choose the Person (and Column) to put it in the table.';
-            head.append(title);
+                + '<span class="review-unplaced__hint"> · the writing crosses a row line, so its person is not known. '
+                + 'Choose the Person (and Column) to put it in the table.</span>';
+            const chevron = document.createElement('i');
+            chevron.className = 'icon-base bx bx-chevron-down review-unplaced__chevron';
+            chevron.setAttribute('aria-hidden', 'true');
+            head.append(title, chevron);
             box.append(head);
+
+            // What folds: the list of fields (opened or closed with no animation on a redraw).
+            const body = document.createElement('div');
+            body.id = 'reviewUnplacedBody';
+            body.className = 'review-unplaced__panel';
+            body.hidden = unplacedCollapsed;
+            const setFolded = (folded) => {
+                unplacedCollapsed = folded;
+                box.classList.toggle('is-collapsed', folded);
+                head.setAttribute('aria-expanded', folded ? 'false' : 'true');
+                head.title = folded ? 'Show the fields that need a row' : 'Hide this list';
+            };
+            setFolded(unplacedCollapsed);
+            head.addEventListener('click', () => {
+                setFolded(!unplacedCollapsed);
+                setDisclosureExpanded(body, !unplacedCollapsed);
+            });
 
             const list = document.createElement('div');
             list.className = 'review-unplaced__list';
@@ -15392,7 +15420,8 @@
                 item.append(body);
                 list.append(item);
             });
-            box.append(list);
+            body.append(list);
+            box.append(body);
         }
 
         // ------------------------------------------- the picked cell's handwriting

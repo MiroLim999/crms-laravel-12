@@ -12873,11 +12873,19 @@ $dashboard-reveal-step: 40ms;
   font-size: .8125rem;
 }
 
+// The header folds the list away: a button with no button look.
 .review-unplaced__head {
   display: flex;
   align-items: flex-start;
+  inline-size: 100%;
   gap: .5rem;
+  padding: 0;
+  border: 0;
+  background: none;
   color: var(--bs-body-color);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
 
   .icon-base {
     flex: none;
@@ -12887,6 +12895,47 @@ $dashboard-reveal-step: 40ms;
 
   strong {
     color: var(--bs-danger-text-emphasis);
+  }
+
+  &:focus-visible {
+    border-radius: .375rem;
+    outline: 2px solid rgba(var(--bs-danger-rgb), .5);
+    outline-offset: 2px;
+  }
+
+  .review-unplaced__title {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+  }
+
+  // Folded: one line, "6 fields need a row" and the chevron.
+  .review-unplaced.is-collapsed & .review-unplaced__hint {
+    display: none;
+  }
+
+  .review-unplaced__chevron {
+    margin-inline-start: auto;
+    color: var(--bs-secondary-color);
+    transition: transform .2s ease;
+  }
+
+  .review-unplaced.is-collapsed & .review-unplaced__chevron {
+    transform: rotate(-90deg);
+  }
+}
+
+.review-unplaced__panel {
+  display: flex;
+  flex-direction: column;
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .review-unplaced__head .review-unplaced__chevron {
+    transition: none;
   }
 }
 
