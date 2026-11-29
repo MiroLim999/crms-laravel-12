@@ -227,15 +227,17 @@ class DocumentScanController extends Controller
                 app()->runningUnitTests() && ! $request->has('book_no') ? 'nullable' : 'required',
                 'string',
                 'max:9',
-                // A book or page number is a whole number.
+                // A book or page number is a whole number, from 1 (0 is not a book or page).
                 'regex:/^\d+$/',
+                'not_regex:/^0+$/',
             ],
             'page_no' => [
                 app()->runningUnitTests() && ! $request->has('page_no') ? 'nullable' : 'required',
                 'string',
                 'max:9',
-                // A book or page number is a whole number.
+                // A book or page number is a whole number, from 1 (0 is not a book or page).
                 'regex:/^\d+$/',
+                'not_regex:/^0+$/',
             ],
             'ocr_model_key' => [
                 'required',
@@ -301,6 +303,8 @@ class DocumentScanController extends Controller
             'source_hash.regex' => 'The file fingerprint is not valid. Open the file again.',
             'book_no.regex' => 'The book number must be a whole number (digits only).',
             'page_no.regex' => 'The page number must be a whole number (digits only).',
+            'book_no.not_regex' => 'The book number cannot be 0: books start at 1.',
+            'page_no.not_regex' => 'The page number cannot be 0: pages start at 1.',
         ]);
 
         $source = $this->sourceOf($request, $validated);

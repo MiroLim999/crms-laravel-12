@@ -1887,43 +1887,33 @@
             const bookError = el('bookNumberError');
             const pageError = el('pageNumberError');
 
-            let valid = true;
             const bookVal = bookInput ? bookInput.value.trim() : '';
             const pageVal = pageInput ? pageInput.value.trim() : '';
-
-            if (!bookVal) {
-                valid = false;
-                if (bookInput) bookInput.classList.add('is-invalid');
-                if (bookError) {
-                    bookError.textContent = 'Book number is required before saving.';
-                    bookError.style.display = 'block';
-                }
-            } else {
-                if (bookInput) bookInput.classList.remove('is-invalid');
-                if (bookError) bookError.style.display = 'none';
-            }
-
-            if (!pageVal) {
-                valid = false;
-                if (pageInput) pageInput.classList.add('is-invalid');
-                if (pageError) {
-                    pageError.textContent = 'Page number is required before saving.';
-                    pageError.style.display = 'block';
-                }
-            } else {
-                if (pageInput) pageInput.classList.remove('is-invalid');
-                if (pageError) pageError.style.display = 'none';
-            }
+            // Empty, or 0 (also 00, 000): register books and pages start at 1.
+            const problemOf = (value, what) => (value === ''
+                ? `${what} number is required before saving.`
+                : (/^0+$/.test(value) ? `${what} number cannot be 0: books and pages start at 1.` : ''));
+            const bookProblem = problemOf(bookVal, 'Book');
+            const pageProblem = problemOf(pageVal, 'Page');
+            const show = (input, error, problem) => {
+                input?.classList.toggle('is-invalid', Boolean(problem));
+                if (!error) return;
+                error.textContent = problem;
+                error.style.display = problem ? 'block' : 'none';
+            };
+            show(bookInput, bookError, bookProblem);
+            show(pageInput, pageError, pageProblem);
+            const valid = !bookProblem && !pageProblem;
 
             if (!valid) {
-                if (!bookVal && bookInput) {
+                if (bookProblem && bookInput) {
                     bookInput.focus();
-                } else if (!pageVal && pageInput) {
+                } else if (pageProblem && pageInput) {
                     pageInput.focus();
                 }
                 const msg = !bookVal && !pageVal
                     ? 'Book number and page number are required before saving.'
-                    : (!bookVal ? 'Book number is required before saving.' : 'Page number is required before saving.');
+                    : [bookProblem, pageProblem].filter(Boolean).join(' ');
                 showOcrError(msg);
                 // In Verify or Review & Export step 1's boxes are not on screen: say it where the save was pressed.
                 if (activeStep === 'verify' || activeStep === 'review') {
@@ -1965,6 +1955,24 @@
                 referenceLookup = null;
                 noticeEl.classList.add('d-none');
                 badgeEl?.classList.add('d-none');
+                return;
+            }
+
+            // 0 is not a book or page: said under its box at once, nothing looked up.
+            const zero = [['bookNumberInput', 'bookNumberError', bookNo, 'Book'], ['pageNumberInput', 'pageNumberError', pageNo, 'Page']]
+                .filter(([, , value]) => /^0+$/.test(value));
+            if (zero.length > 0) {
+                referenceLookup = null;
+                noticeEl.classList.add('d-none');
+                badgeEl?.classList.add('d-none');
+                zero.forEach(([inputId, errorId, , what]) => {
+                    el(inputId)?.classList.add('is-invalid');
+                    const error = el(errorId);
+                    if (error) {
+                        error.textContent = `${what} number cannot be 0: books and pages start at 1.`;
+                        error.style.display = 'block';
+                    }
+                });
                 return;
             }
 
@@ -8602,6 +8610,21 @@
                     });
                 }
                 if (items.some(pageNeedsFile)) await askForBatchFiles();
+                // Read records the server keeps no original of (a single scan kept for later):
+                // the copy this browser kept, so saving needs no re-pick. Asked for at Save if gone.
+                const readNoCopy = items.filter((item) => !item.file && !item.workspaceScanPath && item.sourceHash && !pageDone(item));
+                if (readNoCopy.length > 0) {
+                    try {
+                        const kept = await recallBatchFiles(readNoCopy.map((item) => item.sourceHash));
+                        const { matched } = matchFilesToBatch(kept, readNoCopy);
+                        readNoCopy.forEach((item) => {
+                            const file = matched.get(item.sourceHash);
+                            if (file) item.file = file;
+                        });
+                    } catch (error) {
+                        console.warn('Files kept in this browser could not be read (asked for at Save):', error);
+                    }
+                }
                 await resumeWhereLeft();
             } catch (error) {
                 if (!error.batchLost) tellInApp('This batch could not be resumed', error.message || '');
@@ -8721,9 +8744,13 @@
                 if (entry) entry.pages = Math.max(entry.pages, batchFilesAlso.filter((other) => other.sourceHash === it.sourceHash).length);
                 else missing.push({ sourceName: it.sourceName ?? it.name, sourceHash: it.sourceHash, pages: batchFilesAlso.filter((other) => other.sourceHash === it.sourceHash).length });
             });
+            // A record already read asks for its file to be saved (or re-aligned), not aligned.
+            const forSaving = new Set(batchFilesThenRealign ? [] : batchFilesAlso
+                .filter((it) => !pageNeedsFile(it)).map((it) => it.sourceHash));
             el('batchFilesList').replaceChildren(...missing.map((entry) => {
                 const li = document.createElement('li');
-                li.textContent = `${entry.sourceName} · ${entry.pages} page${entry.pages === 1 ? '' : 's'} to align`;
+                const why = forSaving.has(entry.sourceHash) ? 'to save' : 'to align';
+                li.textContent = `${entry.sourceName} · ${entry.pages} page${entry.pages === 1 ? '' : 's'} ${why}`;
                 return li;
             }));
             return missing;
@@ -13460,6 +13487,8 @@
                 if (before) pushVerifyUndo({ kind: 'moved', ...before });
             } catch (error) {
                 setValidationFieldError(index, error.message || 'The field could not be moved.');
+                // Check & Save shows Verify's rows only through the box above the table: said there too.
+                if (reviewing) showValidationSubmitError(error.message || 'The field could not be moved.');
             }
         }
 
@@ -13714,6 +13743,8 @@
         if (!processedPage || (el('step-verify').classList.contains('d-none') && el('step-review').classList.contains('d-none'))) return;
         if (addingMissedField || groupingFields || redrawingLineId !== null || editingLineIndex !== null || recordSubmitting) return;
         if (document.querySelector('.modal.show')) return;
+        // A batch's "Batch complete" card, or a record of it saved already: nothing to delete.
+        if (batchSummaryShown || (batchState.active && pageDone(batchState.items[batchState.currentIndex] ?? {}))) return;
         const target = event.target;
         if (target instanceof HTMLElement && (target.matches('input, textarea, select, button') || target.isContentEditable)) return;
         if (activeValidationIndex === null) return;
@@ -15120,8 +15151,9 @@
             const verifiedIndexes = rows
                 .filter((row) => requiredInput(row, '.validation-verified').checked)
                 .map((row) => Number(row.dataset.fieldIndex));
+            // The original file is needed only to save (submitRecord asks for it then):
+            // a record resumed without it still opens here, never on Verify's old screen.
             if (switching) {
-                if (!scanFile && !batchScanOnServer()) return false;
                 reviewAllowMissing = false;
             } else {
                 if (verifiedIndexes.length === 0) {
@@ -15148,10 +15180,6 @@
                     return;
                 }
 
-                if (!scanFile && !batchScanOnServer()) {
-                    showValidationSubmitError('The original scan is no longer available. Return to marking and choose the file again.');
-                    return;
-                }
 
                 if (!allowMissing) {
                     const missing = requiredNotSubmitted(verifiedIndexes);
@@ -15953,10 +15981,19 @@
             // The layout this page was aligned and read with (page 2 may have its own).
             data.set('document_template_id', String(config.templateId));
             const currentBatchItem = batchState.active ? batchState.items[batchState.currentIndex] : null;
+            // A resumed record has its file once it is picked again (or this browser kept it).
+            const fileToSend = scanFile ?? currentBatchItem?.file ?? null;
             if (currentBatchItem?.workspaceScanPath) {
                 data.set('workspace_scan_path', currentBatchItem.workspaceScanPath);
+            } else if (fileToSend) {
+                data.set('scan', fileToSend, fileToSend.name);
             } else {
-                data.set('scan', scanFile, scanFile.name);
+                showValidationSubmitError('Pick this document’s file again to save it: the record is kept with its original scan.');
+                const fileless = currentBatchItem
+                    ? recordOf(currentBatchItem).members.filter((it) => !pageDone(it) && !it.file && !it.workspaceScanPath)
+                    : [];
+                if (fileless.length > 0) askForBatchFiles({ also: fileless });
+                return false;
             }
             // A batch kept on the server: its page(s) are marked saved, with the record.
             if (currentBatchItem && batchServer.id) {

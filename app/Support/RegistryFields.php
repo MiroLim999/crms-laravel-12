@@ -151,6 +151,9 @@ final class RegistryFields
             }
             if ($field['kind'] === 'integer' && ! preg_match('/^\d{1,9}$/', $value)) {
                 $problems[$field['key']] = 'must be plain digits';
+            } elseif (in_array($field['key'], ['book_no', 'page_no'], true) && preg_match('/^0+$/', $value)) {
+                // Register books and pages start at 1.
+                $problems[$field['key']] = 'cannot be 0';
             } elseif ($field['kind'] === 'date' && self::isoDate($value) === null) {
                 $problems[$field['key']] = 'is not a whole date (write it as YYYY-MM-DD)';
             } elseif (isset($field['options']) && ! in_array($value, $field['options'], true)) {

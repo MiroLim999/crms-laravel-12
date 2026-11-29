@@ -9,7 +9,7 @@
     <div class="document-workspace-topbar__context">
         <strong>{{ $recordHeading }}</strong>
         {{-- Where the scan came from: "Page 3 of 12 · BIRTHS-1995.pdf". --}}
-        @php($recordContext = implode(' · ', array_filter([$record->typeLabel(), 'Record #' . $record->getKey(), $record->book_no ? 'Book ' . $record->book_no : null, $record->page_no ? 'Page ' . $record->page_no : null, $record->sourceLabel()])))
+        @php($recordContext = implode(' · ', array_filter([$record->typeLabel(), 'Record #' . $record->getKey(), filled($record->book_no) ? 'Book ' . $record->book_no : null, filled($record->page_no) ? 'Page ' . $record->page_no : null, $record->sourceLabel()])))
         <small title="{{ $recordContext }}">{{ $recordContext }}</small>
     </div>
 

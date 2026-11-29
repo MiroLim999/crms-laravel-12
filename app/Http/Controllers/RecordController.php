@@ -117,7 +117,10 @@ class RecordController extends Controller
 
         return $model === null
             ? []
-            : $model::query()->distinct()->pluck('book_no')->filter()->sort(SORT_NATURAL)->values()->all();
+            : $model::query()->distinct()->pluck('book_no')
+                // Book 0 is a book: only no book at all is left out (filter() would drop "0").
+                ->filter(fn ($book) => $book !== null && trim((string) $book) !== '')
+                ->map(fn ($book) => (string) $book)->sort(SORT_NATURAL)->values()->all();
     }
 
     public function index(Request $request): View

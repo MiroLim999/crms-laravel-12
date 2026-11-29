@@ -187,6 +187,40 @@ class RegistryRowsTest extends TestCase
         $this->assertStringContainsString('page_no must be plain digits', implode(' ', $response->json('errors.registry_rows')));
     }
 
+    public function test_book_and_page_cannot_be_zero(): void
+    {
+        $user = User::factory()->create();
+
+        $this->actingAs($user)
+            ->postJson(route('documents.store'), $this->payload(DocumentType::Birth, null, ['book_no' => '0', 'page_no' => '00']))
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['book_no' => 'cannot be 0', 'page_no' => 'cannot be 0']);
+
+        // A row of step 4 that says page 0 is refused too.
+        $row = $this->birthRow('5', 'Ariel Villanujan');
+        $row['values']['page_no'] = '0';
+        $response = $this->actingAs($user)
+            ->postJson(route('documents.store'), $this->payload(DocumentType::Birth, [$row]))
+            ->assertUnprocessable();
+        $this->assertStringContainsString('page_no cannot be 0', implode(' ', $response->json('errors.registry_rows')));
+        $this->assertDatabaseCount('records', 0);
+
+        // A number with a 0 in it (10, 07) is still fine.
+        $this->actingAs($user)
+            ->postJson(route('documents.store'), $this->payload(DocumentType::Birth, null, ['book_no' => '10', 'page_no' => '07']))
+            ->assertCreated();
+    }
+
+    public function test_a_book_numbered_0_saved_before_is_still_listed(): void
+    {
+        $user = User::factory()->create();
+        BirthRecord::factory()->create(['book_no' => '0', 'page_no' => '1']);
+
+        $this->actingAs($user)->get(route('records.index', ['type' => 'birth']))
+            ->assertOk()
+            ->assertSee('Book 0');
+    }
+
     public function test_marriage_rows_need_both_names(): void
     {
         $user = User::factory()->create();
