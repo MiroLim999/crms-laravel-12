@@ -325,8 +325,6 @@ class RecordReviewController extends Controller
                 ->values(),
             'updateUrl' => route('records.review.update', $record),
             ...$this->registerTable($record),
-            // Readable: "Book of Birth - Book 12 Page 23 - Record 7" (the date is added on download).
-            'fileName' => app(\App\Services\RecordCsv::class)->baseName($record),
         ];
     }
 

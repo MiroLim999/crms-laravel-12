@@ -1464,6 +1464,14 @@ html.layout-menu-collapsed .global-sidebar-toggle .bx-chevron-left {
   grid-template-columns: minmax(0, 1fr) auto;
 }
 
+// Its edit page does show the steps (it is back on the last one): name, steps, Back to
+// record, in the three columns of the workspace's bar. Narrow screens keep the stacked bar.
+@media (min-width: 992px) {
+  .document-workspace-topbar.record-review-topbar {
+    grid-template-columns: minmax(12rem, 1fr) minmax(20rem, 30rem) minmax(9rem, 1fr);
+  }
+}
+
 // Find a person or value, and Open all / Close all, beside Compare original.
 .record-group-tools {
   display: flex;
@@ -1542,7 +1550,9 @@ html.layout-menu-collapsed .global-sidebar-toggle .bx-chevron-left {
   position: sticky;
   z-index: 30;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  // One equal column per step (it was fixed at four, so three steps sat off to the left).
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
   max-inline-size: 40rem;
   margin: 0 auto 1rem;
   padding: .3rem .75rem .4rem;

@@ -618,7 +618,7 @@ class DocumentScanController extends Controller
         $this->linkBatchPages($request, $validated, $record);
 
         $redirect = route('records.show', $record);
-        $message = 'Record submitted and locked. Change it later with Edit in Review & Export.';
+        $message = 'Record submitted and locked. Change it later with Edit in Check & Save.';
 
         if ($request->expectsJson()) {
             return response()->json([
@@ -859,7 +859,7 @@ class DocumentScanController extends Controller
         try {
             $rows = json_decode((string) $request->input('registry_rows_json'), true, 64, JSON_THROW_ON_ERROR);
         } catch (\JsonException) {
-            throw ValidationException::withMessages(['registry_rows' => 'The table could not be read. Open Review & Export again and save.']);
+            throw ValidationException::withMessages(['registry_rows' => 'The table could not be read. Open Check & Save again and save.']);
         }
         return RegistryFields::checkedRows($type, $rows);
     }

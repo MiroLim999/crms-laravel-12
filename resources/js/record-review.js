@@ -1,5 +1,5 @@
 /**
- * Review & Export for a saved record (records/{record}/review): the record's
+ * Check & Save for a saved record (records/{record}/review): the record's
  * scan on the left (the record page's own scan card, zoom and locate), its
  * people as a table on the right. Save sends only the changed cells; the
  * server logs each old and new value.
@@ -10,9 +10,6 @@ import {
     attachAddColumn,
     attachSplit,
     buildReviewModel,
-    downloadCsv,
-    downloadXlsx,
-    exportFileName,
     ReviewTable,
 } from './review-table.js';
 
@@ -122,28 +119,6 @@ if (root instanceof HTMLElement && source) {
     showState();
 
     attachSplit({ split: root.querySelector('[data-review-split]'), splitter: element('reviewSplitter') });
-
-    element('reviewExportCsv').addEventListener('click', () => {
-        table.commit();
-        downloadCsv(table.exportTable(), exportFileName(data.fileName, new Date().toISOString().slice(0, 10)));
-    });
-    element('reviewExportXlsx').addEventListener('click', async () => {
-        table.commit();
-        // The spinner shows on the Download button (the menu closes on the click).
-        const button = element('reviewDownloadBtn');
-        const spinner = button.querySelector('.spinner-border');
-        button.disabled = true;
-        spinner?.classList.remove('d-none');
-        try {
-            await downloadXlsx(table.exportTable(), exportFileName(data.fileName, new Date().toISOString().slice(0, 10)));
-        } catch (error) {
-            console.error('Excel export failed:', error);
-            showError('The Excel file could not be made. Try CSV instead.');
-        } finally {
-            button.disabled = false;
-            spinner?.classList.add('d-none');
-        }
-    });
 
     function showError(message) {
         element('reviewErrorMessage').textContent = message;

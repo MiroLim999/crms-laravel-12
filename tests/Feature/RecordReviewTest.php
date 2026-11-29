@@ -25,7 +25,8 @@ class RecordReviewTest extends TestCase
         $this->actingAs(User::factory()->create())
             ->get(route('records.show', $record))
             ->assertOk()
-            ->assertSee('Edit in Review &amp; Export', false)
+            ->assertSee('Edit in Check &amp; Save', false)
+            ->assertDontSee('Download CSV')
             ->assertSee(route('records.review', $record))
             ->assertDontSee('Correct record');
     }

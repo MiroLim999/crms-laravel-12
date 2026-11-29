@@ -14,14 +14,10 @@
     </div>
 
     <div class="record-detail-topbar__actions">
-        <a href="{{ route('records.csv', $record) }}" class="btn btn-sm btn-outline-primary"
-            title="Download this document's values as a CSV file (opens in Excel)">
-            <i class="icon-base bx bx-download icon-sm me-1" aria-hidden="true"></i> Download CSV
+        <a href="{{ route('records.review', $record) }}" class="btn btn-sm btn-primary"
+            title="Edit this record's values as a table, then save">
+            <i class="icon-base bx bx-edit icon-sm me-1" aria-hidden="true"></i> Edit in Check &amp; Save
         </a>
-            <a href="{{ route('records.review', $record) }}" class="btn btn-sm btn-primary"
-                title="Edit this record's values as a table, then save or download them">
-                <i class="icon-base bx bx-edit icon-sm me-1" aria-hidden="true"></i> Edit in Review &amp; Export
-            </a>
         <a href="{{ route('records.index') }}" class="btn btn-sm btn-outline-secondary">Back to saved records</a>
     </div>
 </nav>
@@ -50,7 +46,7 @@
         <div class="record-summary-item">
             <span>Edited after saving</span>
             <strong>{{ $postSubmissionChangeCount }}</strong>
-            <small>Fields changed in Review &amp; Export</small>
+            <small>Fields changed in Check &amp; Save</small>
         </div>
     </section>
 
@@ -88,13 +84,13 @@
                             </span>
                             <span class="record-field-group__copy">
                                 <strong>{{ $group['label'] }}</strong>
-                                <small>
-                                    @if ($group['kind'] === 'person')
-                                        {{ implode(' · ', array_filter([$group['entry'] ?? null, ($group['identity'] ?? null) !== ($group['entry'] ?? null) ? ($group['identity'] ?? null) : null])) ?: $group['field_count'] . ' values' }}
-                                    @else
-                                        {{ $group['field_count'] }} {{ $group['field_count'] === 1 ? 'value' : 'values' }}
-                                    @endif
-                                </small>
+                                {{-- The number of values is on the right of the header: not said twice. --}}
+                                @php($who = $group['kind'] === 'person'
+                                    ? implode(' · ', array_filter([$group['entry'] ?? null, ($group['identity'] ?? null) !== ($group['entry'] ?? null) ? ($group['identity'] ?? null) : null]))
+                                    : '')
+                                @if ($who !== '')
+                                    <small>{{ $who }}</small>
+                                @endif
                             </span>
                             {{-- Every saved value is verified, so that is not repeated; what differs is. --}}
                             @php($editedHere = $group['fields']->filter(fn($field) => $fieldChanges->has($field->getKey()))->count())
@@ -106,7 +102,7 @@
                                 @endif
                                 @if ($editedHere > 0)
                                     <span class="badge bg-label-warning"
-                                        title="Values changed in Review &amp; Export after saving">{{ $editedHere }}
+                                        title="Values changed in Check &amp; Save after saving">{{ $editedHere }}
                                         edited</span>
                                 @endif
                                 <span class="record-field-group__count">{{ $group['field_count'] }}
@@ -150,19 +146,20 @@
                     <div class="p-4 text-muted d-none" data-group-filter-empty>No person or value matches.</div>
                 </div>
 
+                {{-- "Confirmed during verification" is the Verified data title and card above: not said again. --}}
+                @if ($record->scan_path || $record->isLocked())
                 <div class="record-values-card__footnote">
                     @if ($record->scan_path)
                         Select a value to open the original scan and locate its source.
-                    @else
-                        These values were confirmed during document verification.
                     @endif
                     @if ($record->isLocked())
                         <span class="d-block mt-1">
                             <i class="icon-base bx bx-lock-alt icon-xs me-1" aria-hidden="true"></i>Values change only in
-                            Review &amp; Export, which keeps each old and new value in the audit log.
+                            Check &amp; Save, which keeps each old and new value in the audit log.
                         </span>
                     @endif
                 </div>
+                @endif
             </x-card>
 
             @if ($edits->isNotEmpty())
@@ -170,8 +167,8 @@
                 <summary class="card-header record-disclosure-summary">
                     <span>
                         <strong>Edit history</strong>
-                        <small>{{ $edits->count() }} {{ $edits->count() === 1 ? 'save' : 'saves' }} in Review &amp;
-                            Export</small>
+                        <small>{{ $edits->count() }} {{ $edits->count() === 1 ? 'save' : 'saves' }} in Check &amp;
+                            Save</small>
                     </span>
                     <i class="icon-base bx bx-chevron-down" aria-hidden="true"></i>
                 </summary>
