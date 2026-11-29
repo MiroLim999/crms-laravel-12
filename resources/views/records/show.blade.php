@@ -50,8 +50,7 @@
         </div>
     </section>
 
-    <div class="record-split-workspace {{ $record->scan_path ? 'has-scan' : 'has-no-scan' }}" data-record-split>
-        <section class="record-split-pane record-data-pane" id="recordDataPane">
+        <section>
             <x-card class="record-values-card" bodyClass="p-0" title="Verified data">
                 <x-slot:actions>
                     {{-- Find a person (name, entry number or any value), and open or close them all. --}}
@@ -65,13 +64,6 @@
                                     all</span>
                             </button>
                         </div>
-                    @endif
-                    @if ($record->scan_path)
-                        <button type="button" class="btn btn-sm btn-outline-primary record-compare-toggle"
-                            data-original-toggle aria-pressed="false" aria-controls="recordScanPane">
-                            <i class="icon-base bx bx-images icon-sm me-1" aria-hidden="true"></i>
-                            <span data-original-toggle-label>Compare original</span>
-                        </button>
                     @endif
                 </x-slot:actions>
 
@@ -116,10 +108,7 @@
                             @php($shownDates = \App\Support\RegistryFields::shownDates($group['fields']))
                             @foreach ($group['fields'] as $field)
                             @php($lastEdit = $fieldChanges->get($field->getKey()))
-                            <div class="record-field-row" data-record-field="{{ $field->getKey() }}"
-                                data-group="{{ $group['id'] }}" @if ($record->scan_path && $record->showsScanImage())
-                                    role="button" tabindex="0" aria-label="Show {{ $field->name }} on the original scan"
-                                @endif>
+                            <div class="record-field-row">
                                 {{-- The person's row is in its header: "Column 2 · row 1" shows as "Column 2".
                                 "Required" is a layout setting; every value here was saved, so it is left out. --}}
                                 <div class="record-field-row__label">
@@ -147,17 +136,10 @@
                 </div>
 
                 {{-- "Confirmed during verification" is the Verified data title and card above: not said again. --}}
-                @if ($record->scan_path || $record->isLocked())
+                @if ($record->isLocked())
                 <div class="record-values-card__footnote">
-                    @if ($record->scan_path)
-                        Select a value to open the original scan and locate its source.
-                    @endif
-                    @if ($record->isLocked())
-                        <span class="d-block mt-1">
-                            <i class="icon-base bx bx-lock-alt icon-xs me-1" aria-hidden="true"></i>Values change only in
-                            Check &amp; Save, which keeps each old and new value in the audit log.
-                        </span>
-                    @endif
+                    <i class="icon-base bx bx-lock-alt icon-xs me-1" aria-hidden="true"></i>Values change only in
+                    Check &amp; Save, which keeps each old and new value in the audit log.
                 </div>
                 @endif
             </x-card>
@@ -196,23 +178,6 @@
             </details>
             @endif
         </section>
-
-        @if ($record->scan_path)
-            <div class="record-splitter" data-record-splitter role="separator" tabindex="0" aria-orientation="vertical"
-                aria-label="Resize original scan and verified data panels" aria-controls="recordScanPane recordDataPane"
-                aria-valuemin="35" aria-valuemax="75" aria-valuenow="58"
-                aria-valuetext="Original scan 58%, verified data 42%"></div>
-        @endif
-
-        <section class="record-split-pane record-scan-pane" id="recordScanPane">
-            <div class="record-detail-sidebar">
-                @if ($record->scan_path)
-                    @include('records.partials.scan-card', ['record' => $record])
-                @endif
-
-            </div>
-        </section>
-    </div>
 </main>
 @endsection
 

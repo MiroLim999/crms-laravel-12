@@ -107,7 +107,7 @@ CRMS is a web application that runs on one office computer. When the user scans 
    corrects each value, and can download the table as CSV or Excel,
 6. saves only the values the user checked, locks the record, writes each person as one row of the book's register table (`birth_records`, `death_records` or `marriage_records`), encrypts the record's files, and writes the action to the audit log.
 
-After that, records can be searched, viewed beside the original scan, downloaded one record or one whole book at a time, and edited. A locked record's values change only in **Review & Export**, which writes every old and new value to the audit log.
+After that, records can be searched, viewed, checked beside the original scan (Edit in Check & Save), downloaded one record or one whole book at a time, and edited. A locked record's values change only in **Review & Export**, which writes every old and new value to the audit log.
 
 Many pages can also be done as a **batch**: queue a whole folder or book, line each page up, read them all at once, then check and save them one after another ([4.9](#49-batch-file-upload)).
 

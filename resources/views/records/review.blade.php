@@ -12,9 +12,6 @@
             <small title="{{ $recordContext }}">{{ $recordContext }}</small>
         </div>
 
-        {{-- The same three steps as the scan workspace: a saved record is back on the last one. --}}
-        @include('scan.partials.flow-steps', ['current' => 'review'])
-
         <div class="record-detail-topbar__actions">
             <a href="{{ route('records.show', $record) }}" class="btn btn-sm btn-outline-secondary">Back to record</a>
         </div>

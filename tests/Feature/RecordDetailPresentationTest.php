@@ -15,7 +15,7 @@ class RecordDetailPresentationTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_the_record_shows_grouped_verified_values_with_an_interactive_scan(): void
+    public function test_the_record_shows_grouped_verified_values_without_the_scan(): void
     {
         $account = User::factory()->create();
         $record = CivilRecord::factory()
@@ -38,22 +38,22 @@ class RecordDetailPresentationTest extends TestCase
             ->assertSee('Person 01')
             ->assertSee('Juan Miguel D. Abad')
             ->assertSee('Person 02')
-            ->assertSee('Compare original')
+            ->assertDontSee('Compare original')
             ->assertDontSee('Show OCR comparison')
             ->assertDontSee('Model read')
             ->assertSeeInOrder([
                 'record-values-card',
-                'data-original-toggle',
                 'record-group-list',
             ], escape: false)
-            ->assertSee('Original scan')
+            ->assertDontSee('Original scan')
             ->assertDontSee('Submission details')
             ->assertDontSee('Provenance')
-            ->assertSee('class="record-split-workspace has-scan"', escape: false)
-            ->assertSee('data-record-splitter', escape: false)
-            ->assertSee('role="separator"', escape: false)
-            ->assertSee('aria-controls="recordScanPane recordDataPane"', escape: false)
             ->assertSee('data-group-id="person-1"', escape: false)
+            ->assertDontSee('data-scan-marker', escape: false);
+
+        // The scan and its boxes are in Edit in Check & Save.
+        $this->actingAs($account)->get(route('records.review', $record))
+            ->assertOk()
             ->assertSee('data-scan-marker="'.$record->fields()->firstOrFail()->getKey().'"', escape: false);
     }
 
@@ -74,12 +74,12 @@ class RecordDetailPresentationTest extends TestCase
         ]);
         $this->createPerson($older, 1, 0.20, '1', 'Maria Beatriz R. Solis');
 
-        $this->actingAs($account)->get(route('records.show', $kept))
+        $this->actingAs($account)->get(route('records.review', $kept))
             ->assertOk()
             ->assertSee('<img src="'.route('records.page-image', $kept).'"', escape: false)
             ->assertDontSee('<img src="'.route('records.scan', $kept).'"', escape: false);
 
-        $this->actingAs($account)->get(route('records.show', $older))
+        $this->actingAs($account)->get(route('records.review', $older))
             ->assertOk()
             ->assertSee('<img src="'.route('records.scan', $older).'"', escape: false)
             ->assertDontSee(route('records.page-image', $older), escape: false);

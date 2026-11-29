@@ -1,7 +1,6 @@
 {{--
-    The three steps of a document: Document, Align, Check & Save. One bar for the
-    scan workspace (the page's script moves the highlight as the steps change)
-    and for a saved record's edit page, so both say the same thing.
+    The three steps of a document: Document, Align, Check & Save. The scan
+    workspace's script moves the highlight as the steps change.
 
     $current: the step shown now ('upload', 'mark' or 'review'): the steps before
     it show done.
