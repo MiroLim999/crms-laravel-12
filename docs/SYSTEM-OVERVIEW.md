@@ -664,7 +664,7 @@ Since 28 Nov 2026 the list below is not shown on its own: right after reading, t
 the page zooms in on its writing, and the strip above the table shows the field's name, what TrOCR read and its
 confidence, and its **Checked** tick, with **Adjust outline** and **Delete crop** (**Draw again** shows
 only for a crop deleted earlier). **Space** checks the picked cell (or the picked cells of a column) and goes on to the next cell to the right (the first cell of the
-next row at the end of a row), none skipped; a row with all its values checked gets a green tick by its number, and the summary counts them; **Check all** checks every value. A value not checked is
+next row at the end of a row), kept in the middle of the table; the book and page from step 1 are skipped, as there is nothing to check; a row with all its values checked gets a green tick by its number, and the summary counts them; **Check all** checks every value. A value not checked is
 greyed and not saved; one read with low confidence is filled light orange until it is checked. A cell whose crop was deleted shows red until a value is typed in it or the field is drawn again. **Add missed field** and
 **Group fields** are above the page. **Save** warns once when values are still unchecked; pressing it again saves
 without them. The rest of this section describes the tools as they were in the separate step.

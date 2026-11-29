@@ -2010,17 +2010,30 @@ export class ReviewTable {
 
     /**
      * Pick the cell to the right of the picked one; at the end of a row, the first cell of
-     * the next row (as Tab does). Every cell is stopped on. Stays put at the last cell.
+     * the next row (as Tab does), in the middle of the table's view. Cells with nothing
+     * to check (_isFixed) are passed over. Stays put at the last cell.
      */
     selectNextCell() {
         if (!this.active) return false;
-        const { row, column } = this.active;
-        const next = column + 1 < this.model.columns.length
-            ? { row, column: column + 1 }
-            : (row + 1 < this.model.rows.length ? { row: row + 1, column: 0 } : null);
-        if (!next) return false;
-        this.select(next.row, next.column);
-        return true;
+        const columns = this.model.columns.length;
+        const last = this.model.rows.length * columns;
+        for (let index = this.active.row * columns + this.active.column + 1; index < last; index += 1) {
+            const row = Math.floor(index / columns);
+            const column = index % columns;
+            if (this._isFixed(this.cell(row, column))) continue;
+            this.select(row, column, { center: true });
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * A cell checking passes over: it cannot be changed here and was not read from the
+     * scan (step 4's book_no and page_no, from step 1). One a scanned column fills is
+     * still checked, as it is not saved otherwise.
+     */
+    _isFixed(cell) {
+        return Boolean(cell) && cell.refs.length === 0 && Boolean(this.isReadOnly(cell));
     }
 
     /**
@@ -2060,12 +2073,12 @@ export class ReviewTable {
         return false;
     }
 
-    /** Pick a cell and show it on the scan; `edit` opens it for typing. */
-    select(row, column, { edit = false, locate = true } = {}) {
+    /** Pick a cell and show it on the scan; `edit` opens it for typing, `center` scrolls it to the middle. */
+    select(row, column, { edit = false, locate = true, center = false } = {}) {
         this._closeEditor(true);
         this.range = null;
         if (!this._mark(row, column)) return;
-        this._scrollTo(row, column);
+        this._scrollTo(row, column, { center });
         if (locate) this.onLocate(this.cell(row, column));
         if (edit) this.edit();
         else this.cellNodes[row][column].focus({ preventScroll: true });
@@ -2111,7 +2124,8 @@ export class ReviewTable {
         return true;
     }
 
-    _scrollTo(row, column) {
+    /** Scroll the cell into view (no further than needed), or with `center` to the middle of it. */
+    _scrollTo(row, column, { center = false } = {}) {
         const td = this.cellNodes[row]?.[column];
         if (!td) return;
         // Clear of the sticky header and Row column.
@@ -2122,6 +2136,13 @@ export class ReviewTable {
         const left = td.offsetLeft - (rowHead?.offsetWidth ?? 0);
         const right = td.offsetLeft + td.offsetWidth;
         const box = this.container;
+        if (center) {
+            // The middle of what the header and Row column leave showing (the browser stops at the table's ends).
+            // A cell larger than that shows from its start.
+            box.scrollTop = Math.min(top, (top + bottom - box.clientHeight) / 2);
+            box.scrollLeft = Math.min(left, (left + right - box.clientWidth) / 2);
+            return;
+        }
         if (top < box.scrollTop) box.scrollTop = top;
         else if (bottom > box.scrollTop + box.clientHeight) box.scrollTop = bottom - box.clientHeight;
         if (left < box.scrollLeft) box.scrollLeft = left;
@@ -2711,8 +2732,8 @@ export class ReviewTable {
             event.stopPropagation();
             const cells = this.selectedRows().map((picked) => this.cell(picked, column)).filter(Boolean);
             // null: the cell was refused (nothing to check yet), so the pick stays to be fixed.
-            // Otherwise on to the next cell to the right, whatever it holds: none is skipped.
-            if (this.onToggle(cells) !== null) this.selectNextCell();
+            // Otherwise on to the next cell to the right that can be checked.
+            if (this._isFixed(cells[0]) || this.onToggle(cells) !== null) this.selectNextCell();
             return;
         }
         // Typing on a picked cell replaces its value, as in a spreadsheet.

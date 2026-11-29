@@ -365,6 +365,60 @@ test('Space checks the picked cell through onToggle and goes on to the next cell
     if (!hadElement) delete globalThis.Element;
 });
 
+test('checking passes over a fixed cell nothing was read for (book, page) and puts the next cell in the middle', () => {
+    const hadElement = 'Element' in globalThis;
+    if (!hadElement) globalThis.Element = class {};
+    const toggled = [];
+    const listeners = {};
+    const node = (row, column) => ({
+        focus() {},
+        classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+        parentElement: null,
+        offsetTop: 300 + row * 40, offsetHeight: 40, offsetLeft: column * 200, offsetWidth: 200,
+    });
+    const container = {
+        addEventListener(type, handler) { listeners[type] = handler; },
+        querySelectorAll: () => [],
+        querySelector: () => null,
+        scrollTop: 0, scrollLeft: 0, clientHeight: 100, clientWidth: 400,
+    };
+    const table = new ReviewTable({
+        container,
+        valueOf: () => 'x',
+        onChange: () => {},
+        isReadOnly: (cell) => (['book_no', 'page_no'].includes(cell.column.field) ? 'From step 1' : null),
+        onToggle: (cells) => { toggled.push(cells.length); return true; },
+    });
+    const space = () => listeners.keydown({ key: ' ', target: null, preventDefault() {}, stopPropagation() {} });
+    const cells = (book = []) => ({ sex: { refs: [0] }, book: { refs: book }, page: { refs: [] }, reg: { refs: [1] } });
+    table.model = {
+        columns: [
+            { key: 'sex', header: 'sex', type: {} },
+            { key: 'book', header: 'book_no', field: 'book_no', type: {} },
+            { key: 'page', header: 'page_no', field: 'page_no', type: {} },
+            { key: 'reg', header: 'reg_no', type: {} },
+        ],
+        rows: [{ id: 'person-1', cells: cells() }, { id: 'person-2', cells: cells([7]) }],
+    };
+    table.cellNodes = [0, 1].map((row) => [0, 1, 2, 3].map((column) => node(row, column)));
+    table.active = { row: 0, column: 0 };
+    space();
+    assert.deepEqual(table.active, { row: 0, column: 3 });
+    // reg_no (600–800 across, 300–340 down) in the middle of the 400 × 100 view.
+    assert.equal(container.scrollLeft, 500);
+    assert.equal(container.scrollTop, 270);
+    // Picked by hand, the book has nothing to check: Space only goes on.
+    table.active = { row: 0, column: 1 };
+    space();
+    assert.deepEqual(toggled, [1]);
+    assert.deepEqual(table.active, { row: 0, column: 3 });
+    // A book read from a scanned column is not saved until checked: it is stopped on.
+    table.active = { row: 1, column: 0 };
+    space();
+    assert.deepEqual(table.active, { row: 1, column: 1 });
+    if (!hadElement) delete globalThis.Element;
+});
+
 test('a cell whose crop was deleted shows red while it is empty, and not once a value is typed in', () => {
     const classes = new Set();
     const td = {
