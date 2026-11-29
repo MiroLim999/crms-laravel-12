@@ -11,7 +11,7 @@
 
         <div class="mb-6">
             <label for="code" class="form-label">Authenticator code</label>
-            <input type="text" id="code" name="code" inputmode="numeric" maxlength="32"
+            <input type="text" id="code" name="code" inputmode="numeric" maxlength="32" data-code-spacing
                 class="form-control form-control-lg font-monospace text-center @error('code') is-invalid @enderror"
                 placeholder="123 456" autofocus autocomplete="one-time-code" spellcheck="false">
             @error('code')

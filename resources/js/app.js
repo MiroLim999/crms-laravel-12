@@ -16,6 +16,7 @@ import './sneat/main';
 import './theme';
 import './record-search';
 import './dropdown-motion';
+import './code-spacing'; // "123 456" in the authenticator code boxes
 import './dialog'; // window.crmsDialog, in place of confirm() and alert()
 
 // Bootstrap drops body.modal-open whenever a modal closes, even while another

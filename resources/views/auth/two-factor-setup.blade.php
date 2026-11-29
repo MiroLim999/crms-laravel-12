@@ -25,7 +25,7 @@
         @csrf
         <div class="mb-4">
             <label for="code" class="form-label">3. Type the 6-digit code the app now shows</label>
-            <input type="text" id="code" name="code" inputmode="numeric" maxlength="32"
+            <input type="text" id="code" name="code" inputmode="numeric" maxlength="32" data-code-spacing
                 class="form-control form-control-lg font-monospace text-center @error('code') is-invalid @enderror"
                 placeholder="123 456" required autofocus autocomplete="one-time-code" spellcheck="false">
             @error('code')
