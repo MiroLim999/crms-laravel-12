@@ -387,3 +387,37 @@ test('an outline and its box are sampled alike, so one can turn smoothly into th
         assert.ok(box.some(([x, y]) => Math.hypot(x - corner[0], y - corner[1]) < 6), `near ${corner}`);
     });
 });
+
+test('straight row lines go as heights only', () => {
+    const geometry = alignedGeometry(templateColumns, ruledYs, { tilts: [0, 0, 0, 0], bends: [null, null, null, null], aspect: 1.5 });
+    assert.equal(geometry.ruled_paths, undefined);
+});
+
+test('a bent or turned row line goes as the points Align draws it through', () => {
+    // Line 1 bent down at the middle column edge (0.4) by 0.01; line 2 turned 1 degree on its own.
+    const bends = [null, [[0, 0.01], [0.01, 0]], null, null];
+    const tilts = [0, 0, 1, 0];
+    const geometry = alignedGeometry(templateColumns, ruledYs, { tilts, bends, aspect: 1.5 });
+
+    assert.equal(geometry.ruled_paths.length, 4);
+    // Straight line 0: through its height, from the table's left edge to its right edge.
+    assert.deepEqual(geometry.ruled_paths[0].map(([x]) => x), [0.1, 0.1, 0.4, 0.4, 0.6, 0.6]);
+    assert.ok(geometry.ruled_paths[0].every(([, y]) => y === 0.2));
+    // The bent line meets the column edge between Name and Date 0.01 lower; its ends stay.
+    const bent = geometry.ruled_paths[1];
+    assert.deepEqual(bent[0], [0.1, 0.4]);
+    assert.deepEqual(bent[2], [0.4, 0.41]);
+    assert.deepEqual(bent[3], [0.4, 0.41]);
+    assert.deepEqual(bent[bent.length - 1], [0.6, 0.4]);
+    // The turned line runs through its height at the page's middle, 1 degree down to the right.
+    const turned = geometry.ruled_paths[2];
+    const rise = Math.tan(Math.PI / 180) * 1.5;
+    assert.ok(Math.abs(turned[0][1] - (0.6 + rise * (0.1 - 0.5))) < 1e-5);
+    assert.ok(Math.abs(turned[turned.length - 1][1] - (0.6 + rise * (0.6 - 0.5))) < 1e-5);
+});
+
+test('lines that had to be put in order go as heights only', () => {
+    const geometry = alignedGeometry(templateColumns, [0.4, 0.2, 0.6, 0.8], { tilts: [1, 0, 0, 0], aspect: 1 });
+    assert.equal(geometry.ruled_paths, undefined);
+    assert.deepEqual(geometry.ruled_ys, ruledYs);
+});

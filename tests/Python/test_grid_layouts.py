@@ -611,12 +611,18 @@ class RowsFromThePageTest(unittest.TestCase):
         self.assertEqual(10, self.rows(ledger.run("detect")["geometry"]))
         self.assertEqual(8, self.rows(self.snap(ledger)["geometry"]))
 
-    def test_rows_of_different_heights_keep_the_template_rows(self):
+    def test_rows_of_different_heights_end_at_the_pages_table(self):
+        # Until 2026-11-30 Snap kept the template's 12 uneven rows here, 2 past the page's
+        # table of 10 ("uneven_rows"). The grid is now bent onto the page with its own uneven
+        # rows, and the 2 rows the page does not have are dropped.
         ledger = Ledger(header=1.3, cycle=[1.0, 1.6, 1.0, 1.0, 1.4], tpl_rows=12)
 
-        rows = self.snap(ledger)["fit"]["rows"]
+        snapped = self.snap(ledger)
 
-        self.assertEqual(("uneven_rows", False, 12), (rows["reason"], rows["from_page"], rows["count"]))
+        self.assertTrue(snapped["fit"]["flexible"])
+        self.assertEqual({"from_page": True, "count": 10, "template": 12, "estimated": []}, snapped["fit"]["rows"])
+        for y, expected in zip(snapped["geometry"]["ruled_ys"], ledger.page_ys):
+            self.assertAlmostEqual(expected, y * ledger.image.height, delta=2)
 
     def test_a_template_of_another_row_height_keeps_its_rows(self):
         fitted = {"columns": [{"name": "C1", "box": [0.1, 0.2, 0.8, 0.5]}], "ruled_ys": [0.2, 0.3, 0.4, 0.5, 0.6, 0.7]}

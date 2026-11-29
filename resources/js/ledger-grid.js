@@ -747,3 +747,53 @@ export function fitBends(list, count, columns) {
         return shifts.some(([l, r]) => l !== 0 || r !== 0) ? shifts : null;
     });
 }
+
+/**
+ * Every row line as the Align step draws it (row-lines.js), as points across
+ * the page: [[x, y], ...] in page fractions, left to right. A line runs from
+ * its own ends (`spans[i]`, else the table's edges), turned by the table's
+ * tilt (the columns' median) and its own (`tilts[i]` degrees more), through
+ * its held height at the middle of the page; each column's piece of it ends
+ * where its bends put it (`bends[i][c]` = [left, right] moved up or down).
+ * What the server reads a bent or turned line along: one height per line
+ * would read a curled page's rows on the straight.
+ *
+ * Returns null when every line is straight at the table's own tilt (nothing
+ * more to tell than the heights).
+ *
+ * @param {number[]} rows      The row lines, held at x = 0.5.
+ * @param {object[]} columns   The column markers ({x, w, angle}).
+ * @param {object}   options   {tilts, spans, bends, aspect}
+ * @returns {number[][][]|null}
+ */
+export function rowLinePaths(rows, columns, { tilts = [], spans = [], bends = null, aspect = 1 } = {}) {
+    if (!Array.isArray(rows) || rows.length < 2 || !columns?.length) return null;
+    const order = [...columns].map((box) => ({ l: box.x, r: box.x + box.w })).sort((a, b) => a.l - b.l);
+    const tilt = gridTilt(columns);
+    const left = Math.min(...order.map((column) => column.l));
+    const right = Math.max(...order.map((column) => column.r));
+    const fitted = fitBends(bends, rows.length, order.length);
+    const own = rows.map((_, index) => Number(tilts?.[index]) || 0);
+    if (own.every((value) => value === 0) && fitted.every((bend) => bend === null)) return null;
+
+    const round = (value) => Math.round(value * 100000) / 100000;
+    return rows.map((y, index) => {
+        const angle = Math.round((tilt + own[index]) * 1000) / 1000;
+        const span = spans?.[index];
+        const l = Number.isFinite(span?.l) ? span.l : left;
+        const r = Number.isFinite(span?.r) ? span.r : right;
+        const bend = fitted[index];
+        const at = (x, dy = 0) => [round(x), round(rowLineY(y + dy, x, angle, aspect))];
+        const points = [at(l)];
+        order.forEach((column, c) => {
+            const xa = Math.max(column.l, l);
+            const xb = Math.min(column.r, r);
+            if (xb - xa <= 0.002) return;
+            const dl = bend && column.l > l + 0.002 ? bend[c][0] : 0;
+            const dr = bend && column.r < r - 0.002 ? bend[c][1] : 0;
+            points.push(at(xa, dl), at(xb, dr));
+        });
+        points.push(at(r));
+        return points;
+    });
+}

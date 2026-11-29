@@ -11357,6 +11357,75 @@ $dashboard-reveal-step: 40ms;
   font-size: .75rem;
 }
 
+// "4 corners": rows and columns typed, then the table's corners clicked on the page.
+.template-corners-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .45rem .6rem;
+  padding: .5rem .75rem;
+  font-size: .8125rem;
+  color: var(--bs-body-color);
+  background: rgba(var(--bs-primary-rgb), .06);
+  border-block-end: 1px solid rgba(var(--bs-primary-rgb), .18);
+
+  > .bx {
+    color: var(--bs-primary);
+    font-size: 1.1rem;
+  }
+
+  label {
+    margin: 0;
+    font-weight: 500;
+  }
+
+  input[type="number"] {
+    inline-size: 4.75rem;
+  }
+}
+
+.template-corners-bar__step {
+  color: var(--bs-secondary-color);
+
+  strong {
+    color: var(--bs-body-color);
+  }
+}
+
+// While the corners are clicked, the page takes the clicks (not the markers under it).
+.corner-picker {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  cursor: crosshair;
+}
+
+.corner-picker__dot {
+  position: absolute;
+  inline-size: 14px;
+  block-size: 14px;
+  margin: -7px 0 0 -7px;
+  border: 2px solid var(--bs-primary);
+  border-radius: 50%;
+  background: rgba(var(--bs-primary-rgb), .25);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, .85);
+  pointer-events: none;
+
+  span {
+    position: absolute;
+    inset-block-start: -1.35rem;
+    inset-inline-start: 50%;
+    transform: translateX(-50%);
+    padding: 0 .3rem;
+    border-radius: .25rem;
+    color: #fff;
+    background: var(--bs-primary);
+    font-size: .6875rem;
+    font-weight: 600;
+    line-height: 1.1rem;
+  }
+}
+
 // The panel is the only thing that scrolls: the field lists grow with it. (As
 // small scroll boxes that kept the wheel to themselves, a wheel turn over a
 // list did nothing at all, even with nothing left to scroll in it.)

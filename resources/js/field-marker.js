@@ -28,6 +28,53 @@ import {
 // Vite's build.
 pdfjsLib.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/pdf.worker.min.mjs';
 
+// A PDF page is drawn at least twice its size in points (144 dpi), and as sharp
+// as the scan inside it when that is sharper, up to PDF_MAX_SIDE pixels on its
+// longer side. A scanner's PDF holds each page as one picture: drawn at 2x, a
+// 300-dpi scan lost half its detail each way, and the faint rules of an old
+// register with it. Measured on a 2,800-px synthetic register page: Kraken found
+// the same 153 lines in the same 9.7 s (GPU) at 2,803 px as at 2,016.
+const PDF_MIN_SCALE = 2;
+const PDF_MAX_SIDE = 3200;
+// How long to wait for a picture's size before drawing at PDF_MIN_SCALE.
+const PDF_IMAGE_WAIT_MS = 1500;
+
+/**
+ * The scale to draw `page` at (see PDF_MIN_SCALE): the resolution of the
+ * largest picture on it, between PDF_MIN_SCALE and PDF_MAX_SIDE.
+ */
+export async function pdfRenderScale(page) {
+    const size = page.getViewport({ scale: 1 });
+    const most = Math.max(PDF_MIN_SCALE, PDF_MAX_SIDE / Math.max(size.width, size.height));
+    let native = 0;
+    try {
+        const { fnArray, argsArray } = await page.getOperatorList();
+        const names = fnArray
+            .map((fn, index) => (fn === pdfjsLib.OPS.paintImageXObject ? argsArray[index]?.[0] : null))
+            .filter((name) => typeof name === 'string');
+        for (const name of names) {
+            const store = name.startsWith('g_') ? page.commonObjs : page.objs;
+            // eslint-disable-next-line no-await-in-loop
+            const picture = await Promise.race([
+                new Promise((resolve) => {
+                    try {
+                        store.get(name, resolve);
+                    } catch {
+                        resolve(null);
+                    }
+                }),
+                new Promise((resolve) => { window.setTimeout(() => resolve(null), PDF_IMAGE_WAIT_MS); }),
+            ]);
+            if (picture?.width > 0 && picture?.height > 0) {
+                native = Math.max(native, Math.min(picture.width / size.width, picture.height / size.height));
+            }
+        }
+    } catch {
+        // Drawn at the least scale.
+    }
+    return Math.min(most, Math.max(PDF_MIN_SCALE, native));
+}
+
 const HANDLE_SIZE = 10;
 const MIN_FRACTION = 0.01;
 // A resize stops at this many screen pixels too: smaller, the handles cover the
@@ -457,10 +504,13 @@ export class FieldMarker {
         // PDF viewport units at scale 1 are points (1/72 inch), so this is a
         // real physical page measurement rather than an estimate from pixels.
         const physicalViewport = page.getViewport({ scale: 1 });
+        // As sharp as the scan inside (see PDF_MIN_SCALE), so the crops handed to
+        // the model and the faint printed rules keep their detail.
+        const scale = await pdfRenderScale(page);
         this.pageMeasurement = {
             kind: 'pdf',
-            widthPx: Math.round(physicalViewport.width * 2),
-            heightPx: Math.round(physicalViewport.height * 2),
+            widthPx: Math.round(physicalViewport.width * scale),
+            heightPx: Math.round(physicalViewport.height * scale),
             widthMm: physicalViewport.width * 25.4 / 72,
             heightMm: physicalViewport.height * 25.4 / 72,
             pageCount: this.pdfDoc.numPages,
@@ -468,8 +518,7 @@ export class FieldMarker {
             physicalSource: 'PDF page box',
         };
 
-        // Render at 2x so the crops handed to the model keep their detail.
-        const viewport = page.getViewport({ scale: 2 });
+        const viewport = page.getViewport({ scale });
         this.canvas.width = viewport.width;
         this.canvas.height = viewport.height;
 

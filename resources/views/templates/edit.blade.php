@@ -44,6 +44,7 @@
             // Already published: a save that changes nothing is not a new publish.
             'published' => $published,
             'detectGridUrl' => route('templates.detect-grid'),
+            'gridFromCornersUrl' => route('templates.grid-from-corners'),
             'csrf' => csrf_token(),
             'initialGroupingMode' => $currentGroupingMode,
             'baselineGroupingMode' => $template?->grouping_mode ?? 'auto',
@@ -152,6 +153,13 @@
                                     <i class="icon-base bx bx-grid-alt icon-sm" aria-hidden="true"></i>
                                     <span id="detectGridLabel">Detect from sample</span>
                                 </button>
+                                {{-- For a worn or curled sample Detect cannot read: rows and columns typed, the
+                                     table's four corners clicked, and the grid bends onto the page's rules. --}}
+                                <button type="button" class="btn btn-sm btn-outline-primary template-corners-button" id="cornersGridBtn"
+                                        title="Type the rows and columns, click the table's 4 corners, and the grid bends onto the page">
+                                    <i class="icon-base bx bx-border-outer icon-sm" aria-hidden="true"></i>
+                                    <span>4 corners</span>
+                                </button>
                                 <button type="button" class="btn btn-sm btn-outline-secondary marker-reset-button" id="resetFieldsBtn"
                                         title="Restore the saved layout and document view" disabled>
                                     <i class="icon-base bx bx-refresh icon-sm me-1" aria-hidden="true"></i>
@@ -236,6 +244,17 @@
                                 <span>{{ $message }}</span>
                             </div>
                         @enderror
+
+                        {{-- "4 corners": how many rows and columns, then the corners clicked one by one on the page. --}}
+                        <div class="template-corners-bar d-none" id="cornersBar" role="group" aria-label="Grid from four corners">
+                            <i class="icon-base bx bx-border-outer" aria-hidden="true"></i>
+                            <label for="cornersRows">Rows</label>
+                            <input type="number" class="form-control form-control-sm" id="cornersRows" min="1" max="200" step="1" inputmode="numeric">
+                            <label for="cornersColumns">Columns</label>
+                            <input type="number" class="form-control form-control-sm" id="cornersColumns" min="1" max="60" step="1" inputmode="numeric">
+                            <span class="template-corners-bar__step" id="cornersStep" aria-live="polite"></span>
+                            <button type="button" class="btn btn-sm btn-outline-secondary ms-auto" id="cornersCancelBtn">Cancel</button>
+                        </div>
 
                         <div class="doc-viewport" id="docViewport">
                             {{-- Fields placed with no sample open: the small reminder. --}}

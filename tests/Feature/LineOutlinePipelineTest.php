@@ -516,6 +516,83 @@ class LineOutlinePipelineTest extends TestCase
             ->assertJsonValidationErrors('page');
     }
 
+    public function test_snap_to_table_sends_bent_row_lines_and_returns_the_grid_bent_onto_the_page(): void
+    {
+        $markers = new class extends LineMarkers
+        {
+            /** @var list<array{geometry: array<string, mixed>, linesOnly: bool}> */
+            public array $calls = [];
+
+            public function __construct() {}
+
+            public function snap(string $imagePath, array $geometry, bool $linesOnly = false): array
+            {
+                $this->calls[] = ['geometry' => $geometry, 'linesOnly' => $linesOnly];
+                $fit = $linesOnly ? ['fitted' => false] : [
+                    'fitted' => true, 'flexible' => true,
+                    'rows' => ['from_page' => true, 'count' => 3, 'template' => 3, 'estimated' => []],
+                    'ruled_tilts' => [0.0, 0.4, 0.0, 0.0],
+                    'ruled_bends' => [null, [[0.0, 0.004], [0.004, 0.0]], null, null],
+                ];
+
+                return ['fit' => $fit, 'geometry' => $geometry, 'size' => [800, 600],
+                    'lines' => ['vertical' => [0.05], 'horizontal' => [0.1]]];
+            }
+        };
+        $this->app->instance(LineMarkers::class, $markers);
+        $bent = [[0.05, 0.2], [0.5, 0.21], [0.8, 0.2]];
+        $geometry = $this->geometry() + ['ruled_paths' => [
+            [[0.05, 0.1], [0.8, 0.1]], $bent, [[0.8, 0.3], [0.05, 0.3]], [[0.05, 0.4], [0.8, 0.4]],
+        ]];
+        $user = User::factory()->create();
+
+        $this->actingAs($user)->withHeader('Accept', 'application/json')
+            ->post(route('documents.pages.snap'), [
+                'page' => UploadedFile::fake()->image('page.png', 800, 600),
+                'geometry_json' => json_encode($geometry, JSON_THROW_ON_ERROR),
+            ])
+            ->assertOk()
+            ->assertJsonPath('flexible', true)
+            ->assertJsonPath('tilts', [0, 0.4, 0, 0])
+            ->assertJsonPath('bends.1', [[0, 0.004], [0.004, 0]]);
+
+        // The bent lines reach line_markers.py, each one left to right.
+        $sent = $markers->calls[0]['geometry']['ruled_paths'];
+        $this->assertSame($bent, $sent[1]);
+        $this->assertSame([[0.05, 0.3], [0.8, 0.3]], $sent[2]);
+        $this->assertFalse($markers->calls[0]['linesOnly']);
+
+        // As a page opens only its printed lines are asked for.
+        $this->actingAs($user)->withHeader('Accept', 'application/json')
+            ->post(route('documents.pages.snap'), [
+                'page' => UploadedFile::fake()->image('page.png', 800, 600),
+                'geometry_json' => json_encode($this->geometry(), JSON_THROW_ON_ERROR),
+                'lines_only' => '1',
+            ])
+            ->assertOk()
+            ->assertJsonPath('fitted', false)
+            ->assertJsonPath('lines.horizontal', [0.1]);
+        $this->assertTrue($markers->calls[1]['linesOnly']);
+        $this->assertArrayNotHasKey('ruled_paths', $markers->calls[1]['geometry']);
+
+        // Paths that do not match the row lines one for one are left out: the rows are read straight.
+        $this->actingAs($user)->withHeader('Accept', 'application/json')
+            ->post(route('documents.pages.snap'), [
+                'page' => UploadedFile::fake()->image('page.png', 800, 600),
+                'geometry_json' => json_encode($this->geometry() + ['ruled_paths' => [$bent]], JSON_THROW_ON_ERROR),
+            ])
+            ->assertOk();
+        $this->assertArrayNotHasKey('ruled_paths', $markers->calls[2]['geometry']);
+
+        // A point off the page is refused.
+        $this->actingAs($user)->withHeader('Accept', 'application/json')
+            ->post(route('documents.pages.snap'), [
+                'page' => UploadedFile::fake()->image('page.png', 800, 600),
+                'geometry_json' => json_encode(['ruled_paths' => [[[0.05, 1.4], [0.8, 0.1]], $bent, $bent, $bent]] + $this->geometry(), JSON_THROW_ON_ERROR),
+            ])
+            ->assertUnprocessable();
+    }
+
     public function test_detect_is_queued_as_detection_only(): void
     {
         Queue::fake();
@@ -2292,7 +2369,7 @@ class LineOutlinePipelineTest extends TestCase
                     'fit' => ['fitted' => true]]);
             }
 
-            public function snap(string $imagePath, array $geometry): array
+            public function snap(string $imagePath, array $geometry, bool $linesOnly = false): array
             {
                 // Fitted to the page's table, whose rows go one further than the
                 // template's; the last line has no printed rule (estimated).

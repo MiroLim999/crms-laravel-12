@@ -187,6 +187,59 @@ class DocumentTemplateController extends Controller
         ]);
     }
 
+    /**
+     * "4 corners": a grid of the rows and columns the admin typed, inside the
+     * four corners they clicked on the sample, bent onto its printed rules
+     * (faint, broken or curled ones too). The column edges between the corners
+     * are found on the page. The sample is processed locally and deleted
+     * straight away.
+     */
+    public function gridFromCorners(Request $request, LineMarkers $markers): JsonResponse
+    {
+        $validated = $request->validate([
+            'image' => ['required', 'file', 'mimes:png', 'max:'.\App\Support\Limits::MAX_PAGE_IMAGE_KB],
+            'corners' => ['required', 'array', 'size:4'],
+            'corners.*' => ['required', 'array', 'size:2'],
+            'corners.*.*' => ['required', 'numeric', 'min:0', 'max:1'],
+            'rows' => ['required', 'integer', 'min:1', 'max:200'],
+            'columns' => ['required', 'integer', 'min:1', 'max:60'],
+            // The layout's own columns ([left, right] shares of its table's width): kept, and bent onto the page.
+            'layout' => ['sometimes', 'nullable', 'array', 'max:60'],
+            'layout.*' => ['required', 'array', 'size:2'],
+            'layout.*.*' => ['required', 'numeric', 'min:0', 'max:1'],
+        ]);
+        $layout = isset($validated['layout']) && count($validated['layout']) === (int) $validated['columns']
+            ? array_map(fn (array $span) => [(float) $span[0], (float) $span[1]], array_values($validated['layout']))
+            : null;
+
+        $path = $request->file('image')->store('template-grid', 'local');
+
+        try {
+            $grid = $markers->corners(
+                Storage::disk('local')->path($path),
+                array_map(fn (array $point) => [(float) $point[0], (float) $point[1]], array_values($validated['corners'])),
+                (int) $validated['rows'],
+                (int) $validated['columns'],
+                $layout,
+            );
+        } catch (LineMarkersException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        } finally {
+            Storage::disk('local')->delete($path);
+        }
+
+        return response()->json([
+            // Left to right, each turned as its printed edges lean.
+            'columns' => $grid['columns'] ?? [],
+            'ruled_ys' => $grid['ruled_ys'] ?? [],
+            // Each row line's own turn beyond the table's, and its bends at the column edges.
+            'tilts' => $grid['tilts'] ?? [],
+            'bends' => $grid['bends'] ?? [],
+            // Row lines with hardly a printed rule under them (shown amber).
+            'estimated' => $grid['estimated'] ?? [],
+        ]);
+    }
+
     public function store(Request $request): RedirectResponse
     {
         $validated = $this->validatePayload($request);

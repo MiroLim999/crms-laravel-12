@@ -261,6 +261,8 @@ class DocumentPageController extends Controller
 
         $validated = $request->validate([
             'page' => ['required', 'file', 'mimes:png', 'max:'.\App\Support\Limits::MAX_PAGE_IMAGE_KB],
+            // Only the printed lines, for magnetic edges as the page opens: nothing is fitted.
+            'lines_only' => ['sometimes', 'boolean'],
             ...GeometryInput::rules(),
         ]);
 
@@ -271,7 +273,7 @@ class DocumentPageController extends Controller
         }
 
         try {
-            $result = $this->markers->snap($image->getRealPath(), $geometry);
+            $result = $this->markers->snap($image->getRealPath(), $geometry, (bool) ($validated['lines_only'] ?? false));
         } catch (LineMarkersException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
@@ -283,6 +285,11 @@ class DocumentPageController extends Controller
             // Where the row lines came from: the page's printed rows, or
             // (with a reason) the template's; and which have no printed line.
             'rows' => $result['fit']['rows'] ?? null,
+            // The grid bent onto a curled or faded page: each row line's own turn
+            // (degrees beyond the table's) and its bends at the column edges.
+            'flexible' => (bool) ($result['fit']['flexible'] ?? false),
+            'tilts' => $result['fit']['ruled_tilts'] ?? null,
+            'bends' => $result['fit']['ruled_bends'] ?? null,
             'lines' => $result['lines'] ?? ['vertical' => [], 'horizontal' => []],
         ]);
     }

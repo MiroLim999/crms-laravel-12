@@ -244,6 +244,84 @@ class LedgerTemplateAndExportTest extends TestCase
         $this->assertSame([], Storage::disk('local')->allFiles('template-grid'));
     }
 
+    public function test_a_grid_from_four_corners_is_bent_onto_the_sample_and_the_image_discarded(): void
+    {
+        Storage::fake('local');
+        $markers = new class extends LineMarkers
+        {
+            /** @var array<string, mixed> */
+            public array $asked = [];
+
+            public function corners(string $imagePath, array $corners, int $rows, int $columns, ?array $layout = null): array
+            {
+                $this->asked = compact('corners', 'rows', 'columns', 'layout');
+
+                return [
+                    'columns' => [['box' => [0.1, 0.2, 0.3, 0.6], 'angle' => 1.2], ['box' => [0.4, 0.2, 0.4, 0.6]]],
+                    'ruled_ys' => [0.2, 0.5, 0.8],
+                    'tilts' => [0.0, 0.3, 0.0],
+                    'bends' => [null, [[0.0, 0.01], [0.01, 0.0]], null],
+                    'estimated' => [1],
+                ];
+            }
+        };
+        $this->app->instance(LineMarkers::class, $markers);
+        $corners = [[0.1, 0.2], [0.8, 0.21], [0.8, 0.8], [0.1, 0.79]];
+
+        $this->actingAs(User::factory()->create())
+            ->post(route('templates.grid-from-corners'), [
+                'image' => UploadedFile::fake()->image('sample.png', 400, 300),
+                'corners' => $corners,
+                'rows' => 2,
+                'columns' => 2,
+            ])
+            ->assertOk()
+            ->assertJson([
+                'ruled_ys' => [0.2, 0.5, 0.8],
+                'tilts' => [0, 0.3, 0],
+                'bends' => [null, [[0, 0.01], [0.01, 0]], null],
+                'estimated' => [1],
+            ])
+            ->assertJsonPath('columns.0.angle', 1.2);
+
+        $this->assertSame(['corners' => $corners, 'rows' => 2, 'columns' => 2, 'layout' => null], $markers->asked);
+        $this->assertSame([], Storage::disk('local')->allFiles('template-grid'));
+
+        // The layout's own columns go along when there are as many as asked for (kept, not found afresh).
+        $this->actingAs(User::factory()->create())
+            ->post(route('templates.grid-from-corners'), [
+                'image' => UploadedFile::fake()->image('sample.png', 400, 300),
+                'corners' => $corners,
+                'rows' => 2,
+                'columns' => 2,
+                'layout' => [[0, 0.4], [0.55, 1]],
+            ])
+            ->assertOk();
+        $this->assertSame([[0.0, 0.4], [0.55, 1.0]], $markers->asked['layout']);
+
+        // Three corners, or a corner off the page, are refused.
+        $this->actingAs(User::factory()->create())
+            ->withHeader('Accept', 'application/json')
+            ->post(route('templates.grid-from-corners'), [
+                'image' => UploadedFile::fake()->image('sample.png', 400, 300),
+                'corners' => array_slice($corners, 0, 3),
+                'rows' => 2,
+                'columns' => 2,
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('corners');
+        $this->actingAs(User::factory()->create())
+            ->withHeader('Accept', 'application/json')
+            ->post(route('templates.grid-from-corners'), [
+                'image' => UploadedFile::fake()->image('sample.png', 400, 300),
+                'corners' => [[0.1, 0.2], [1.3, 0.2], [0.8, 0.8], [0.1, 0.8]],
+                'rows' => 0,
+                'columns' => 2,
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['corners.1.0', 'rows']);
+    }
+
     public function test_training_export_writes_the_exact_crops_with_their_corrected_text(): void
     {
         Storage::fake('local');

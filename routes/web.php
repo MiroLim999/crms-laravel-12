@@ -252,6 +252,9 @@ Route::middleware('auth')->group(function () {
         // Suggests a ledger grid from the printed rules on a sample page.
         Route::post('templates/detect-grid', [DocumentTemplateController::class, 'detectGrid'])
             ->name('templates.detect-grid');
+        // A grid of so many rows and columns inside the table's four clicked corners, bent onto the sample.
+        Route::post('templates/grid-from-corners', [DocumentTemplateController::class, 'gridFromCorners'])
+            ->name('templates.grid-from-corners');
         Route::post('templates', [DocumentTemplateController::class, 'store'])->name('templates.store');
         Route::get('templates/{template}/edit', [DocumentTemplateController::class, 'edit'])
             ->name('templates.edit');

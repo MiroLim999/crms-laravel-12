@@ -13,6 +13,9 @@ use Illuminate\Validation\ValidationException;
  */
 final class GeometryInput
 {
+    /** The most points one bent row line is sent as (two per column, and its ends). */
+    public const MAX_PATH_POINTS = 2 * 60 + 2;
+
     /**
      * The geometry can arrive as one JSON input (geometry_json), which keeps a
      * large ledger clear of PHP's max_input_vars.
@@ -35,6 +38,7 @@ final class GeometryInput
                 'ruled_ys' => $geometry['ruled_ys'] ?? [],
                 'fields' => $geometry['fields'] ?? [],
                 ...(array_key_exists('keep_rows', $geometry) ? ['keep_rows' => $geometry['keep_rows']] : []),
+                ...(array_key_exists('ruled_paths', $geometry) ? ['ruled_paths' => $geometry['ruled_paths']] : []),
             ]]);
         }
     }
@@ -54,6 +58,12 @@ final class GeometryInput
             // The row lines were set by hand in Align: Detect keeps them
             // instead of taking the page's rows.
             'geometry.keep_rows' => ['sometimes', 'boolean'],
+            // A row line bent or turned on its own in Align, as the points it is
+            // drawn through (page fractions, left to right): read along that curve.
+            'geometry.ruled_paths' => ['sometimes', 'nullable', 'array', 'max:400'],
+            'geometry.ruled_paths.*' => ['required', 'array', 'min:2', 'max:'.self::MAX_PATH_POINTS],
+            'geometry.ruled_paths.*.*' => ['required', 'array', 'size:2'],
+            'geometry.ruled_paths.*.*.*' => ['required', 'numeric', 'min:0', 'max:1'],
             'geometry.fields' => ['present', 'array', 'max:'.Limits::MAX_FIELDS],
             'geometry.fields.*.name' => ['required', 'string', 'max:500'],
             'geometry.fields.*.box' => ['required', 'array', 'size:4'],
@@ -101,6 +111,18 @@ final class GeometryInput
             throw ValidationException::withMessages($errors);
         }
 
+        // A bent line goes as its points, one path per row line, left to right; a
+        // set that does not match the row lines is left out (the lines are read straight).
+        $paths = null;
+        if (is_array($geometry['ruled_paths'] ?? null) && count($geometry['ruled_paths']) === count($ruled)) {
+            $paths = array_map(function (array $path) {
+                $points = array_map(fn (array $point) => [(float) $point[0], (float) $point[1]], array_values($path));
+                usort($points, fn (array $a, array $b) => $a[0] <=> $b[0]);
+
+                return $points;
+            }, array_values($geometry['ruled_paths']));
+        }
+
         // Every marker has its own tilt; only a turned one carries an angle.
         $angle = fn (array $marker) => round((float) ($marker['angle'] ?? 0), 1);
 
@@ -119,6 +141,7 @@ final class GeometryInput
                 ...($angle($f) != 0.0 ? ['angle' => $angle($f)] : []),
             ], $fields),
             ...(filter_var($geometry['keep_rows'] ?? false, FILTER_VALIDATE_BOOLEAN) ? ['keep_rows' => true] : []),
+            ...($paths !== null ? ['ruled_paths' => $paths] : []),
         ];
     }
 }

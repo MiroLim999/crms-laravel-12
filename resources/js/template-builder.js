@@ -2860,6 +2860,35 @@ async function loadPrintedLines() {
 }
 
 /**
+ * The layout's columns moved onto `printed` ones ({x, w}, left to right) between
+ * `top` and `bottom`: a column already there keeps its name and settings, and
+ * a new one is named after the topmost field already sitting in it (else
+ * "Column N"). Returns the columns, left to right.
+ */
+function columnsOnPrinted(boxes, printed, top, bottom) {
+    const fields = boxes.filter((box) => !isColumn(box));
+    const fitted = fitColumnsToPrinted(boxes.filter(isColumn), printed, top, bottom);
+    const taken = new Set(fields.map((box) => box.name.trim().toLocaleLowerCase()));
+    fitted.columns.forEach((column, index) => {
+        if (!fitted.created.includes(index)) taken.add(column.name.trim().toLocaleLowerCase());
+    });
+    fitted.created.forEach((index) => {
+        const column = fitted.columns[index];
+        const inside = fields
+            .filter((field) => field.x + field.w / 2 >= column.x && field.x + field.w / 2 <= column.x + column.w)
+            .sort((a, b) => a.y - b.y)[0];
+        const fieldName = inside?.name?.trim();
+        fitted.columns[index] = {
+            ...column,
+            name: uniqueName(fieldName ? `${fieldName} column` : `Column ${index + 1}`, taken),
+            personGroup: null,
+            personFieldOrder: null,
+        };
+    });
+    return fitted.columns;
+}
+
+/**
  * A page's markers and row lines fitted to what Detect found on it: its own
  * column lines (columns already there keep their names and settings), its
  * ruled rows inside the table frame, and which lines are guesses (amber).
@@ -2886,27 +2915,9 @@ function gridFromDetection(payload, boxes, aspect) {
         // starts as a copy of page 1's) keep their names and settings but
         // move onto this page's printed columns.
         const fields = boxes.filter((box) => !isColumn(box));
-        const fitted = fitColumnsToPrinted(boxes.filter(isColumn), printed, top, bottom);
-        const taken = new Set(fields.map((box) => box.name.trim().toLocaleLowerCase()));
-        fitted.columns.forEach((column, index) => {
-            if (!fitted.created.includes(index)) taken.add(column.name.trim().toLocaleLowerCase());
-        });
-        fitted.created.forEach((index) => {
-            // Name a new column after the topmost field already sitting in it.
-            const column = fitted.columns[index];
-            const inside = fields
-                .filter((field) => field.x + field.w / 2 >= column.x && field.x + field.w / 2 <= column.x + column.w)
-                .sort((a, b) => a.y - b.y)[0];
-            const fieldName = inside?.name?.trim();
-            fitted.columns[index] = {
-                ...column,
-                name: uniqueName(fieldName ? `${fieldName} column` : `Column ${index + 1}`, taken),
-                personGroup: null,
-                personFieldOrder: null,
-            };
-        });
+        const columns = columnsOnPrinted(boxes, printed, top, bottom);
         // A page scanned a little turned: the columns turn with it, as Snap does.
-        next = columnsAtPageTilt([...fields, ...fitted.columns], payload.tilt, aspect);
+        next = columnsAtPageTilt([...fields, ...columns], payload.tilt, aspect);
     } else {
         // No column lines found: keep the admin's columns, stretched over the detected rows.
         next = boxes.map((box) => (isColumn(box) ? { ...box, y: top, h: bottom - top } : box));
@@ -2967,6 +2978,223 @@ async function detectLedgerGrid() {
 }
 
 element('detectGridBtn', HTMLButtonElement).addEventListener('click', detectLedgerGrid);
+
+// ------------------------------------------------------- 4 corners
+// For a sample Detect cannot read (rules worn faint, broken, or curled near the
+// spine): the admin types how many rows and columns the table has and clicks
+// its four corners; the server finds the column edges between them and bends
+// the whole grid onto the page's rules (flex_grid.py). One undo step.
+
+// Each corner: which one, and of which row. The corners are those of the table,
+// or (when the page's own columns are kept) of the first and last column.
+const CORNER_STEPS = [
+    ['top-left', 'first row', 'first'],
+    ['top-right', 'first row', 'last'],
+    ['bottom-right', 'last row', 'last'],
+    ['bottom-left', 'last row', 'first'],
+];
+let cornerPicking = null;
+
+/** The page's columns, left to right, when as many as typed: kept as they are (see gridFromCorners). */
+function keptColumns() {
+    const own = marker.toJSON().filter(isColumn).sort((a, b) => a.x - b.x);
+    const wanted = Math.round(Number(element('cornersColumns', HTMLInputElement).value));
+    return own.length > 0 && own.length === wanted ? own : null;
+}
+
+function cornersBusy(busy) {
+    const button = element('cornersGridBtn', HTMLButtonElement);
+    button.disabled = busy;
+    if (busy) button.setAttribute('aria-busy', 'true');
+    else button.removeAttribute('aria-busy');
+}
+
+function showCornerStep() {
+    if (!cornerPicking) return;
+    const done = cornerPicking.points.length;
+    const step = element('cornersStep');
+    if (done >= 4) {
+        step.textContent = 'Finding the grid on the page…';
+        return;
+    }
+    // Built from nodes: a column's name is typed by people.
+    const [corner, row, end] = CORNER_STEPS[done];
+    const kept = keptColumns();
+    const strong = (text) => Object.assign(document.createElement('strong'), { textContent: text });
+    const parts = [`${done + 1} of 4: Click the `, strong(corner), ' corner of '];
+    if (kept) {
+        const column = (end === 'first' ? kept[0] : kept[kept.length - 1]).name.trim() || 'the column';
+        parts.push(strong(`“${column}”`), ` in the ${row}.`);
+    } else {
+        parts.push(`the table’s ${row}${done === 0 ? ' (just below the header)' : ''}.`);
+    }
+    const key = Object.assign(document.createElement('kbd'), { textContent: 'Esc' });
+    step.replaceChildren(...parts, ' ', key, ' cancels.');
+}
+
+function startCornerPicking() {
+    if (!sampleLoaded) {
+        showBuilderError('Choose a sample page first: the grid is bent onto its printed rules.');
+        return;
+    }
+    if (cornerPicking) return;
+    clearBuilderError();
+    const columns = marker.toJSON().filter(isColumn).length;
+    const rowsInput = element('cornersRows', HTMLInputElement);
+    const columnsInput = element('cornersColumns', HTMLInputElement);
+    rowsInput.value = String(ruledYs.length >= 2 ? ruledYs.length - 1 : 12);
+    columnsInput.value = String(columns > 0 ? columns : 8);
+
+    const picker = document.createElement('div');
+    picker.className = 'corner-picker';
+    picker.setAttribute('aria-hidden', 'true');
+    overlay.appendChild(picker);
+    cornerPicking = { points: [], picker };
+    picker.addEventListener('pointerdown', pickCorner);
+    columnsInput.oninput = showCornerStep;
+    element('cornersBar').classList.remove('d-none');
+    element('cornersGridBtn', HTMLButtonElement).classList.add('active');
+    showCornerStep();
+}
+
+function stopCornerPicking() {
+    if (!cornerPicking) return;
+    cornerPicking.picker.remove();
+    cornerPicking = null;
+    element('cornersBar').classList.add('d-none');
+    element('cornersGridBtn', HTMLButtonElement).classList.remove('active');
+}
+
+function pickCorner(event) {
+    if (!cornerPicking || event.button !== 0 || cornerPicking.points.length >= 4) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const box = overlay.getBoundingClientRect();
+    const x = Math.min(1, Math.max(0, (event.clientX - box.left) / Math.max(1, box.width)));
+    const y = Math.min(1, Math.max(0, (event.clientY - box.top) / Math.max(1, box.height)));
+    cornerPicking.points.push([x, y]);
+    const dot = document.createElement('span');
+    dot.className = 'corner-picker__dot';
+    dot.style.left = `${x * 100}%`;
+    dot.style.top = `${y * 100}%`;
+    dot.innerHTML = `<span>${cornerPicking.points.length}</span>`;
+    cornerPicking.picker.appendChild(dot);
+    showCornerStep();
+    if (cornerPicking.points.length === 4) gridFromCorners();
+}
+
+/** The four corners clicked: the grid the server bends inside them, put on this page. */
+async function gridFromCorners() {
+    const picking = cornerPicking;
+    const rows = Math.round(Number(element('cornersRows', HTMLInputElement).value));
+    const columns = Math.round(Number(element('cornersColumns', HTMLInputElement).value));
+    if (!(rows >= 1 && rows <= 200) || !(columns >= 1 && columns <= 60)) {
+        showBuilderError('Type how many rows (1 to 200) and columns (1 to 60) the table has, then click its corners again.');
+        picking.points = [];
+        picking.picker.replaceChildren();
+        showCornerStep();
+        return;
+    }
+    cornersBusy(true);
+    try {
+        const blob = await new Promise((resolve, reject) => {
+            canvas.toBlob((result) => (result ? resolve(result) : reject(new Error('The sample could not be prepared.'))), 'image/png');
+        });
+        const data = new FormData();
+        data.set('image', blob, 'sample.png');
+        picking.points.forEach(([x, y], index) => {
+            data.set(`corners[${index}][0]`, String(x));
+            data.set(`corners[${index}][1]`, String(y));
+        });
+        data.set('rows', String(rows));
+        data.set('columns', String(columns));
+        // As many columns as the page has already: those are kept (names, and gaps where
+        // printed columns are left out) and bent onto the page, not found afresh.
+        const own = keptColumns() ?? [];
+        if (own.length === columns) {
+            const left = Math.min(...own.map((column) => column.x));
+            const right = Math.max(...own.map((column) => column.x + column.w));
+            const width = Math.max(1e-6, right - left);
+            own.forEach((column, index) => {
+                data.set(`layout[${index}][0]`, String((column.x - left) / width));
+                data.set(`layout[${index}][1]`, String((column.x + column.w - left) / width));
+            });
+        }
+        const response = await window.fetch(config.gridFromCornersUrl, {
+            method: 'POST',
+            headers: { Accept: 'application/json', 'X-CSRF-TOKEN': config.csrf, 'X-Requested-With': 'XMLHttpRequest' },
+            credentials: 'same-origin',
+            body: data,
+        });
+        const payload = await response.json().catch(() => null);
+        if (!response.ok) {
+            const firstError = payload?.errors ? Object.values(payload.errors).flat()[0] : null;
+            throw new Error(firstError || payload?.message || `The grid could not be found (HTTP ${response.status}).`);
+        }
+        if (cornerPicking !== picking) return;
+        applyCornersGrid(payload);
+        stopCornerPicking();
+    } catch (error) {
+        showBuilderError(error instanceof Error ? error.message : 'The grid could not be found.');
+        if (cornerPicking === picking) {
+            picking.points = [];
+            picking.picker.replaceChildren();
+            showCornerStep();
+        }
+    } finally {
+        cornersBusy(false);
+    }
+}
+
+/**
+ * The server's grid on this page: its columns (each turned as its edges lean;
+ * columns already in the layout keep their names and settings), its row lines,
+ * each line's own turn and bends, and the faint ones shown amber.
+ */
+function applyCornersGrid(payload) {
+    const found = Array.isArray(payload?.ruled_ys) ? payload.ruled_ys.map(Number) : [];
+    const printed = Array.isArray(payload?.columns) ? payload.columns : [];
+    if (found.length < 2 || printed.length === 0) throw new Error('No grid was found between those corners.');
+    const boxes = marker.toJSON();
+    const fields = boxes.filter((box) => !isColumn(box));
+    const top = found[0];
+    const bottom = found[found.length - 1];
+    const own = boxes.filter(isColumn).sort((a, b) => a.x - b.x);
+    // The page's own columns, kept one for one (see gridFromCorners), else matched onto the found ones.
+    const placed = own.length === printed.length
+        ? own
+        : columnsOnPrinted(boxes, printed.map((column) => ({ x: column.box[0], w: column.box[2] })), top, bottom);
+    const columns = placed
+        .map((column, index) => {
+            const [x, y, w, h] = printed[index].box;
+            const { angle: _angle, ...plain } = column;
+            const angle = Number(printed[index].angle) || 0;
+            return { ...plain, x, y, w, h, ...(angle ? { angle } : {}) };
+        });
+    const estimated = Array.isArray(payload.estimated) ? payload.estimated : [];
+    estimatedYs = new Set(estimated.filter((index) => found[index] !== undefined).map((index) => ruleKey(found[index])));
+    selectedRule = null;
+    allRulesSelected = false;
+    ruledYs = found;
+    rowTilts = fitTilts(payload.tilts, found.length);
+    rowSpans = found.map(() => null);
+    rowBends = Array.isArray(payload.bends) ? payload.bends : [];
+    replaceBoxes([...fields, ...columns]);
+}
+
+element('cornersGridBtn', HTMLButtonElement).addEventListener('click', () => {
+    if (cornerPicking) stopCornerPicking();
+    else startCornerPicking();
+});
+element('cornersCancelBtn', HTMLButtonElement).addEventListener('click', stopCornerPicking);
+// Esc lets go of the corners before anything else hears it.
+window.addEventListener('keydown', (event) => {
+    if (cornerPicking && event.key === 'Escape') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        stopCornerPicking();
+    }
+}, true);
 
 element('addRuledLineBtn', HTMLButtonElement).addEventListener('click', () => {
     const inserted = insertRuledY(ruledYs, selectedRule);
@@ -3229,6 +3457,8 @@ new ResizeObserver(() => {
 // the markers under it are for working once it is in view.
 element('docMainPage').addEventListener('pointerdown', (event) => {
     if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    // Clicking the table's corners ("4 corners"): every click is a corner.
+    if (cornerPicking) return;
     // Already in focus (even where the fit lands near 100%): work on the page.
     if (!twoPage || focusedZoom !== null || Math.abs(marker.zoom - 1) > 0.01) return;
     if (event.target instanceof Element && event.target.closest('.doc-spread__label')) return;

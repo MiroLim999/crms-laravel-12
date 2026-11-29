@@ -43,6 +43,8 @@ CLI (Laravel calls these):
   python ml/line_markers.py process --page page.png --geometry geometry.json --out DIR
   python ml/line_markers.py crop --page page.png --polygon polygon.json --out crop.png [--lines DIR/lines.json]
   python ml/line_markers.py grid --page sample.png
+  python ml/line_markers.py snap --page page.png --geometry geometry.json [--lines-only]
+  python ml/line_markers.py corners --page sample.png --corners corners.json --rows 20 --columns 11
 """
 
 import argparse
@@ -748,6 +750,24 @@ def _page_geometry(geometry, width, height):
     return columns, ruled, fields
 
 
+def _page_paths(geometry, width, height):
+    """The bent row lines (geometry["ruled_paths"]) in page pixels, as (xs, ys)
+    pairs top to bottom, or None when the row lines are straight."""
+    paths = geometry.get("ruled_paths")
+    ruled = geometry.get("ruled_ys") or []
+    if not paths or len(paths) != len(ruled):
+        return None
+    out = []
+    for path in paths:
+        points = np.asarray(path, float).reshape(-1, 2)
+        if len(points) < 2:
+            return None
+        out.append((points[:, 0] * width, points[:, 1] * height))
+    # Top to bottom, as ruled_ys (sorted the same way: by height at the page's middle).
+    middles = [float(np.interp(width / 2, xs, ys)) for xs, ys in out]
+    return [out[k] for k in np.argsort(middles, kind="stable")]
+
+
 def _rows_in_column(column, ruled):
     """The rows (0-based) a ledger column marker reaches, or None for all of them.
 
@@ -1207,6 +1227,50 @@ class Rule:
         return {"a": round(self.a, 3), "b": round(self.b, 6), "matched": self.matched}
 
 
+class PathRule(Rule):
+    """A row rule that bends: a row line drawn bent or turned on its own in
+    Align (a curled page), read along the points it is drawn through and
+    carried on at its overall slope past its ends. `a` and `b` are the straight
+    line nearest it, for what only needs that."""
+
+    __slots__ = ("us", "vs")
+
+    def __init__(self, us, vs, matched):
+        us = np.asarray(us, float)
+        vs = np.asarray(vs, float)
+        order = np.argsort(us, kind="stable")
+        us, vs = us[order], vs[order]
+        # Two pieces ending on one column edge at different heights: one point, half way.
+        unique, index = np.unique(np.round(us, 3), return_inverse=True)
+        self.us = unique
+        self.vs = np.array([float(vs[index == k].mean()) for k in range(len(unique))])
+        if len(self.us) >= 2:
+            b, a = np.polyfit(self.us, self.vs, 1)
+        else:
+            a, b = float(self.vs[0]), 0.0
+        super().__init__(a, b, matched)
+
+    def at(self, u):
+        u = np.asarray(u, dtype=float)
+        inside = np.interp(u, self.us, self.vs)
+        before = self.vs[0] + self.b * (u - self.us[0])
+        after = self.vs[-1] + self.b * (u - self.us[-1])
+        out = np.where(u < self.us[0], before, np.where(u > self.us[-1], after, inside))
+        return float(out) if out.ndim == 0 else out
+
+    def to_json(self):
+        return {**super().to_json(),
+                "path": [[round(float(u), 1), round(float(v), 1)] for u, v in zip(self.us, self.vs)]}
+
+
+def _rule_from_json(rule):
+    """A Rule (or PathRule, for a bent one) as process_page saved it in lines.json."""
+    if rule.get("path"):
+        points = np.asarray(rule["path"], float)
+        return PathRule(points[:, 0], points[:, 1], rule.get("matched", True))
+    return Rule(rule["a"], rule["b"], rule.get("matched", True))
+
+
 def _global_fit(expected, detected, probe, reach, tolerance, stretch=0.04, pivot="mean"):
     """The shift and stretch that line the expected rules up with the printed ones.
 
@@ -1395,11 +1459,33 @@ def _clip_to_box(shape, left, top, right, bottom):
     return [[round(float(x), 1), round(float(y), 1)] for x, y in piece.exterior.coords[:-1]]
 
 
+def _clip_to_cell(shape, left, right, top, bottom, steps=24):
+    """The outline cut to a cell between two bent row lines (Rules), as a point list, or None."""
+    from shapely.geometry import Polygon
+
+    xs = np.linspace(left, right, steps)
+    cell = Polygon(list(zip(xs, np.atleast_1d(top.at(xs)))) + list(zip(xs[::-1], np.atleast_1d(bottom.at(xs[::-1])))))
+    if not cell.is_valid:
+        cell = cell.buffer(0)
+    piece = shape.intersection(cell)
+    if piece.is_empty:
+        return None
+    if piece.geom_type != "Polygon":
+        polygons = [g for g in getattr(piece, "geoms", []) if g.geom_type == "Polygon"]
+        if not polygons:
+            return None
+        piece = max(polygons, key=lambda g: g.area)
+    if piece.area < 1.0:
+        return None
+    return [[round(float(x), 1), round(float(y), 1)] for x, y in piece.exterior.coords[:-1]]
+
+
 def _keep_to_drawn_cells(lines, columns, rows):
     """Cut every table line's outline to its cell as drawn.
 
     `columns` maps a column index to its drawn (left, top, right, bottom) and
-    `rows` are the drawn row lines, all in page pixels on the page as read. A
+    `rows` are the drawn row lines (heights, or Rules for lines drawn bent),
+    all in page pixels on the page as read. A
     line's cell is its column and the row it was given. Lines without a row
     (flagged no_row), and lines that nothing of would be left of (a grid placed
     far off the writing), are left as they were: an empty crop reads nothing.
@@ -1414,7 +1500,11 @@ def _keep_to_drawn_cells(lines, columns, rows):
         if shape is None:
             continue
         left, _, right, _ = columns[line.column]
-        clipped = _clip_to_box(shape, left, rows[line.row], right, rows[line.row + 1])
+        top, bottom = rows[line.row], rows[line.row + 1]
+        if isinstance(top, Rule):
+            clipped = _clip_to_cell(shape, left, right, top, bottom)
+        else:
+            clipped = _clip_to_box(shape, left, top, right, bottom)
         if clipped is not None:
             line.polygon = clipped
 
@@ -2161,9 +2251,11 @@ def process_page(page_path, geometry, out_dir, detector=kraken_lines, debug=None
     image = Image.open(page_path).convert("RGB")
     width, height = image.size
     columns, ruled, fields = _page_geometry(geometry, width, height)
+    # Row lines drawn bent or turned on their own in Align (a curled page).
+    paths = _page_paths(geometry, width, height) if columns else None
     # The grid as drawn in Align, before any of it is snapped to the printed
     # rules: the cells every crop is kept inside (CLIP_TO_DRAWN_GRID).
-    drawn_rows = list(ruled)
+    drawn_rows = [PathRule(xs, ys, True) for xs, ys in paths] if paths else list(ruled)
     drawn_columns = {c["index"]: (c["left"], c["top"], c["right"], c["bottom"]) for c in columns}
 
     lines = []
@@ -2230,8 +2322,16 @@ def process_page(page_path, geometry, out_dir, detector=kraken_lines, debug=None
             # The first row line may move up to `row_reach` rows from where the
             # markers put it, and the row spacing may stretch by ROW_STRETCH
             # about that line. Never a whole row: see ROW_REACH.
-            rules = _snap(ruled, h_rules, centre_x, 0.45 * row_height, 0.0,
-                          reach=row_reach * row_height, stretch=ROW_STRETCH, pivot="first")
+            if paths:
+                # Bent row lines were put on the page's rules already (Snap to table
+                # bends them onto them) or by hand: they are read as drawn. A printed
+                # rule near one at the table's middle marks it printed.
+                rules = [PathRule(xs, ys, any(abs(r["a"] + r["b"] * centre_x - float(np.interp(centre_x, xs, ys)))
+                                             <= 0.25 * row_height for r in h_rules))
+                         for xs, ys in paths]
+            else:
+                rules = _snap(ruled, h_rules, centre_x, 0.45 * row_height, 0.0,
+                              reach=row_reach * row_height, stretch=ROW_STRETCH, pivot="first")
             _snap_columns(columns, v_rules, centre_y, row_height)
             # From here on the page's own rules define the table, not the template
             # boxes, which are only as exact as the alignment step left them.
@@ -2409,8 +2509,8 @@ def process_page(page_path, geometry, out_dir, detector=kraken_lines, debug=None
             ys = ys + window[0].start
             xs = xs + window[1].start
             r = line.row
-            top_rule = rules[r].a + rules[r].b * xs
-            bottom_rule = rules[r + 1].a + rules[r + 1].b * xs
+            top_rule = rules[r].at(xs)
+            bottom_rule = rules[r + 1].at(xs)
             for beyond, neighbour in ((ys > bottom_rule + 3, r + 1), (ys < top_rule - 3, r - 1)):
                 if (not beyond.any() or not 0 <= neighbour < len(rules) - 1
                         or (line.column, neighbour) in occupied or neighbour not in written_rows):
@@ -2722,8 +2822,9 @@ def draw_overlay(image, result, ignored, out_path):
         left, top, right, bottom = grid["table"]
         for rule in grid["rules"]:
             colour = (40, 110, 220, 150) if rule["matched"] else (220, 40, 200, 170)
-            draw.line([(left, rule["a"] + rule["b"] * left), (right, rule["a"] + rule["b"] * right)],
-                      fill=colour, width=1)
+            drawn = _rule_from_json(rule)
+            xs = np.linspace(left, right, 32 if rule.get("path") else 2)
+            draw.line([(float(x), float(drawn.at(x))) for x in xs], fill=colour, width=1)
         for column in grid["columns"]:
             for edge in (column["left"], column["right"]):
                 colour = (40, 110, 220, 110) if edge["matched"] else (220, 40, 200, 150)
@@ -2792,7 +2893,7 @@ def place_outline(polygon, lines_json):
     grid = (lines_json or {}).get("grid")
     if not grid:
         return None, None, []
-    rules = [Rule(r["a"], r["b"], r["matched"]) for r in grid["rules"]]
+    rules = [_rule_from_json(r) for r in grid["rules"]]
     columns = [
         {"left_rule": Rule(c["left"]["a"], c["left"]["b"], True),
          "right_rule": Rule(c["right"]["a"], c["right"]["b"], True)}
@@ -3413,6 +3514,17 @@ def _straighten_geometry(geometry, degrees, old_size, new_size, grid_frame):
             _straightened_point(width / 2, float(y) * height, degrees, old_size, new_size)[1] / new_height
             for y in geometry.get("ruled_ys") or []
         ]
+        if geometry.get("ruled_paths"):
+            # A bent line's every point goes where the page takes it.
+            moved["ruled_paths"] = [
+                [[px / new_width, py / new_height] for px, py in
+                 (_straightened_point(float(x) * width, float(y) * height, degrees, old_size, new_size)
+                  for x, y in path)]
+                for path in geometry["ruled_paths"]
+            ]
+    else:
+        # The rows are refitted (Detect): bends drawn for the page as it was do not fit them.
+        moved.pop("ruled_paths", None)
 
     fields = []
     for field in geometry.get("fields") or []:
@@ -3694,6 +3806,9 @@ def _drawn_geometry(moved):
         "ruled_ys": [round(float(y), 5) for y in _within_page(list(moved.get("ruled_ys") or []))],
         "fields": moved.get("fields") or [],
         "estimated_rows": [],
+        **({"ruled_paths": [[[round(float(x), 5), round(float(y), 5)] for x, y in path]
+                            for path in moved["ruled_paths"]]}
+           if moved.get("ruled_paths") and len(moved["ruled_paths"]) == len(moved.get("ruled_ys") or []) else {}),
     }
 
 
@@ -4021,26 +4136,357 @@ def _tilted_grid(geometry, degrees, size):
     return {**geometry, "columns": columns}
 
 
+# ============================================================ flexible grid
+#
+# Snap to table bends the layout's grid onto the page (flex_grid.py) rather
+# than looking for each printed rule on its own: on a faded, curled page the
+# rules are too faint or too bent to be found one by one, but the grid as a
+# whole still lies on them. The bent grid comes back in the Align step's own
+# terms: columns (each turned as its own rules lean), row lines (each held at
+# the middle of the page, turned by the table's tilt and its own), and each
+# line's bends at the column edges.
+
+# A bent grid this sure of itself, at least, replaces the markers. Measured on
+# copies of a synthetic register made old: right fits score 1.0 to 1.8, a page
+# with no table at all below 0.9.
+FLEX_MIN_SCORE = 0.9
+
+# Another table (a register of another kind, or the wrong layout) also has
+# lines to bend a grid onto, and scores as well as a badly worn right one; but
+# there some of the grid's lines lie on nothing. A row line met by less than
+# FLEX_MISSED_ROW of the typical line's evidence, or a column edge by less than
+# FLEX_MISSED_COLUMN, is missed, and more than FLEX_MISSED of either missed is
+# not this table. Measured: right fits, worn or not, missed at most 1 of 13
+# row lines and 2 of 12 column edges; 14 wrong pages missed 3 or more of one.
+FLEX_MISSED_ROW = 0.62
+FLEX_MISSED_COLUMN = 0.75
+FLEX_MISSED = 0.2
+
+# A row line met by less than this share of the typical line's evidence has no
+# printed rule under it to speak of: the Align step draws it amber, to check.
+FLEX_FAINT_LINE = 0.5
+
+# A bend smaller than this (page fractions, about half a pixel) is no bend.
+FLEX_BEND = 0.0004
+
+
+def _flex_layout(geometry, size):
+    """The grid as flex_grid takes it: column edges and row lines in page pixels.
+
+    Returns (xs, ys, edge_of, ruled) with edge_of[i] = (left, right) indexes
+    into xs for column i and `ruled` the row lines used (page fractions: rows
+    squeezed to nothing against the page's edge left out), or None without a
+    ledger grid.
+    """
+    width, height = size
+    columns = geometry.get("columns") or []
+    ruled = sorted(float(y) for y in geometry.get("ruled_ys") or [])
+    if len(ruled) >= 3:
+        pitch = float(np.median(np.diff(ruled)))
+        kept = [ruled[0]]
+        for y in ruled[1:]:
+            if y - kept[-1] >= 0.3 * pitch:
+                kept.append(y)
+        ruled = kept
+    if not columns or len(ruled) < 2:
+        return None
+    reach = max(4.0, 0.004 * width)
+    raw = sorted((float(c["box"][0]) * width, (float(c["box"][0]) + float(c["box"][2])) * width) for c in columns)
+    xs = []
+    for left, right in raw:
+        for x in (left, right):
+            if not xs or x - xs[-1] > reach:
+                xs.append(x)
+            elif x > xs[-1]:
+                # Two columns sharing a rule: one edge between them.
+                xs[-1] = (xs[-1] + x) / 2
+    edge_of = []
+    for column in columns:
+        left = float(column["box"][0]) * width
+        right = left + float(column["box"][2]) * width
+        i = int(np.argmin([abs(x - left) for x in xs]))
+        j = int(np.argmin([abs(x - right) for x in xs]))
+        if j <= i:
+            j = min(i + 1, len(xs) - 1)
+        edge_of.append((i, j))
+    return xs, [y * height for y in ruled], edge_of, ruled
+
+
+def _flex_geometry(geometry, fit, size, edge_of):
+    """The Align step's markers from a bent grid (flex_grid.fit_grid's answer).
+
+    Returns (geometry, tilts, bends): the columns turned as their edges lean,
+    the row lines (heights at the page's middle), and per row line its own
+    tilt beyond the table's (degrees) and per column its [left, right] end
+    moved up or down from the straight line (page fractions), as the Align
+    step's row lines draw them (row-lines.js): a line runs straight from the
+    table's left edge to its right edge, turned by the columns' median tilt
+    and its own, and each column's piece of it ends where the bends put it.
+    """
+    width, height = size
+    aspect = width / height
+    nodes = np.asarray(fit["nodes"], float)
+    ruled = sorted(float(y) for y in geometry.get("ruled_ys") or [])
+    rows = len(ruled)
+
+    def nearest_line(y):
+        return int(np.argmin([abs(r - y) for r in ruled]))
+
+    columns = []
+    for column, (i, j) in zip(geometry.get("columns") or [], edge_of):
+        x, y, w, h = [float(v) for v in column["box"]]
+        # A column the user shortened keeps to the row lines it reached.
+        top, bottom = nearest_line(y), nearest_line(y + h)
+        if bottom <= top:
+            top, bottom = 0, rows - 1
+        left, right = nodes[top:bottom + 1, i], nodes[top:bottom + 1, j]
+        # Each edge as x = a + b*y; a column turned clockwise leans its foot left (b < 0).
+        slope = (np.polyfit(left[:, 1], left[:, 0], 1)[0] + np.polyfit(right[:, 1], right[:, 0], 1)[0]) / 2
+        angle = round(-math.degrees(math.atan(slope)), 1)
+        corners = np.array([nodes[top, i], nodes[top, j], nodes[bottom, j], nodes[bottom, i]])
+        cx, cy = corners.mean(0)
+        cos = math.cos(math.radians(angle))
+        # Across: the edges' distance at the centre's height, square to the column.
+        x_left = float(np.interp(cy, left[:, 1], left[:, 0]))
+        x_right = float(np.interp(cy, right[:, 1], right[:, 0]))
+        box_w = max(1.0, (x_right - x_left) * cos)
+        box_h = max(1.0, float(np.hypot(*((corners[2] + corners[3]) / 2 - (corners[0] + corners[1]) / 2))))
+        box = [cx / width - box_w / width / 2, cy / height - box_h / height / 2, box_w / width, box_h / height]
+        box[0] = min(max(0.0, box[0]), 1.0 - box[2])
+        box[1] = min(max(0.0, box[1]), 1.0 - box[3])
+        columns.append({**{k: v for k, v in column.items() if k != "angle"},
+                        "box": [round(v, 5) for v in box], **({"angle": angle} if angle != 0 else {})})
+
+    # The table's tilt as the Align step takes it: the columns' median turn.
+    table_tilt = float(np.median([c.get("angle", 0.0) for c in columns])) if columns else 0.0
+    left = min(c["box"][0] for c in columns)
+    right = max(c["box"][0] + c["box"][2] for c in columns)
+    order = sorted(range(len(columns)), key=lambda k: columns[k]["box"][0])
+
+    ruled_ys, tilts, bends = [], [], []
+    for k in range(rows):
+        # Row line k as the bent grid has it: through its nodes, carried on straight past the ends.
+        xs, ys = nodes[k, :, 0] / width, nodes[k, :, 1] / height
+        sort = np.argsort(xs)
+        xs, ys = xs[sort], ys[sort]
+
+        def line_at(x, xs=xs, ys=ys):
+            if x < xs[0]:
+                return ys[0] + (ys[1] - ys[0]) / (xs[1] - xs[0]) * (x - xs[0])
+            if x > xs[-1]:
+                return ys[-1] + (ys[-1] - ys[-2]) / (xs[-1] - xs[-2]) * (x - xs[-1])
+            return float(np.interp(x, xs, ys))
+
+        # Straight through its two ends, at a turn in tenths of a degree.
+        slope = (line_at(right) - line_at(left)) / max(1e-6, right - left)
+        own = round(math.degrees(math.atan(slope / aspect)) - table_tilt, 1)
+        rise = math.tan(math.radians(table_tilt + own)) * aspect
+        y = float(np.mean([line_at(x) - rise * (x - 0.5) for x in (left, right)]))
+        ruled_ys.append(y)
+        tilts.append(own)
+        shifts = []
+        for c in order:
+            xl = columns[c]["box"][0]
+            xr = xl + columns[c]["box"][2]
+            dl = line_at(xl) - (y + rise * (xl - 0.5)) if xl > left + 0.002 else 0.0
+            dr = line_at(xr) - (y + rise * (xr - 0.5)) if xr < right - 0.002 else 0.0
+            shifts.append([round(float(dl), 5) if abs(dl) >= FLEX_BEND else 0.0,
+                           round(float(dr), 5) if abs(dr) >= FLEX_BEND else 0.0])
+        bends.append(shifts if any(d != 0.0 for pair in shifts for d in pair) else None)
+
+    # Rows in order, on the page: a line pushed past its neighbour keeps a sliver of a row.
+    for k in range(1, rows):
+        ruled_ys[k] = max(ruled_ys[k], ruled_ys[k - 1] + 1e-4)
+
+    # Fields move with the table (centre where the bent grid takes it), at its stretch.
+    placement = fit.get("placement") or {}
+    sx, sy = float(placement.get("column_scale", 1.0)), float(placement.get("row_scale", 1.0))
+    fields = []
+    for field in geometry.get("fields") or []:
+        x, y, w, h = [float(v) for v in field["box"]]
+        px, py = fit["map"]([(x + w / 2) * width], [(y + h / 2) * height])
+        fw, fh = min(1.0, w * sx), min(1.0, h * sy)
+        fx = min(max(0.0, float(px[0]) / width - fw / 2), 1.0 - fw)
+        fy = min(max(0.0, float(py[0]) / height - fh / 2), 1.0 - fh)
+        fields.append({**{k: v for k, v in field.items() if k != "polygon"},
+                       "box": [round(fx, 5), round(fy, 5), round(fw, 5), round(fh, 5)]})
+
+    fitted = {
+        **{k: v for k, v in geometry.items() if k not in ("columns", "ruled_ys", "fields", "ruled_paths")},
+        "columns": columns,
+        "ruled_ys": [round(min(1.0, max(0.0, y)), 5) for y in ruled_ys],
+        "fields": fields,
+    }
+    return fitted, tilts, bends
+
+
+# A page may hold more rows than the layout (a register of 25 rows read with a
+# layout drawn on one of 20) or fewer: the bent grid grows by a row while the
+# next row down has a printed row line and the column rules run on to it, and
+# loses its last row while that row has neither. At most this many times the
+# layout's rows.
+FLEX_MAX_ROWS = 2.0
+
+
+def _flex_rows_on_page(found, evidence, size):
+    """The bent grid's nodes with rows added or taken off at the bottom (see FLEX_MAX_ROWS).
+
+    Returns (nodes, row strengths, rows added (negative: taken off)). The
+    strengths are the fit's own (found["rows"]) for the layout's row lines,
+    and measured the same way for the lines added.
+    """
+    from scipy import ndimage
+
+    h_map, v_map, scale = evidence
+    row_map = ndimage.gaussian_filter(h_map, (2.2, 0))
+    column_map = ndimage.gaussian_filter(v_map, (0, 2.2))
+    nodes = np.asarray(found["nodes"], float)
+    template_rows = len(nodes) - 1
+
+    def along(points, evidence_map, steps=12):
+        """Mean evidence along the polyline through `points` (page pixels)."""
+        points = np.asarray(points, float) * scale
+        t = np.linspace(0, 1, steps)[:, None]
+        path = np.concatenate([(1 - t) * a + t * b for a, b in zip(points[:-1], points[1:])])
+        return float(ndimage.map_coordinates(evidence_map, [path[:, 1], path[:, 0]], order=1, mode="constant").mean())
+
+    def row_strength(line):
+        return along(line, row_map)
+
+    def columns_through(upper, lower):
+        """Mean evidence down the column edges between two row lines."""
+        return float(np.mean([along([upper[e], lower[e]], column_map) for e in range(len(upper))]))
+
+    measured = [row_strength(line) for line in nodes]
+    typical_row = float(np.median(measured))
+    # Lines added are measured here; brought to the fit's own measure of the layout's lines.
+    own = [float(v) for v in found["rows"]]
+    to_own = float(np.median(own)) / typical_row if typical_row > 0 else 1.0
+    strengths = list(own)
+    typical_column = float(np.median([columns_through(a, b) for a, b in zip(nodes[:-1], nodes[1:])]))
+
+    def is_row(upper, lower):
+        return row_strength(lower) >= FLEX_MISSED_ROW * typical_row \
+            and columns_through(upper, lower) >= FLEX_MISSED_COLUMN * typical_column
+
+    added = 0
+    width, height = size
+    pitch = float(np.median(np.diff(nodes[:, :, 1], axis=0)))
+    while len(nodes) - 1 < FLEX_MAX_ROWS * template_rows:
+        step = nodes[-1] - nodes[-2]
+        if float(np.median(step[:, 1])) < 0.5 * pitch:
+            break
+        nxt = nodes[-1] + step
+        if nxt[:, 1].max() >= height or not is_row(nodes[-1], nxt):
+            break
+        nodes = np.concatenate([nodes, nxt[None]])
+        strengths.append(row_strength(nxt) * to_own)
+        added += 1
+    if added == 0:
+        while len(nodes) > 3 and not is_row(nodes[-2], nodes[-1]):
+            nodes = nodes[:-1]
+            strengths.pop()
+            added -= 1
+    return nodes, strengths, added
+
+
+def flex_snap(image, geometry, evidence=None):
+    """The grid bent onto the page: (geometry, fit), or None without a ledger grid.
+
+    fit: {"fitted", "flexible": True, "score", "rows", "ruled_tilts", "ruled_bends"}.
+    """
+    import flex_grid
+
+    layout = _flex_layout(geometry, image.size)
+    if layout is None:
+        return None
+    xs, ys, edge_of, ruled = layout
+    template_rows = max(0, len(geometry.get("ruled_ys") or []) - 1)
+    geometry = {**geometry, "ruled_ys": ruled}
+    evidence = evidence or flex_grid.line_evidence(image)
+    found = flex_grid.fit_grid(image, xs, ys, tilt=grid_tilt(geometry), evidence=evidence)
+    nodes, strength, added = _flex_rows_on_page(found, evidence, image.size)
+    if added:
+        # The layout's rows as the page has them: carried on at its last row's
+        # height, or cut, and every column that reached the bottom still does.
+        ruled = sorted(float(y) for y in geometry.get("ruled_ys") or [])
+        step = ruled[-1] - ruled[-2]
+        bottom = ruled[-1]
+        ruled = ruled[:len(nodes)] if added < 0 else ruled + [bottom + step * (k + 1) for k in range(added)]
+        columns = []
+        for column in geometry.get("columns") or []:
+            x, y, w, h = [float(v) for v in column["box"]]
+            if abs(y + h - bottom) <= 0.5 * step or y + h > ruled[-1]:
+                h = ruled[-1] - y
+            columns.append({**column, "box": [x, y, w, max(1e-3, h)]})
+        geometry = {**geometry, "ruled_ys": ruled, "columns": columns}
+        found = {**found, "nodes": nodes}
+    fitted, tilts, bends = _flex_geometry(geometry, found, image.size, edge_of)
+    strength = np.asarray(strength, float)
+    typical = float(np.median(strength)) if len(strength) else 0.0
+    estimated = [k for k, value in enumerate(strength) if value < FLEX_FAINT_LINE * typical]
+    edges = np.asarray(found["columns"], float)
+    missed_rows = int(np.sum(strength < FLEX_MISSED_ROW * typical))
+    missed_edges = int(np.sum(edges < FLEX_MISSED_COLUMN * float(np.median(edges))))
+    table_tilt = float(np.median([c.get("angle", 0.0) for c in fitted["columns"]]))
+    return fitted, {
+        # The first row line is the header's bottom rule, printed on every
+        # register: a grid whose first line meets none sits rows off its table.
+        "fitted": bool(found["score"] >= FLEX_MIN_SCORE and missed_rows <= FLEX_MISSED * len(strength)
+                       and missed_edges <= FLEX_MISSED * len(edges) and strength[0] >= FLEX_MISSED_ROW * typical),
+        "missed": [missed_rows, missed_edges],
+        "flexible": True,
+        "score": round(found["score"], 3),
+        "seconds": found["seconds"],
+        "rows": {"from_page": True, "count": len(fitted["ruled_ys"]) - 1, "template": template_rows,
+                 "estimated": estimated},
+        **({"tilt": round(table_tilt, 1)} if abs(table_tilt) >= SNAP_TILT else {}),
+        "ruled_tilts": tilts,
+        "ruled_bends": bends,
+    }
+
+
 # Snap turns the grid with the page from this tilt on (degrees). Markers are
 # turned in tenths of a degree, and a tenth across a whole register page moves
 # a row line's ends by a pixel or two.
 SNAP_TILT = 0.1
 
 
-def snap_page(page_path, geometry):
+def snap_page(page_path, geometry, lines_only=False):
     """Snap to table: the markers fitted to this page's printed table, fast.
 
-    The column-and-row fit Detect makes, without straightening the page or
-    finding any handwriting, so it takes a moment rather than a Kraken pass.
-    The row lines are the page's own (see _rows_from_page), and fit["rows"]
-    says where they came from. A page scanned a little turned gets its grid
-    turned with it (see _tilted_grid; fit["tilt"] says how far), so the row
-    lines follow its printed rules from end to end. Also returns every printed
-    rule found (page fractions), for the markers' magnetic edges while the user
-    drags them.
+    The grid is bent onto the page (flex_snap): its columns, row lines, each
+    line's own tilt (fit["ruled_tilts"]) and its bends at the column edges
+    (fit["ruled_bends"]), keeping the layout's rows. Only when that finds no
+    such table does the older fit run: the column-and-row fit Detect makes on
+    the printed rules it finds one by one (the row lines then are the page's
+    own, see _rows_from_page, and a page scanned a little turned gets its grid
+    turned with it, see _tilted_grid).
+
+    Also returns printed lines (page fractions) for the markers' magnetic
+    edges while the user drags them: the bent grid's own, or every printed
+    rule found. With `lines_only` nothing is fitted (the Align step asks for
+    the lines as a page opens).
     """
     image = Image.open(page_path).convert("RGB")
+    if not lines_only:
+        flexible = flex_snap(image, geometry)
+        if flexible is not None and flexible[1]["fitted"]:
+            fitted, fit = flexible
+            return {
+                "size": list(image.size),
+                "fit": fit,
+                "geometry": fitted,
+                "lines": _grid_lines(fitted),
+            }
     found = detect_grid(image)
+    if lines_only:
+        return {
+            "size": list(image.size),
+            "fit": {"fitted": False, "reason": "Only the printed lines were asked for."},
+            "geometry": geometry,
+            "lines": {"vertical": found["vertical"], "horizontal": found["horizontal"]},
+        }
     fitted, fit = fit_geometry(image, geometry, found=found)
     if fit["fitted"]:
         # The page's own rows first, from the fit's even grid: lines pulled
@@ -4063,6 +4509,87 @@ def snap_page(page_path, geometry):
         "geometry": fitted,
         "lines": {"vertical": found["vertical"], "horizontal": found["horizontal"]},
     }
+
+
+def corners_grid(page, corners, rows, columns, layout=None):
+    """Template Builder: a grid of `rows` rows and `columns` columns inside the
+    four corners a person clicked on the sample (page fractions: the first row
+    line's left and right ends, then the last row line's right and left ends),
+    bent onto the page (flex_grid.grid_from_corners). The column edges between
+    the corners are found on the page; the rows start evenly spaced.
+
+    `layout`: the layout's own columns, as [left, right] shares (0..1) of its
+    table's width, left to right: kept as they are (names, gaps where printed
+    columns are left out) and bent onto the page, instead of finding `columns`.
+
+    Returns {"size", "columns": [{"box", "angle"?}] left to right, "ruled_ys",
+    "tilts", "bends" (as the Align step and the builder draw row lines),
+    "estimated": row lines with hardly a printed rule under them, "score"}.
+    """
+    import flex_grid
+
+    image = Image.open(page).convert("RGB") if isinstance(page, str) else page.convert("RGB")
+    width, height = image.size
+    rows, columns = int(rows), int(columns)
+    if rows < 1 or columns < 1:
+        raise ValueError("A grid needs at least one row and one column.")
+    points = np.array([[float(x) * width, float(y) * height] for x, y in corners], float)
+    if points.shape != (4, 2):
+        raise ValueError("Four corners are needed.")
+    # In order whatever order they were clicked in: the top two left to right,
+    # then the bottom two right to left.
+    by_height = points[np.argsort(points[:, 1], kind="stable")]
+    top = by_height[:2][np.argsort(by_height[:2, 0])]
+    bottom = by_height[2:][np.argsort(-by_height[2:, 0])]
+    points = np.vstack([top, bottom])
+    area = 0.5 * abs(sum(points[k, 0] * points[(k + 1) % 4, 1] - points[(k + 1) % 4, 0] * points[k, 1]
+                         for k in range(4)))
+    if area < 0.01 * width * height or min(np.hypot(*(points[1] - points[0])), np.hypot(*(points[3] - points[0]))) < 20:
+        raise ValueError("The four corners are too close together: click the corners of the whole table.")
+
+    pairs = [(c, c + 1) for c in range(columns)]
+    edges = None
+    if layout:
+        # The layout's own edges: shared ones once, a gap's two sides both.
+        spans = [(float(left), float(right)) for left, right in layout]
+        edges = []
+        for left, right in spans:
+            for x in (left, right):
+                if not any(abs(x - e) <= 0.002 for e in edges):
+                    edges.append(x)
+        edges.sort()
+        pairs = [(min(range(len(edges)), key=lambda k: abs(edges[k] - left)),
+                  min(range(len(edges)), key=lambda k: abs(edges[k] - right))) for left, right in spans]
+    found = flex_grid.grid_from_corners(image, points, rows, columns, edges=edges)
+    nodes = np.asarray(found["nodes"], float)
+    xs = nodes[:, :, 0].mean(axis=0)
+    top_y, bottom_y = float(nodes[0, :, 1].min()), float(nodes[-1, :, 1].max())
+    layout = {
+        "columns": [{"name": f"Column {c + 1}", "box": [xs[i] / width, top_y / height, (xs[j] - xs[i]) / width,
+                                                        (bottom_y - top_y) / height]}
+                    for c, (i, j) in enumerate(pairs)],
+        "ruled_ys": [float(np.interp(width / 2, nodes[k, :, 0], nodes[k, :, 1])) / height for k in range(rows + 1)],
+        "fields": [],
+    }
+    fitted, tilts, bends = _flex_geometry(layout, found, image.size, pairs)
+    strength = np.asarray(found["rows"], float)
+    typical = float(np.median(strength)) if len(strength) else 0.0
+    return {
+        "size": [width, height],
+        "columns": [{k: v for k, v in column.items() if k != "name"} for column in fitted["columns"]],
+        "ruled_ys": fitted["ruled_ys"],
+        "tilts": tilts,
+        "bends": bends,
+        "estimated": [k for k, value in enumerate(strength) if value < FLEX_FAINT_LINE * typical],
+        "score": round(float(found["score"]), 3),
+    }
+
+
+def _grid_lines(geometry):
+    """A grid's row lines and column edges as magnetic lines (page fractions)."""
+    edges = sorted({round(float(c["box"][0]), 5) for c in geometry.get("columns") or []}
+                   | {round(float(c["box"][0]) + float(c["box"][2]), 5) for c in geometry.get("columns") or []})
+    return {"vertical": edges, "horizontal": [round(float(y), 5) for y in geometry.get("ruled_ys") or []]}
 
 
 # ============================================================ CLI
@@ -4116,6 +4643,14 @@ def run_command(argv=None):
     snap = commands.add_parser("snap", help="Fit the markers to the page's printed table (no line detection).")
     snap.add_argument("--page", required=True)
     snap.add_argument("--geometry", required=True, help="JSON file or string, page fractions.")
+    snap.add_argument("--lines-only", action="store_true", help="Only the printed lines, no fit.")
+
+    corners = commands.add_parser("corners", help="A grid inside four clicked corners, bent onto the page.")
+    corners.add_argument("--page", required=True)
+    corners.add_argument("--corners", required=True, help="JSON file or string: four [x, y] page fractions.")
+    corners.add_argument("--rows", required=True, type=int)
+    corners.add_argument("--columns", required=True, type=int)
+    corners.add_argument("--layout", help="JSON file or string: the layout's columns as [left, right] table shares.")
 
     args = parser.parse_args(argv)
 
@@ -4149,8 +4684,11 @@ def run_command(argv=None):
             lines_json = _read_json_arg(args.lines) if args.lines else None
             column, row, flags = place_outline(polygon, lines_json)
             summary = {"ok": True, "bbox": bbox, "column_index": column, "row": row, "flags": flags}
+        elif args.command == "corners":
+            summary = {"ok": True, **corners_grid(args.page, _read_json_arg(args.corners), args.rows, args.columns,
+                                                  layout=_read_json_arg(args.layout) if args.layout else None)}
         elif args.command == "snap":
-            summary = {"ok": True, **snap_page(args.page, _read_json_arg(args.geometry))}
+            summary = {"ok": True, **snap_page(args.page, _read_json_arg(args.geometry), lines_only=args.lines_only)}
         else:
             summary = {"ok": True, **detect_grid(args.page)}
     except Exception as error:  # reported to Laravel as a message, not a traceback

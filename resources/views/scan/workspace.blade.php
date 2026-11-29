@@ -2630,7 +2630,10 @@
 
         /** The markers and row lines as one string, to tell one grid from another. */
         function gridSnapshot() {
-            return JSON.stringify({ boxes: marker.toJSON(), rows: gridRows, tilts: rowTilts, spans: fitSpans(rowSpans, gridRows.length) });
+            return JSON.stringify({
+                boxes: marker.toJSON(), rows: gridRows, tilts: rowTilts, spans: fitSpans(rowSpans, gridRows.length),
+                bends: fitBends(rowBends, gridRows.length, bendColumns().length),
+            });
         }
 
         function rememberBand(boxes) {
@@ -4697,14 +4700,16 @@
          */
         function companionGridFor(other, mate) {
             if (mate) {
-                return mate.item.boxes && mate.item.rows
-                    ? { boxes: mate.item.boxes, rows: mate.item.rows, tilts: mate.item.tilts }
+                // A page not opened yet shows what it will start from: the last page of its layout before it.
+                const own = mate.item.boxes && mate.item.rows ? mate.item : previousBatchGrid(mate.item);
+                return own
+                    ? { boxes: own.boxes, rows: own.rows, tilts: own.tilts, spans: own.spans, bends: own.bends }
                     : layoutStart(other);
             }
             const saved = pageLayouts.get(other)?.grid;
             if (saved) return saved;
             return layoutFor(other) === layoutFor(scanPageNumber)
-                ? { boxes: marker.toJSON(), rows: gridRows, tilts: rowTilts }
+                ? { boxes: marker.toJSON(), rows: gridRows, tilts: rowTilts, spans: fitSpans(rowSpans, gridRows.length), bends: rowBends }
                 : layoutStart(other);
         }
 
@@ -4802,6 +4807,24 @@
             const first = page % 2 === 1 ? page : page - 1;
             const other = page === first ? first + 1 : first;
             return other >= 1 && other <= scanPageCount ? other : null;
+        }
+
+        /**
+         * The grid of the nearest page before `item` in the batch that has one of
+         * its own and the same layout (page 1s with page 1s, page 2s with page 2s),
+         * or null: where a new page starts (see the batch page's opening).
+         */
+        function previousBatchGrid(item) {
+            const index = batchState.items.indexOf(item);
+            const layout = layoutFor(item.pageNo);
+            for (let k = index - 1; k >= 0; k -= 1) {
+                const other = batchState.items[k];
+                if (other?.boxes?.length && Array.isArray(other.rows) && other.rows.length >= 2
+                    && layoutFor(other.pageNo) === layout) {
+                    return other;
+                }
+            }
+            return null;
         }
 
         /** The queued page paired with the one being aligned (pages 1-2, 3-4), or null. */
@@ -7036,9 +7059,19 @@
                     setGrid(item.boxes, item.rows, { tilts: item.tilts, spans: item.spans, bends: item.bends, remember: !item.autoFields });
                     if (item.autoFields) autoFields = new Map(item.autoFields);
                 } else {
-                    // A new page starts on its layout's template grid. Snap to table is
-                    // pressed by hand, on each page.
-                    setGrid(templateBoxes, templateRows, { remember: true, tilts: templateTilts, spans: templateSpans, bends: templateBends });
+                    // A new page starts where the last page of its layout before it was left:
+                    // a book's pages are photographed alike, so that grid lies nearer this
+                    // page's table than the template's (and Snap to table starts from it).
+                    // The first page of a layout starts on its template grid. Snap to table
+                    // is pressed by hand, on each page.
+                    const previous = previousBatchGrid(item);
+                    if (previous) {
+                        setGrid(cloneBoxes(previous.boxes), [...previous.rows], {
+                            tilts: previous.tilts, spans: previous.spans, bends: previous.bends, remember: true,
+                        });
+                    } else {
+                        setGrid(templateBoxes, templateRows, { remember: true, tilts: templateTilts, spans: templateSpans, bends: templateBends });
+                    }
                 }
                 if (tested) await applyDetection(tested, { imageShown: true, keepView: swap });
                 clearOcrError();
@@ -7398,7 +7431,7 @@
                     mate.boxes = cloneBoxes(grid.boxes);
                     mate.rows = [...grid.rows];
                     mate.tilts = grid.tilts ? [...grid.tilts] : grid.rows.map(() => 0);
-                    mate.geometry = alignedGeometry(grid.boxes, grid.rows, { keepRows: Boolean(mate.rowsByHand) });
+                    mate.geometry = gridGeometry(grid, companionMarker.canvas, Boolean(mate.rowsByHand));
                     mateImage = queuedPageImage(mate, companionMarker.canvas, mateTested);
                 }
                 const mateTemplateId = mate ? layoutFor(mate.pageNo).templateId : null;
@@ -10764,20 +10797,43 @@
          * works with. Rows set by hand are marked, so Detect keeps them.
          */
         function currentGeometry() {
-            return alignedGeometry(marker.toJSON(), gridRows, { keepRows: rowsByHand });
+            return alignedGeometry(marker.toJSON(), gridRows, {
+                keepRows: rowsByHand,
+                tilts: rowTilts,
+                spans: fitSpans(rowSpans, gridRows.length),
+                bends: rowBends,
+                aspect: pageAspect(),
+            });
+        }
+
+        /**
+         * The geometry a grid kept for another page is read with (`canvas`: where
+         * that page is drawn): its row lines' own turns and bends included.
+         */
+        function gridGeometry(grid, canvas, keepRows) {
+            const { width, height } = canvas;
+            return alignedGeometry(grid.boxes, grid.rows, {
+                keepRows,
+                tilts: grid.tilts ?? null,
+                spans: grid.spans ?? null,
+                bends: grid.bends ?? null,
+                aspect: width > 0 && height > 0 ? width / height : 1,
+            });
         }
 
         // ------------------------------------------------------- snap to table
-        // The page's printed table lines, found in well under a second: "Snap to
-        // table" fits every column and row marker onto them, and while a marker
-        // is dragged with Alt held its edges snap to them (free otherwise).
+        // "Snap to table" bends the grid onto the page's table (a few seconds:
+        // faint, broken and curled rules too), and while a marker is dragged with
+        // Alt held its edges snap to the page's printed lines (free otherwise).
 
         let snapToken = 0;
 
         /** The page's printed lines and the markers fitted to them (this page, or another drawn off-screen). */
-        async function requestSnap(signal = null, { canvas = marker.canvas, geometry = currentGeometry() } = {}) {
+        async function requestSnap(signal = null, { canvas = marker.canvas, geometry = currentGeometry(), linesOnly = false } = {}) {
             const form = new FormData();
             form.set('geometry_json', JSON.stringify(geometry));
+            // Only the printed lines (for magnetic edges): nothing is fitted.
+            if (linesOnly) form.set('lines_only', '1');
             form.set('page', await canvasBlob(canvas), 'page.png');
             const response = await fetch(config.snapUrl, {
                 method: 'POST',
@@ -10798,7 +10854,7 @@
             const token = ++snapToken;
             marker.setSnapLines(null);
             try {
-                const payload = await requestSnap();
+                const payload = await requestSnap(null, { linesOnly: true });
                 if (token === snapToken) marker.setSnapLines(payload.lines);
             } catch (error) {
                 console.warn('Printed lines for snapping could not be found:', error);
@@ -10834,6 +10890,9 @@
             setGrid(snapped, rows, {
                 estimated: (payload.rows?.estimated ?? []).filter((index) => rows[index] !== undefined)
                     .map((index) => rowKey(rows[index])),
+                // A grid bent onto a curled page: each line's own turn and its bends at the column edges.
+                tilts: Array.isArray(payload.tilts) ? payload.tilts : null,
+                bends: Array.isArray(payload.bends) ? payload.bends : null,
             });
             // The columns' tops and bottoms on the page's first and last row lines, as they
             // slope, and side by side (no overlap).
@@ -10860,7 +10919,9 @@
             try {
                 const payload = await requestSnap(controller.signal);
                 if (token !== snapToken) return;
-                marker.setSnapLines(payload.lines);
+                // A bent grid sends its own lines: the page's printed ones, found as it
+                // opened, stay the magnets when there are any.
+                if (!payload.flexible || !marker.snapLines) marker.setSnapLines(payload.lines);
                 if (!payload.fitted) {
                     showOcrError(payload.reason || 'No printed table matching these markers was found on this page.');
                     return;
@@ -11180,7 +11241,7 @@
                         : await uploadPage({
                             detect: false,
                             canvas: companionMarker.canvas,
-                            geometry: alignedGeometry(partner.grid.boxes, partner.grid.rows, { keepRows: Boolean(partner.grid.byHand) }),
+                            geometry: gridGeometry(partner.grid, companionMarker.canvas, Boolean(partner.grid.byHand)),
                             templateId: layoutFor(partner.number).templateId,
                         }, controller.signal);
                     // The progress window's × stops both.
@@ -11344,7 +11405,7 @@
                     ? uploadPage({
                         detect: true,
                         canvas: companionMarker.canvas,
-                        geometry: alignedGeometry(otherGrid.boxes, otherGrid.rows, { keepRows: Boolean(otherGrid.byHand) }),
+                        geometry: gridGeometry(otherGrid, companionMarker.canvas, Boolean(otherGrid.byHand)),
                         templateId: layoutFor(otherPage).templateId,
                     }, controller.signal)
                     : null;
