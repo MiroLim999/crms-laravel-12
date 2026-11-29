@@ -4,11 +4,11 @@
 
 | | |
 | :--- | :--- |
-| **Describes** | The code on branch `gono-latest-v1` at commit `40d36db`, 27 November 2026: the team's work up to `49d5ab9` plus the fixes made after this review (listed in [11.3](#113-risks-and-gaps-found-in-this-review)). Branch `main` (commit `6776cdb`, 25 November) does not have the work of 26–27 November yet. |
-| **Based on** | The source code, the database structure, the installed AI models' own reports, the training datasets' own metadata, and a full test run on 27 November 2026 after the fixes |
-| **Replaces** | The edition of 3 November 2026 (commit `e2167bc`) and its two later notes. [Changes since 3 November](#changes-since-3-november) lists what is new. |
+| **Describes** | The code on branch `editing-core` at commit `2a8ae4a`, 29 November 2026. It holds `gono-latest-v1` (up to `69b44d2`, 28 November) plus the later work. Branch `main` (commit `6776cdb`, 25 November) has none of the work since 26 November. |
+| **Based on** | The source code, the database structure, the installed AI models' own reports, the training datasets' own metadata, and a full test run on 29 November 2026 |
+| **Replaces** | The editions of 3 and 27 November 2026. [Changes since 3 November](#changes-since-3-november) lists what is new. |
 | **Diagrams** | Plain text, so they show in VS Code's preview (Ctrl+Shift+V) and on GitHub without add-ons |
-| **Related files** | [README](../README.md) (installation), [DEVELOPER-GUIDE](DEVELOPER-GUIDE.md) (developer reference), [DOCKER-SETUP](DOCKER-SETUP.md) (Docker), [System-Evaluation.pdf](System-Evaluation.pdf) (blank user-evaluation forms) |
+| **Related files** | [README](../README.md) (installation), [DEVELOPER-GUIDE](DEVELOPER-GUIDE.md) (developer reference), [DOCKER-SETUP](DOCKER-SETUP.md) (Docker), [LAN-SETUP](LAN-SETUP.md) (office network), [TRAINING-DATA](TRAINING-DATA.md) (what the AI was trained on), [System-Evaluation.pdf](System-Evaluation.pdf) (blank user-evaluation forms) |
 
 > **About the numbers.** Every figure says where it comes from. "Measured" means a real run produced it. The AI model in
 > use is now scored on **real ledger lines**, not only on computer-made ones. Those test lines come from the same pages
@@ -53,15 +53,22 @@ For anyone updating the manuscript: every change that a reader or user would not
 | 11 Nov | **One account only**, the Super Admin. Staff and Admin roles, User Accounts, approvals, deactivation and demo logins removed. **Test on sample** removed from the Template Builder | [2](#2-who-uses-it), [4.10](#410-removed-screens-and-features) |
 | 13 Nov | Faster reading (half precision on the GPU) and line finding; a progress ring with the time left | [7.9](#79-speed) |
 | 14 Nov | Template Builder: a layout in use is changed by saving a **duplicate**; a deleted layout that records used is **archived** and can be restored | [4.12](#412-template-builder) |
-| 15 Nov | **Review & Export** (step 4) replaces Correct record and the Corrections page | [4.8](#48-review--export-step-4-and-editing-a-saved-record) |
+| 15 Nov | **Review & Export** (step 4) replaces Correct record and the Corrections page | [4.8](#48-the-records-table-check--save-and-editing-a-saved-record) |
 | 18–21 Nov | **Batch File Upload** kept on the server: Scan all, Save & next, Save & finish batch, Resume, Re-align | [4.9](#49-batch-file-upload) |
 | 22 Nov | Reports removed; Records Archive renamed **Saved Records**; optional **line finder service** keeps Kraken loaded (about 8 s less per page) | [3.1](#31-the-parts), [4.10](#410-removed-screens-and-features) |
-| 23–25 Nov | **Register tables** `birth_records`, `death_records`, `marriage_records`: **Book No.** and **Page No.** entered in Align, step 4 shows the register's own columns, dates saved as YYYY-MM-DD, a register page is saved only once | [4.4](#44-new-document-step-2-align), [4.8](#48-review--export-step-4-and-editing-a-saved-record), [6](#6-the-database) |
+| 23–25 Nov | **Register tables** `birth_records`, `death_records`, `marriage_records`: **Book No.** and **Page No.** entered in Align, step 4 shows the register's own columns, dates saved as YYYY-MM-DD, a register page is saved only once | [4.4](#44-new-document-step-2-align), [4.8](#48-the-records-table-check--save-and-editing-a-saved-record), [6](#6-the-database) |
 | 24–25 Nov | New AI model in use, **`trocr-finetuned-final`**, trained partly on real ledger lines | [7.5](#75-training-the-model) |
 | 25 Nov | **Forgot password?** with one-time recovery codes; name and email can be changed once; types renamed **Book of Birth / Death / Marriage**; **Smoke test scan** (Detect) hidden; each row line can be tilted on its own | [4.1](#41-sign-in-and-the-account), [4.5](#45-smoke-test-scan-detect-hidden) |
 | 26 Nov | Saved Records: **Download one book as CSV**; Download all and Download ticked taken off that page. An unfinished batch blocks new uploads of its type, and **Resume** opens the page and step it was left on. Add column taken out of Review & Export | [4.7](#47-saved-records), [4.9](#49-batch-file-upload) |
 | 27 Nov | Row lines can bend at each column (on screen); **column presets** and **Needed columns** in the Template Builder; duplicate file check removed; a register number may repeat on a page | [4.4](#44-new-document-step-2-align), [4.12](#412-template-builder) |
-| 27 Nov (after this review) | Fixes: two tabs can no longer save the same book and page; the save message no longer names Correct record; an out-of-date test updated; all test files in the test runner; README and Developer Guide brought up to date; a training-data card and both training notebooks added to the repository | [11.3](#113-risks-and-gaps-found-in-this-review) |
+| 27 Nov (after the review) | Fixes: two tabs can no longer save the same book and page; the save message no longer names Correct record; an out-of-date test updated; all test files in the test runner; README and Developer Guide brought up to date; a training-data card and both training notebooks added to the repository | [11.3](#113-risks-and-gaps-found-in-this-review) |
+| 27 Nov (evening) | **Set up CRMS**: no default account or password any more; the Super Admin chooses their own on the first visit | [2.3](#23-the-account-at-installation) |
+| 28 Nov | **Two-factor sign-in**, required: the password, then a 6-digit code from an authenticator app on a phone | [4.1](#41-sign-in-and-the-account) |
+| 28 Nov | Security: saved records' files **encrypted on disk**, sessions encrypted, browser security headers, the audit log locked by the database too; Docker hardened (Nginx, a limited database account, an encrypted database and encrypted backups) and an **office-network option** over HTTPS | [8](#8-security-privacy-and-data-integrity) |
+| 28 Nov | **Verify and Review & Export merged into one step, Check & Save**: each value is checked in the table | [4.6](#46-new-document-step-3-check--save-checking-each-value) |
+| 28 Nov | Every crop is cut to its cell as drawn in Align; Template Builder: a register column picks its field from a list, **Needed columns** in the order of the printed page; upload locked while no OCR model is active; more audit events (failed sign-ins, lockouts, records opened) | [4.12](#412-template-builder), [4.11](#411-audit-log) |
+| 28 Nov | Sign-in by **username** instead of email; roles and permission checks removed: signing in is the only door | [2](#2-who-uses-it), [4.1](#41-sign-in-and-the-account) |
+| 29 Nov | Check & Save: Space checks the picked cell and goes on to the next; a row with every value checked gets a green tick. The code page says how many tries are left, and Account Settings warns when no recovery codes are left | [4.6](#46-new-document-step-3-check--save-checking-each-value), [4.14](#414-account-settings) |
 
 ---
 
@@ -70,14 +77,14 @@ For anyone updating the manuscript: every change that a reader or user would not
 | | |
 | :--- | :--- |
 | **What it does** | Turns handwritten civil registry books (births, deaths and marriages) into checked digital records. Each page is kept as a locked record with its scan, and each person on the page becomes one row of that book's register table. |
-| **How** | The user scans a page, lines the layout up on it and types its book and page number. CRMS finds every handwritten line (Kraken) and an AI model reads each line (TrOCR). The user checks every value, reviews the page as a register table, and saves it. The record is locked and logged. |
-| **Users** | One account, the Super Admin, who does everything. |
-| **Where it runs** | Entirely on one computer. Nothing is sent to the internet while it runs, because the pages are personal data under the Data Privacy Act. |
+| **How** | The user scans a page, lines the layout up on it and types its book and page number. CRMS finds every handwritten line (Kraken) and an AI model reads each line (TrOCR). The user checks every value in the page's register table (**Check & Save**) and saves it. The record is locked and logged. |
+| **Users** | One account, the Super Admin, who does everything. It is made on the first visit and signs in with a username, a password and a code from an authenticator app. |
+| **Where it runs** | On one computer; optionally opened to a few listed office PCs over HTTPS. Nothing is sent to the internet while it runs, because the pages are personal data under the Data Privacy Act. Saved scans and images are encrypted on disk. |
 | **Built with** | Laravel 12 (PHP 8.2), MySQL, Bootstrap 5 (SNEAT theme), Python FastAPI, PyTorch, Hugging Face TrOCR, Kraken 7.1, PDF.js, pdf-lib, ApexCharts, Docker. |
 | **AI model in use** | `trocr-finetuned-final`: Microsoft's TrOCR base model (333.9 million parameters), fine-tuned first on 23,922 computer-made ledger-style images, then on 9,270 real ledger line images. |
 | **Its test scores** | On 1,159 real ledger line images: character error rate 6.28%, word error rate 20.47%, exact match 79.2%. Microsoft's model before fine-tuning: 94.15%, 135.5% and 6.2% on the same images. On the 322 test lines whose text never appeared in training: 13.2%, 45.7% and 46.6%. |
-| **Automated tests** | 783 tests: 781 pass, 2 skipped, none fail (run on 27 Nov 2026; see [9.1](#91-automated-tests)). |
-| **Size** | 466 files in git. The largest are the scan screen (15,682 lines), the line detector (4,035), the Template Builder script (3,094) and the records table script (2,753). |
+| **Automated tests** | 857 tests: 854 pass, 1 fails (an out-of-date test), 2 skipped (run on 29 Nov 2026; see [9.1](#91-automated-tests)). |
+| **Size** | 507 files in git. The largest are the scan screen (16,160 lines), the line detector (4,163), the Template Builder script (3,313) and the records table script (2,860). |
 
 ---
 
@@ -95,9 +102,10 @@ CRMS is a web application that runs on one office computer. When the user scans 
 2. asks for the page's **Book No.** and **Page No.**, and says at once if that page of that book is already saved,
 3. finds every handwritten line on the page and cuts it out,
 4. reads each line with an AI handwriting model (**TrOCR**) and gives each reading a confidence score,
-5. shows every reading beside the page, so the user can check and correct it,
-6. shows the page as the **register's own table** (one row per person, the register's columns: name, date of birth, sex, and so on) to review, edit and download as CSV or Excel,
-7. saves only the values the user ticked as checked, locks the record, writes each person as one row of the book's register table (`birth_records`, `death_records` or `marriage_records`), and writes the action to the audit log.
+5. shows the page as the **register's own table** beside the scan (**Check & Save**: one row per person, the register's
+   columns: name, date of birth, sex, and so on). Picking a cell zooms the scan to its writing; the user checks and
+   corrects each value, and can download the table as CSV or Excel,
+6. saves only the values the user checked, locks the record, writes each person as one row of the book's register table (`birth_records`, `death_records` or `marriage_records`), encrypts the record's files, and writes the action to the audit log.
 
 After that, records can be searched, viewed beside the original scan, downloaded one record or one whole book at a time, and edited. A locked record's values change only in **Review & Export**, which writes every old and new value to the audit log.
 
@@ -105,7 +113,7 @@ Many pages can also be done as a **batch**: queue a whole folder or book, line e
 
 ### 1.3 What it is not
 
-- **Not an online service.** All parts run on the same computer, and nothing is sent to the internet while it runs.
+- **Not an online service.** All parts run on the same computer, and nothing is sent to the internet while it runs. Other office PCs can open it only when the office-network option is set up ([8.2](#82-sign-in-and-permissions)).
 - **Not fully automatic.** The AI suggests; a person decides. Every saved value was checked by a person.
 - **Not a births-and-deaths statistics system.** The dashboard counts digitization work (records saved, pages scanned), not civil events.
 - **Not where the AI is trained.** Training happens outside CRMS, on Kaggle (notebooks in `finetuning-kaggle/`) or on a computer with a graphics card. The trained model is then installed into CRMS.
@@ -116,11 +124,12 @@ These rules shape the whole system. Each one is enforced in code, not only in th
 
 | Principle | What it means | Where it is enforced |
 | :--- | :--- | :--- |
-| **Human in the loop** | Only values a person ticked are saved. Unticked values are dropped, and every register row is checked before it is saved. | `DocumentScanController::store` (every saved field must be marked verified), `RegistryFields::checkedRows` |
-| **Local only** | Every part runs on one machine; the website, the OCR service and the line finder service listen on `127.0.0.1` only. | `docker-compose.yml`, `serve.ps1` |
+| **Human in the loop** | Only values a person checked are saved. Unchecked values are dropped, and every register row is checked before it is saved. | `DocumentScanController::store` (every saved field must be marked verified), `RegistryFields::checkedRows` |
+| **Local only** | Every part runs on one machine; the website, the OCR service and the line finder service listen on `127.0.0.1` only. The office-network option opens only the website, over HTTPS, to listed PCs. | `docker-compose.yml`, `docker-compose.lan.yml`, `serve.ps1`, `tools/secure-lan.ps1` |
+| **Private at rest** | Saved scans, page images and line crops are encrypted on disk (AES-256-GCM, a key made from `APP_KEY`); sessions are encrypted; in Docker every database table and backup is encrypted too. | `App\Support\FileVault`, `config/session.php`, `docker/mysql/` |
 | **Records do not change silently** | Saved records are locked. Their values change only in Review & Export, and each save logs every old and new value (`record.edited`). There is no delete route. | `routes/web.php`, `RecordReviewController` |
 | **A register page is saved once** | A book and page that already has rows in its register table cannot be saved again, on a new scan or on an edit, not even from two tabs at once. | `DocumentScanController::refuseSavedPages`, `RecordReviewController::refuseOtherRecordsPages` |
-| **One account, everything logged** | There is one account, so the protection is the audit log, not a second person: sign-ins, saves, edits, downloads, layout and model changes all go into it, and the code refuses to edit or delete an entry. | `AuditLogger`, `AuditLog` model |
+| **One account, two factors, everything logged** | There is one account, so the protection is a strong sign-in (password plus an authenticator code) and the audit log, not a second person: sign-ins and failed ones, saves, edits, records opened, downloads, layout and model changes all go into it. The code refuses to edit or delete an entry, and in MySQL the database refuses too. | `SignIn`, `TwoFactor`, `AuditLogger`, `AuditLog` model, migration `2026_11_28_000100_make_audit_logs_append_only_in_mysql` |
 | **Honest numbers** | AI scores are shown only from a test-set report tied to the exact model file. Confidence is labelled as the model's own certainty, not accuracy. | `ml/api/main.py`, `OcrModelPerformance` |
 | **Slow work in the background** | Finding and reading the lines takes about 15 to 30 seconds a page, so it runs on a background worker and the website stays responsive. | `ProcessDocumentPage` job |
 
@@ -136,7 +145,7 @@ screen for managing users. (Until 11 November 2026 there were three: Staff, Admi
 
 | Account | Typical person | Main job |
 | :--- | :--- | :--- |
-| **Super Admin** | The registry's encoder or system administrator | Everything: New Document, Saved Records, Review & Export, Audit Log, Template Builder, OCR Workspace, Account Settings |
+| **Super Admin** | The registry's encoder or system administrator | Everything: New Document, Saved Records, Check & Save, Audit Log, Template Builder, OCR Workspace, Account Settings |
 
 ### 2.2 What the account can do
 
@@ -159,20 +168,29 @@ Rules behind the table:
   automated test checks that the account opens every page, a guest is sent to sign in, and no page checks a
   permission (`tests/Feature/CapabilityMatrixTest.php`).
 - There is **no sign-up page** and no User Accounts page. The account is created at installation.
-- A saved record changes only in **Review & Export**, which logs the old and new values (see [4.8](#48-review--export-step-4-and-editing-a-saved-record)).
+- A saved record changes only in **Review & Export**, which logs the old and new values (see [4.8](#48-the-records-table-check--save-and-editing-a-saved-record)).
 
 ### 2.3 The account at installation
 
 | Account | Created by | Sign-in |
 | :--- | :--- | :--- |
-| Super Admin | **Set up CRMS**, on the first visit | The username and password typed there. There is no default account or password, and no seeders. |
+| Super Admin | **Set up CRMS**, on the first visit | The name, username and password typed there. There is no default account or password, and no seeders. |
+
+- While no account exists, every page leads to **Set up CRMS**. It opens only on the CRMS computer itself, so another
+  PC cannot claim the account first. In Docker, where that cannot be told, it asks for a one-time **setup token** that
+  only the CRMS computer can show (`php artisan crms:setup-token`).
+- Right after setup the account must set up an **authenticator app** (scan a QR code with Google Authenticator,
+  Microsoft Authenticator or similar) before anything else opens, and should make its **recovery codes**.
 
 **Forgot the password?** Two ways back in:
 
 1. On the sign-in page, **Forgot password?**: the username and one of the account's **recovery codes** (made in
    Account Settings), then a new password. Each code works once.
 2. On the CRMS computer, `php artisan crms:reset-password`: it prints a new temporary password once, and at the next
-   sign-in CRMS asks for a new one.
+   sign-in CRMS asks for a new one. It also removes the authenticator, which must be set up again.
+
+**Lost the phone?** At the code step of signing in, a recovery code works instead of the 6-digit code. Then
+**Account Settings → Two-factor sign-in → Set up on a new phone** (with the current password) sets up the new one.
 
 Both are written to the audit log.
 
@@ -214,22 +232,26 @@ CRMS is five programs working together on one computer, plus an optional sixth t
 
 | # | Part | What it does | Started by (Windows) | Docker container |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | **Website** | Every screen and every permission check | `php artisan serve` (port 8000) | `web` (http://localhost:8080) |
+| 1 | **Website** | Every screen, sign-in and check | `php artisan serve` (port 8000) | `web` (PHP-FPM) behind `nginx` (http://localhost:8080) |
 | 2 | **Queue worker** | Runs the slow job: Scan with OCR (find the lines, read them) | `php artisan queue:listen --timeout=900 --tries=1` | `worker` (`queue:work`) |
-| 3 | **Scheduler** | Every hour, deletes pages nobody saved (after 24 hours) and batches discarded or left open more than 7 days | `php artisan schedule:work` | `scheduler` |
+| 3 | **Scheduler** | Every hour, deletes pages nobody saved (after 24 hours) and batches discarded or left open more than 7 days; every night at 02:30, encrypts any saved file still plain | `php artisan schedule:work` | `scheduler` |
 | 4 | **OCR service** | Reads line images with TrOCR | `python -m uvicorn ml.api.main:app --port 8001` | `ocr` (port 8081) |
-| 5 | **Database** | Stores the account, records, register rows, layouts, batches, audit log, job queue | MySQL (XAMPP or standalone) | `mysql` (no outside port) |
+| 5 | **Database** | Stores the account, records, register rows, layouts, batches, audit log, job queue | MySQL (XAMPP or standalone) | `mysql` (no outside port; every table encrypted) |
 | 6 | **Line finder service** (optional) | Keeps Kraken loaded between pages, so each page's line finding is about 8 s faster, with the very same lines | `ml\.venv-kraken\Scripts\python.exe ml\line_markers_service.py --port 8002` | not used (the worker runs the program) |
 | – | **Line detector** | Not a service: `ml/line_markers.py`, run by the worker for each page when the line finder service is not running, and always for Snap to table | `ml/.venv-kraken` (its own Python environment) | inside `worker` |
 
 On Windows, `serve.ps1` checks the computer and starts parts 1 to 4, and part 6 when the Kraken environment exists. In
-Kiro or VS Code, the project's tasks start each one in its own terminal tab.
+Kiro or VS Code, the project's tasks start each one in its own terminal tab. Docker also has two one-off containers:
+`migrate` (runs the migrations as the database's owner account, which the running app never uses) and `test` (runs
+the PHP tests in isolation).
 
 ### 3.2 Technology used
 
 | Layer | Technology | Version installed | What it is used for |
 | :--- | :--- | :--- | :--- |
-| Web framework | Laravel | 12.64.0 | Routing, permissions, database access, queue, scheduler |
+| Web framework | Laravel | 12.64.0 | Routing, sign-in, database access, queue, scheduler |
+| Web server | `php artisan serve` (Windows); Nginx + PHP-FPM 8.2 (Docker) | – | Serving the pages |
+| Two-factor sign-in | pragmarx/google2fa 8, bacon/bacon-qr-code 3 | – | Authenticator codes (TOTP) and the QR code, made offline |
 | Language | PHP | 8.2.12 (XAMPP) | The website, worker and scheduler |
 | Database | MySQL | 9.3.0 (Windows), 9.7 (Docker) | All data |
 | Screens | Blade templates, Bootstrap 5.3 with the SNEAT admin theme, SCSS | – | Page layout and styling |
@@ -239,7 +261,7 @@ Kiro or VS Code, the project's tasks start each one in its own terminal tab.
 | AI framework | PyTorch 2.6.0 (CUDA 12.4), Hugging Face Transformers 5.14.1 | – | Running TrOCR |
 | Line detection | Kraken 7.1.1, NumPy, Pillow, PyTorch 2.14 (CUDA 13.0) in its own environment | – | Finding handwritten lines |
 | Training | Kaggle notebooks on 2 × NVIDIA Tesla T4; a laptop RTX 4050 (6 GB) | Transformers 5.24.0, PyTorch 2.11 and 2.14 | Fine-tuning TrOCR |
-| Deployment | Docker Compose (5 containers), optional NVIDIA GPU add-on | – | Running on Windows, Linux or Mac |
+| Deployment | Docker Compose (6 containers, plus `migrate` and `test`), optional NVIDIA GPU and office-network add-ons | – | Running on Windows, Linux or Mac |
 | Testing | PHPUnit 11, Node.js test runner, Python unittest | – | Automated tests |
 
 Kraken needs a newer PyTorch than the OCR service, which is why the line detector has its own Python environment.
@@ -248,12 +270,12 @@ Kraken needs a newer PyTorch than the OCR service, which is why the line detecto
 
 | From | To | How | Protection |
 | :--- | :--- | :--- | :--- |
-| Browser | Website | Normal pages, forms, and JSON calls that poll for progress | Sign-in session, CSRF token, permission checks |
+| Browser | Website | Normal pages, forms, and JSON calls that poll for progress | Sign-in session (password and authenticator code, encrypted), CSRF token, browser security headers; HTTPS on the office network |
 | Website and worker | OCR service | HTTP on the same computer | Header `X-CRMS-Service-Key`, a secret shared through `.env`. Every call but `/health` is refused without it (answer 401). |
 | Worker | Line finder service | HTTP on `127.0.0.1:8002`: a page is handed over as a job, and the worker asks until it is done. Pages are done one at a time, in order. | The same service key. When the service does not answer, the worker runs the program itself (and stops asking for 2 minutes). |
 | Worker | Line detector program | Starts `ml/line_markers.py`; they exchange files (`page.png`, `geometry.json` in; `lines.json` and crop images out) | Runs on the same computer; checked twice a second so a cancelled page stops it at once |
 | Browser | OCR service | **Only** to upload a new AI model (about 1.3 GB), so the big file does not pass through PHP | A signed ticket from the website (HMAC-SHA256, expires after 15 minutes by default) |
-| Website, worker, scheduler | Database | MySQL connection | Database password in `.env`; in Docker the database has no outside port |
+| Website, worker, scheduler | Database | MySQL connection | Database password in `.env`. In Docker: no outside port, and the app signs in as `crms_app`, which may only read and write rows (no CREATE, ALTER, DROP); passwords come from secret files, not `.env` |
 
 **Why a queue worker?** On Windows, `php artisan serve` answers one request at a time, and one page takes tens of seconds. If the website did the work itself, every other screen would freeze meanwhile. So the website stores the page, puts a job in the queue and answers at once; the worker does the work; the browser asks for progress every few seconds.
 
@@ -265,7 +287,7 @@ Kraken needs a newer PyTorch than the OCR service, which is why the line detecto
 | :--- | :--- | :--- |
 | Who it is for | Any computer: Windows 10/11, Linux, Mac with Apple silicon | Developers |
 | Needs | Git, Docker Desktop, about 20 GB free disk | PHP 8.2+, Composer, Node 20+, MySQL 8+, Python 3.10+ |
-| Address | http://localhost:8080 | http://127.0.0.1:8000 |
+| Address | http://localhost:8080 (office network: `https://<server address>`) | http://127.0.0.1:8000 |
 | First start | 10 to 45 minutes (downloads several GB) | Manual install steps |
 | Graphics card | Optional NVIDIA add-on (`docker-compose.gpu.yml`) | Used automatically if the CUDA build of PyTorch is installed |
 | Line finder service | Not used | Started by `serve.ps1` or the editor task |
@@ -304,10 +326,13 @@ What each module contains:
 ```
  CRMS
  ├── ACCESS
- │   ├── Sign in and sign out (after 5 wrong attempts, a short wait)
+ │   ├── Set up CRMS (first visit only: makes the one account)
+ │   ├── Sign in: username and password, then the authenticator code
+ │   │   (after 5 wrong attempts, a short wait); sign out
  │   ├── Forgot password? (username + one-time recovery code, then a new password)
- │   ├── Forced password change (first sign-in, temporary passwords)
- │   └── Account Settings: password; name and username (once); recovery codes
+ │   ├── Forced password change (temporary passwords) and authenticator setup
+ │   └── Account Settings: password; name and username (once); authenticator
+ │       app (set up on a new phone); recovery codes
  ├── DASHBOARD
  │   └── New document card, OCR Quality, OCR Performance, Volume and Trend,
  │       Archive by type, Processing, Edits after saving, Recent changes
@@ -317,9 +342,9 @@ What each module contains:
  │   │   ├── Step 2 Align: place the markers (Snap to table, rows, columns,
  │   │   │   row lines, tilt), type the Book No. and Page No.
  │   │   ├── Scan with OCR: find the lines (Kraken), read them (TrOCR)
- │   │   ├── Step 3 Verify: check, correct, tick, redraw, add missed fields
- │   │   ├── Step 4 Review & Export: the register table, Columns → fields,
- │   │   │   CSV / Excel, Save record
+ │   │   ├── Step 3 Check & Save: the register table beside the scan; check
+ │   │   │   and correct each value, redraw or delete crops, add missed fields,
+ │   │   │   Columns → fields, CSV / Excel, Save record
  │   │   └── Batch mode: queue, Scan all, Save & next, Save & finish batch,
  │   │       Resume, Re-align, Download all
  │   └── Saved Records: search, filter (type, book, batch, dates),
@@ -343,12 +368,13 @@ What each module contains:
      ├── Line detector: Kraken; finds and cuts the lines
      │   (line finder service: the same, kept loaded; optional)
      ├── OCR service: TrOCR; reads the lines
-     └── Scheduler: deletes unsaved pages and old batches every hour
+     └── Scheduler: deletes unsaved pages and old batches every hour;
+         encrypts any saved file still plain every night
 ```
 
 | Module | Used by | Main code |
 | :--- | :--- | :--- |
-| Access | Everyone (the sign-in pages); the Super Admin | `app/Http/Controllers/Auth/` (sign-in, password change, password recovery), `AccountSettingsController.php`, `app/Http/Middleware/` |
+| Access | Everyone (setup and the sign-in pages); the Super Admin | `app/Http/Controllers/Auth/` (setup, sign-in, authenticator code and setup, password change, password recovery), `AccountSettingsController.php`, `app/Services/SignIn.php`, `TwoFactor.php`, `app/Support/FirstRunSetup.php`, `app/Http/Middleware/` |
 | Dashboard | The Super Admin | `DashboardController.php`, `app/Services/DashboardAnalytics.php` |
 | Digitization | The Super Admin | `DocumentScanController.php`, `DocumentPageController.php`, `ScanBatchController.php`, `RecordController.php`, `RecordReviewController.php`, `app/Support/RegistryFields.php` |
 | History | The Super Admin | `AuditLogController.php`, `app/Services/AuditLogger.php` |
@@ -361,18 +387,19 @@ What each module contains:
  CRMS
  └── SUPER ADMIN (the one account)
      ├── Dashboard
-     ├── New Document: Document > Align > Verify > Review & Export > Save
+     ├── New Document: Document > Align > Check & Save > Save
      │   (one file at a time, or a batch)
      ├── Saved Records: search, filter, view, Edit in Review & Export,
      │   download one record or one book
      ├── Audit Log
      ├── OCR Workspace
      ├── Template Builder
-     └── Account Settings: password, name and username (once), recovery codes
+     └── Account Settings: password, name and username (once), authenticator
+         app, recovery codes
 ```
 
 A saved record is edited only in **Review & Export**, which logs every old and new value
-(see [4.8](#48-review--export-step-4-and-editing-a-saved-record)).
+(see [4.8](#48-the-records-table-check--save-and-editing-a-saved-record)).
 
 #### 3.5.3 Layer structure
 
@@ -385,9 +412,9 @@ CRMS follows Laravel's **Model-View-Controller (MVC)** pattern: **views** draw t
  |  (resources/scss); SNEAT on Bootstrap 5, PDF.js, pdf-lib, ApexCharts    |
  +-------------------------------------------------------------------------+
  |  APPLICATION    what happens on each request                            |
- |  routes (routes/web.php) > middleware > permission check > controller   |
- |  (app/Http) > services and rules (app/Services, app/Support) >          |
- |  background jobs (app/Jobs)                                             |
+ |  routes (routes/web.php) > middleware (set up? signed in? two-factor?)  |
+ |  > controller (app/Http) > services and rules (app/Services,            |
+ |  app/Support) > background jobs (app/Jobs)                              |
  +-------------------------------------------------------------------------+
  |  DATA           what is kept                                            |
  |  models (app/Models) > MySQL tables (built by database/migrations);     |
@@ -405,11 +432,11 @@ CRMS follows Laravel's **Model-View-Controller (MVC)** pattern: **views** draw t
 ```
  Super Admin clicks Save changes in Review & Export
    > routes/web.php           PATCH records/{id}/review
-   > middleware               valid form token (CSRF)? signed in?
-                              password changed?
-   > permission check         records.edit (the Super Admin), checked by the route
+   > middleware               host allowed? CRMS set up? valid form token (CSRF)?
+                              signed in (password and authenticator code)?
+                              password changed? authenticator set up?
    > RecordReviewController   checks each changed cell belongs to this record;
-                              checks every register row as step 4 does (required
+                              checks every register row as Check & Save does (required
                               fields, digits, dates as YYYY-MM-DD, choices) and that
                               the book and page are not another record's;
                               skips values that did not really change
@@ -417,6 +444,7 @@ CRMS follows Laravel's **Model-View-Controller (MVC)** pattern: **views** draw t
                               in one database transaction
    > AuditLogger              writes record.edited with every old and new value
    < back to the record page: "3 values saved."
+     (every answer carries the browser security headers: SecurityHeaders)
 ```
 
 #### 3.5.4 Folder structure
@@ -426,32 +454,39 @@ The main folders and files of the project. Anything marked "not in git" exists o
 ```
 crms-laravel-12/
 ├── app/                                 Laravel application code (PHP)
-│   ├── Console/Commands/                5 commands: hourly clean-up, training export, password
-│   │                                    reset, unlock name and username, register dates to YYYY-MM-DD
-│   ├── Enums/                           fixed lists: the role, document types, record status
+│   ├── Console/Commands/                7 commands: hourly clean-up, nightly file encryption,
+│   │                                    training export, password reset, unlock name and username,
+│   │                                    setup token, register dates to YYYY-MM-DD
+│   ├── Enums/                           fixed lists: document types, record status
 │   ├── Http/
-│   │   ├── Controllers/                 16 controllers, one per screen area (3 of them for sign-in)
-│   │   ├── Middleware/                  password changed?
+│   │   ├── Controllers/                 19 controllers, one per screen area (6 of them for setup
+│   │   │                                and sign-in)
+│   │   ├── Middleware/                  set up? password changed? authenticator set up?
+│   │   │                                browser security headers
 │   │   └── Requests/                    the sign-in form check
 │   ├── Jobs/                            background job: page processing
-│   ├── Models/                          20 models, one per database table
-│   ├── Services/                        business rules: audit log, record CSV, dashboard figures,
-│   │   │                                record grouping, layout samples
+│   ├── Models/                          19 models, one per database table
+│   ├── Services/                        business rules: audit log, sign-in, authenticator codes,
+│   │   │                                record CSV, dashboard figures, record grouping, layout samples
 │   │   ├── Lines/                       bridge to the line detector and the line finder service
 │   │   └── Ocr/                         bridge to the OCR service, model registry
 │   └── Support/                         rules and helpers: register fields and dates
-│                                        (RegistryFields), Excel writer, CSV cell guard, sidebar
-│                                        menu, Philippine time, limits
+│                                        (RegistryFields), file encryption (FileVault), first-run
+│                                        setup, Excel writer, CSV cell guard, sidebar menu,
+│                                        Philippine time, limits
 ├── bootstrap/                           start-up: middleware order, routes
 ├── config/                              settings; crms.php is CRMS's own, services.php
 │                                        holds the OCR service and line detector settings
 ├── database/
-│   ├── migrations/                      69 files that build the tables
+│   ├── migrations/                      73 files that build the tables (no seeders: the account
+│   │                                    is made at Set up CRMS)
 │   └── factories/                       made-up data for the tests
-├── docker/                              Docker images: app (PHP + Kraken), ocr (TrOCR),
-│                                        MySQL first-start script
+├── docker/                              Docker images: app (PHP-FPM + Kraken), nginx (web server,
+│                                        office-network HTTPS), ocr (TrOCR), mysql (encryption
+│                                        keyring, lock-down, encrypted backup and restore scripts)
 ├── docs/                                SYSTEM-OVERVIEW.md (this file), DEVELOPER-GUIDE.md,
-│                                        DOCKER-SETUP.md, TRAINING-DATA.md, System-Evaluation.pdf,
+│                                        DOCKER-SETUP.md, LAN-SETUP.md, TRAINING-DATA.md,
+│                                        System-Evaluation.pdf,
 │                                        and the plans behind recent work (SUPER-ADMIN-ONLY-PLAN.md,
 │                                        BATCH-IMPROVEMENT-PLAN.md, MULTI-PAGE-PDF-BATCH-NOTE.md,
 │                                        LAYOUT-FLOW-FIX-PLAN.md, ALIGN-GRID-TASKS.md)
@@ -472,25 +507,27 @@ crms-laravel-12/
 │   └── datasets/                        local test sets (not in git)
 ├── public/                              the web root: index.php, built CSS and JS, logo
 ├── resources/
-│   ├── views/                           36 Blade screens, by area (scan, records, ...)
-│   ├── js/                              29 JavaScript files
+│   ├── views/                           39 Blade screens, by area (scan, records, auth, ...)
+│   ├── js/                              31 JavaScript files
 │   ├── scss/, css/                      SNEAT theme and CRMS styles, dark mode
 │   └── fonts/                           icon font (Boxicons subset)
 ├── routes/
-│   ├── web.php                          every web address and the permission it needs
-│   └── console.php                      the hourly clean-up schedule
-├── storage/app/private/                 private files (not in git): scans/, pages/,
-│                                        documents/workspace/ (batch queue), records/,
+│   ├── web.php                          every web address
+│   └── console.php                      the schedule: hourly clean-up, nightly file encryption
+├── storage/app/private/                 private files (not in git): scans/ and records/
+│                                        (encrypted), pages/, documents/workspace/ (batch queue),
 │                                        template-samples/
 ├── tests/
-│   ├── Feature/                         34 PHP test classes
+│   ├── Feature/                         42 PHP test classes
 │   ├── Unit/                            1 PHP test class (register dates)
-│   ├── JavaScript/                      15 JavaScript test files
+│   ├── JavaScript/                      16 JavaScript test files
 │   └── Python/                          7 Python test files
-├── tools/                               test-all.ps1 (runs the suites), build helpers
+├── tools/                               test-all.ps1 (runs the suites), secure-lan.ps1 (office
+│                                        network on Windows), build helpers
 ├── OCR-REDESIGN-VERSIONS/               design mock-ups (not used by the app)
-├── docker-compose.yml                   the five Docker containers
+├── docker-compose.yml                   the Docker containers
 ├── docker-compose.gpu.yml               optional: NVIDIA card for the OCR service
+├── docker-compose.lan.yml               optional: open CRMS to the office network over HTTPS
 ├── docker-start.ps1 / .sh               build and start in Docker
 ├── serve.ps1                            starts the processes on Windows
 ├── server.php                           lets the browser cache the built files
@@ -531,9 +568,17 @@ Where each feature's code is, file by file, is listed in [section 12](#12-where-
   choose a new password. The code is used up. After **5 wrong codes** for a username the page waits an hour. A wrong
   username and a wrong code get the same answer, so the page does not reveal which username exists. When 2 codes or fewer are
   left, CRMS says to make a new set.
+- **Two-factor sign-in (required).** After a right password, CRMS asks for the **6-digit code** from the authenticator
+  app on the user's phone (a new code every 30 seconds; it works offline, so the computer's clock must be within about
+  a minute of the phone's). Nobody is signed in until the code is right, and the code page waits 5 minutes after the
+  password. Each code works once. After **5 wrong codes** it pauses for 15 minutes, and the page says how many tries
+  are left. A recovery code works instead of the app code when the phone is not at hand.
+- An account without an authenticator (just set up, or reset) is held on the **Set up the authenticator** page (a QR
+  code made on the computer, offline) until it has one.
 - New passwords need **at least 8 characters, with letters and numbers**, and must differ from the current one.
-- Sessions are stored in the database and last 120 minutes by default. Passwords are stored as bcrypt hashes.
-- Every sign-in, sign-out, recovery and failed recovery code is written to the audit log.
+- Sessions are stored in the database, **encrypted**, and last 240 minutes by default. Passwords are stored as bcrypt hashes.
+- Every sign-in, sign-out, failed sign-in, lockout, wrong authenticator code, recovery and failed recovery code is
+  written to the audit log (the password itself never is).
 
 ### 4.2 Dashboard
 
@@ -574,7 +619,8 @@ reads and writes it.)
   waiting, nothing new can be uploaded for that type until it is **Resumed** or **Discarded**. The waiting batch is shown
   with both buttons.
 - CRMS remembers the last type used, so the next visit opens straight to it, ready for the next page of the same book.
-- The screen shows whether the OCR service is online and which model is active.
+- The screen shows whether the OCR service is online and which model is active. **While no OCR model is active,
+  uploading is locked** ("Upload is locked: no OCR model is active"), with a link to the OCR Workspace.
 
 Files are not checked for copies (the duplicate file check was removed on 27 November 2026): a register page is
 protected from being saved twice by its book and page number instead (step 2).
@@ -609,8 +655,8 @@ outlines could be fixed first: stretch an outline, move its points, draw a new o
 **Save crop**.
 
 The button is now hidden. Its code is still in place (the job's `detect` mode, the line tools in Align, the routes),
-so it can be brought back, but users can no longer reach it. Outlines are fixed **after** reading instead, in Verify
-([4.6](#46-new-document-step-3-verify)).
+so it can be brought back, but users can no longer reach it. Outlines are fixed **after** reading instead, in Check &
+Save ([4.6](#46-new-document-step-3-check--save-checking-each-value)).
 
 ### 4.6 New Document, step 3: Check & Save (checking each value)
 
@@ -626,16 +672,17 @@ without them. The rest of this section describes the tools as they were in the s
 The page (**Original document**) and the list of values (**Digital text output**) sit side by side. A two-page spread
 shows both pages side by side, and clicking a value glides the page to its writing.
 
-- When the page is read, CRMS checks whether its values match a record already saved. If so, Verify asks
-  (**This document may already be saved**, with a link to that record) instead of refusing the scan; **Continue anyway**
-  goes on as usual.
+- When the page is read, CRMS checks whether its values match a record already saved. If so, it asks
+  (**Already saved?**, with a link to that record) instead of refusing the scan; **Continue anyway** goes on as usual.
 - Each value shows the **exact image the AI read**, the text it read, and its **confidence**.
 - Values below the confidence threshold (default **80%**) are flagged for a closer look.
 - Ledger rows are grouped as people (**Registry records**: Person 01, Person 02, and so on), each titled by the field
-  that holds the name. Certificates group fields by person too (child, mother, father, and so on). **Verify all** ticks
+  that holds the name. Certificates group fields by person too (child, mother, father, and so on). **Check all** checks
   every value at once.
 - Each value is checked against its layout settings: "This does not look like a date", "Expected one of: M, F". These hints never block a save, because registers hold odd values.
-- Lines that sit between two rows (`no_row`) or share a cell with another line (`shared_cell`) are marked **Needs review**.
+- Lines that lie outside every row of the grid (`no_row`) or share a cell with another line (`shared_cell`) are marked
+  **Needs review**; a field with no row is listed apart, as needing one. Since 28 November a line written across a
+  rule goes in the row that holds the middle of its writing, and every crop is cut to its cell as drawn in Align.
 - **Grid notes** at the top say when the grid may be wrong (for example, writing below the last row).
 - **Adjust outline** (Draw or Rectangle) redraws one line's outline; that line is re-cut and re-read.
 - **Delete crop** removes a wrong crop: **Draw again**, then **Save and re-read**. A deleted crop that is not drawn again
@@ -644,26 +691,26 @@ shows both pages side by side, and clicking a value glides the page to its writi
   own, and the user chooses which person and column it belongs to.
 - **Group fields** → **Group as person**: pick fields on the page or in the list and make them a new person.
 - A line can be moved to another person's row or another column.
-- The user **ticks** each value they have checked, and corrects any that are wrong.
+- The user **checks** each value (Space, or the Checked tick), and corrects any that are wrong.
 - **Re-align** (batch only) sends the whole document back to Align; it is read again once queued.
 
 The record is saved from the table
-([4.8](#48-review--export-step-4-and-editing-a-saved-record)).
+([4.8](#48-the-records-table-check--save-and-editing-a-saved-record)).
 
 **When a record is saved.** If a required field or a required register column is left out, CRMS lists what is missing
 and asks **Go back** or **Submit anyway**. The server repeats every check, so an edited form cannot skip it. Rows with
-nothing ticked are not saved. Then CRMS:
+nothing checked are not saved. Then CRMS:
 
-1. for Birth, Death and Marriage, checks every row of the step 4 table ("Row 06: reg_no is required.") and refuses a
+1. for Birth, Death and Marriage, checks every row of the table ("Row 06: reg_no is required.") and refuses a
    book and page that is already saved; it asks again inside the save, one save of a book type at a time, so two
    tabs saving the same page at the same moment cannot both get through,
 2. saves the original upload (each page of a spread keeps its own), creates the record as **Submitted** (locked), and
-   saves every ticked value with both what the AI read and what the person approved,
+   saves every checked value with both what the AI read and what the person approved,
 3. copies the page image (straightened, if it was) and every line image into the record's own folder, so the archive
-   keeps the very images the AI read,
-4. for Birth, Death and Marriage, writes each row of the step 4 table into the book's register table, linked to the
+   keeps the very images the AI read, and encrypts them and the scan on disk,
+4. for Birth, Death and Marriage, writes each row of the table into the book's register table, linked to the
    record,
-5. keeps the step 4 **Columns → fields** choices on the layout, so the next page starts the same way,
+5. keeps the **Columns → fields** choices on the layout, so the next page starts the same way,
 6. writes a `record.submitted` audit entry: book and page, number of fields, how many were corrected, the model used,
    any missing required fields the person accepted, and rows or columns added or removed in Align,
 7. deletes the page's working files (and a batch page's queued original).
@@ -690,7 +737,7 @@ are removed.
   top bar names the file and pages ("Pages 1–2 of 2 · register.pdf"). **Open full size** opens the original upload.
 - It marks values that were corrected during verification, notes under a value when it was last edited ("Edited 2
   days ago"), and lists every later save (**Edit history**: who, when and which values, with a link to the audit log).
-- **Edit in Review & Export** changes values (see [4.8](#48-review--export-step-4-and-editing-a-saved-record)).
+- **Edit in Review & Export** changes values (see [4.8](#48-the-records-table-check--save-and-editing-a-saved-record)).
 - **Download CSV** gives this document's checked values, edits included, **one row per person**, for import into the
   client's old system. For Birth, Death and Marriage the columns are the register's own; for other types they follow
   the layout's field names, page 1 then page 2, and fields that belong to no person (for example Page No.) repeat on
@@ -700,10 +747,11 @@ are removed.
 **Download all** and **Download ticked** (several records' tables as one CSV or Excel file) were taken off this page
 on 26 November 2026. The same download is still offered at the end of a batch ([4.9](#49-batch-file-upload)).
 
-### 4.8 Review & Export (step 4) and editing a saved record
+### 4.8 The records table (Check & Save) and editing a saved record
 
-**Step 4 of the scan screen.** After Verify, the document is shown as a **records table**: one row per person, with the
-scan beside it. The bar between them drags (double-click: 50/50).
+**Step 3 of the scan screen, Check & Save.** Right after reading, the document is shown as a **records table**: one row
+per person, with the scan beside it. The bar between them drags (double-click: 50/50). (Until 28 November this table
+was a separate step 4, **Review & Export**, after Verify. A saved record's edit page keeps that name.)
 
 **The register's own columns.** For Birth, Death and Marriage the table's columns are the register table's fields, in
 its fixed order. They are also the columns of every download.
@@ -740,14 +788,14 @@ Other document types (custom types) have no register table: their columns are th
   saved; Space or editing the cell checks it. A row with nothing checked or typed is not saved or downloaded.
 - A value typed into a cell where nothing was read becomes a new field of that person (`Column · row N`).
 - **Download**: the table as **CSV** or **Excel (.xlsx)**, made in the browser.
-- **Save record** saves the record (see "When a record is saved" in [4.6](#46-new-document-step-3-verify)). In a batch
+- **Save record** saves the record (see "When a record is saved" in [4.6](#46-new-document-step-3-check--save-checking-each-value)). In a batch
   it reads **Save & next**. **Back to Align** returns to step 2 (in a batch: **Re-align**).
 
 **A saved record.** On the record page, **Edit in Review & Export** opens the same table for that record, holding the
 register rows as they were saved.
 
 1. Change cells, or fill cells where nothing was read. Download CSV or Excel at any time.
-2. **Save changes** writes the changed values at once. The register rows go through the same checks as in step 4, and
+2. **Save changes** writes the changed values at once. The register rows go through the same checks as when the record was saved, and
    a book and page that another record has is refused. A save that changes nothing writes nothing.
 3. Each save is one audit entry, `record.edited`, with every old and new value (fields and register rows). The record
    page shows it in its **Edit history**, and the dashboard counts it under **Edits after saving**.
@@ -758,8 +806,8 @@ Until 15 November 2026 a saved record was changed with **Correct record** (store
 
 ### 4.9 Batch File Upload
 
-For a pile of files, a folder, or every page of a book. Each record still goes through Verify and Review & Export one
-at a time, exactly as a single record does.
+For a pile of files, a folder, or every page of a book. Each record still goes through Check & Save one at a time,
+exactly as a single record does.
 
 1. **Queue.** Choose **Batch File Upload** in step 1 and drop files or a folder. **Add files** adds more later. Each
    page is one record, or each pair of pages (1–2, 3–4) when the layout has a page 2.
@@ -780,7 +828,7 @@ at a time, exactly as a single record does.
 
 The batch is kept on the server while it is worked on (`scan_batches`, `scan_batch_pages`, `scan_batch_drafts`). After a
 reload or a crash, opening the workspace offers **Resume**, which opens the page and step it was left on ("left on
-Review & Export"); the files of pages not queued yet are picked again and matched by their fingerprint (SHA-256).
+Check & Save"); the files of pages not queued yet are picked again and matched by their fingerprint (SHA-256).
 **Cancel** asks **Keep for later** or **Discard batch**, and leaving a single scan asks the same (**Keep for later**
 turns it into a batch). Each change carries the batch's version, so an older copy in another tab is refused. An open
 batch is kept for 7 days (`CRMS_SCAN_BATCH_KEEP_DAYS`); discarded and expired batches are removed with their files by
@@ -794,20 +842,29 @@ What earlier documents, diagrams or the manuscript may still show, but CRMS no l
 | :--- | :--- | :--- |
 | Staff and Admin roles, **User Accounts** page, account deactivation, demo logins | 11 Nov | One account ([2](#2-who-uses-it)). The old accounts' records moved to the Super Admin. |
 | **Test on sample** in the Template Builder | 11 Nov | Publish checks and the sample page |
-| **Correct record** and the **Corrections** page (change requests and approval) | 15 Nov | Review & Export on a saved record ([4.8](#48-review--export-step-4-and-editing-a-saved-record)) |
+| **Correct record** and the **Corrections** page (change requests and approval) | 15 Nov | Review & Export on a saved record ([4.8](#48-the-records-table-check--save-and-editing-a-saved-record)) |
 | **Reports** page and its CSV of record summaries | 22 Nov | The record's Download CSV and Download one book ([4.7](#47-saved-records)) |
-| **Smoke test scan** (Detect fields and ink) | 25 Nov (hidden) | Outline fixes in Verify ([4.5](#45-smoke-test-scan-detect-hidden)) |
+| **Smoke test scan** (Detect fields and ink) | 25 Nov (hidden) | Outline fixes in Check & Save ([4.5](#45-smoke-test-scan-detect-hidden)) |
 | Download all and Download ticked on Saved Records | 26 Nov | Download one book; Download all at the end of a batch |
 | Add column in Review & Export | 26 Nov | Columns are added in Align or the Template Builder |
 | Duplicate file check (an Account Settings switch) and the ✓ on pages of a file already saved | 27 Nov | The Book No. and Page No. check ([4.4](#44-new-document-step-2-align)) |
+| The seeded account `superadmin@admin.com` with a published first password | 27 Nov | **Set up CRMS** on the first visit ([2.3](#23-the-account-at-installation)) |
+| The separate **Verify** step, and Review & Export as step 4 | 28 Nov | One step, **Check & Save** ([4.6](#46-new-document-step-3-check--save-checking-each-value)) |
+| Signing in with an email address; the email field of the account | 28 Nov | A username |
+| The last role and every permission check (Laravel gates) | 28 Nov | Signing in, with two factors, is the only door |
 
 The audit log keeps the old entries of all of them (for example `report.generated`, `change_request.approved`).
 
 ### 4.11 Audit Log
 
 - Every entry: when, who (the name at that time; entries from before 11 November 2026 keep their Staff and Admin names), what action, a description, the values before and after, IP address and browser.
-- Filter by action and date range, and search the text. 25 entries per page.
-- **Append-only**: there is no screen or route to edit or delete an entry, and the code throws an error if anything tries.
+- Each entry is shown with a plain event name ("Account created", "Scan batch discarded") and what it was about.
+- Since 28 November it also logs **failed sign-ins** (without the password), **lockouts** after 5 wrong tries, wrong
+  authenticator codes, **records opened** (`record.viewed`) and discarded batches.
+- Filter by action and date range, and search the text. 10 entries per page.
+- **Append-only**: there is no screen or route to edit or delete an entry, and the code throws an error if anything
+  tries. In MySQL, two database triggers refuse any change or delete too, so not even direct database access by the
+  app can rewrite the trail.
 - Passwords and tokens are replaced by `[redacted]` before an entry is saved.
 - [Appendix B](#appendix-b-audit-log-actions) lists every action.
 
@@ -843,8 +900,12 @@ built-in types have a register table.
   page is still read by one height per row line.
 - **Column presets** (27 Nov): **Preset → Columns from… → Apply** gives the page being edited another layout's columns
   (names, boxes and settings) and row lines in one step.
-- **Needed columns** (27 Nov): for Birth, Death and Marriage, lists the register fields that no column fills yet, and
-  ticks each one when a column fills it.
+- **Needed columns** (27 Nov): for Birth, Death and Marriage, lists the register fields that no column fills yet, in
+  the order the columns run across the printed page, and ticks each one when a column fills it. In the marriage book
+  a husband-and-wife pair is one needed column (the wife is written under the husband).
+- **A register column picks its field from a list** (28 Nov): no typing, so no typos. **Other…** gives a column a name
+  of its own that fills no register field. A field already taken by another column, on either page, is not offered
+  again (29 Nov).
 - Fields drawn over a missed row can be merged into columns; a column can be turned back into a field (**Make selected
   fields**). Selected fields can be tilted.
 - **Grid checks**: row lines outside the columns or on top of each other stop the save; a field covering ledger cells is reported.
@@ -877,7 +938,8 @@ Installed now: `trocr-finetuned-final` (active, scored on real ledger lines), an
 synthetic test set: `100k-finetuned-dataset-model`, `TrOcr-50k-broken` and `TrOcr-base-version-handwritten`
 (Microsoft's base model).
 
-A fresh installation has **no model**, and CRMS never downloads one by itself. Scanning then says "No OCR model is installed" until one is added.
+A fresh installation has **no model**, and CRMS never downloads one by itself. Until a model is active, the upload
+on New Document is locked and points here.
 
 The confidence threshold has **no screen**: it is set by `CRMS_CONFIDENCE_THRESHOLD` in `.env` (default 80). (The old
 setting that let Staff choose a model was removed with the Staff role.)
@@ -890,15 +952,20 @@ Opened from the initials badge at the top right.
   both (`php artisan crms:unlock-details` on the CRMS computer allows one more change). The username must be unused, and
   the change is in the audit log as `user.updated`.
 - **Change password**: needs the current password.
-- **Recovery codes**: with the current password, makes **10 new one-time codes** (10 letters and digits each) for Forgot password?. They are
-  shown once, to write down; the old ones stop working. Only a keyed hash of each code is stored.
+- **Two-factor sign-in**: shows that the authenticator app is set up. **Set up on a new phone** (with the current
+  password) forgets the old one and opens the setup page with a new QR code (`user.two_factor_reset`).
+- **Recovery codes**: with the current password, makes **10 new one-time codes** (10 letters and digits each) for
+  Forgot password? and for the code step of signing in. They are shown once, to write down; the old ones stop working.
+  Only a keyed hash of each code is stored. A warning shows when no codes are left.
 
 ### 4.15 Background jobs and command-line tools
 
 | Command | What it does | When |
 | :--- | :--- | :--- |
 | `documents:prune-pages` | Deletes pages nobody saved, once untouched for 24 hours, and batches discarded or left open more than 7 days, with their files | Every hour, by the scheduler |
-| `crms:reset-password` | Gives the account a temporary password, printed once | By hand, when the password is forgotten |
+| `crms:encrypt-files` | Encrypts any saved scan, page image or line crop still plain on disk | Every night at 02:30, by the scheduler |
+| `crms:setup-token` | Shows the one-time token the Set up CRMS page asks for in Docker | By hand, once, at installation |
+| `crms:reset-password` | Gives the account a temporary password, printed once, and removes its authenticator (set up again at the next sign-in) | By hand, when the password is forgotten |
 | `crms:unlock-details` | Lets the account change its name and username once more | By hand |
 | `crms:normalize-dates` | Rewrites the register tables' dates as YYYY-MM-DD where they can be worked out (`--dry-run` only shows what would change) | By hand, once after upgrading |
 | `crms:export-training` | Exports verified line images and their corrected text as a TrOCR training CSV | By hand |
@@ -936,18 +1003,21 @@ Opened from the initials badge at the top right.
  8 the screen asks for
    progress and shows <---  lines and readings
    the readings
- 9 checks, corrects,
-   ticks every value,
-   then reviews the
-   register table (step 4;
-   CSV / Excel download)
+ 9 Check & Save: checks
+   and corrects every
+   value in the register
+   table beside the scan
+   (CSV / Excel download)
 10 Save record    --->  checks again, creates the
                         record, copies the page and
-                        line images, writes one
-                        register row per person,
-                        locks it, writes the audit
-                        entry, deletes the working page
+                        line images and encrypts
+                        them, writes one register
+                        row per person, locks it,
+                        writes the audit entry,
+                        deletes the working page
 ```
+
+Before step 1, the user has signed in: username and password, then the 6-digit code from the authenticator app.
 
 ### 5.2 Page states
 
@@ -995,10 +1065,21 @@ Every run, finished, failed or cancelled, adds a row to `page_runs` (who, mode, 
 Before 15 November 2026 this was **Correct record**, stored as change requests; those tables were dropped, and
 their audit entries (`change_request.*`, `record.corrected`) are kept.
 
-### 5.5 Forgotten password
+### 5.5 Signing in, and a forgotten password
 
 ```
- WAY 1: a recovery code (sign-in page)
+ SIGNING IN
+
+ Super Admin                       CRMS
+ -----------                       ----
+ username + password          --> right? keeps "who" for 5 minutes, signs in nobody yet
+                                   (5 wrong tries: a short wait; audit entries
+                                   auth.login_failed, auth.locked_out)
+ 6-digit code from the app    --> right and not used before? signed in (auth.login)
+ (or a recovery code)              (5 wrong codes: 15-minute pause; auth.two_factor_failed)
+                                   no authenticator yet? the setup page first (QR code)
+
+ FORGOTTEN PASSWORD, WAY 1: a recovery code (sign-in page)
 
  Super Admin                       CRMS
  -----------                       ----
@@ -1009,14 +1090,16 @@ their audit entries (`change_request.*`, `record.corrected`) are kept.
  10 minutes)                  --> saves it, crosses the code off, audit entry
                                    user.password_recovered; "N codes left"
 
- WAY 2: the command line (on the CRMS computer)
+ FORGOTTEN PASSWORD, WAY 2: the command line (on the CRMS computer)
 
  php artisan crms:reset-password   gives the account a random 12-character
                                    temporary password, "must change password"
-                                   on, audit entry user.password_reset
+                                   on, removes the authenticator, audit entry
+                                   user.password_reset
  sees the password once   <----    prints it (never stored in plain text)
  signs in with it          --->    blocks every page but "change password"
- chooses a new one         --->    saves it, audit entry user.password_changed
+ chooses a new one         --->    saves it, audit entry user.password_changed;
+                                   then the authenticator is set up again
 ```
 
 ### 5.6 A layout's life
@@ -1049,7 +1132,7 @@ their audit entries (`change_request.*`, `record.corrected`) are kept.
  Batch File Upload: drop files / a folder
    > each page: Align (Snap to table by hand), Book No. + Page No., Save & Queue Document
    > Scan all: every queued page is read
-   > each record: Verify > Review & Export > Save & next (Done, not saved yet)
+   > each record: Check & Save > Save & next (Done, not saved yet)
    > Save & finish batch: every Done record is saved, one after another
    > Batch complete: summary, Download all
  Kept on the server all along: Resume after a reload or crash (opens where it was left);
@@ -1058,19 +1141,26 @@ their audit entries (`change_request.*`, `record.corrected`) are kept.
 
 ### 5.9 Where files are kept and when they are deleted
 
-All files are under `storage/app/private/` (outside the public web folder) and are served only through pages that check permission.
+All files are under `storage/app/private/` (outside the public web folder) and are served only to the signed-in account.
 
 | What | Where | Created | Deleted |
 | :--- | :--- | :--- | :--- |
 | Page being worked on | `pages/{id}/`: `page.png`, `page.input.png`, `geometry.json`, `lines.json`, `detector.json`, `crops/` | When Scan with OCR starts | On save (after copying), on cancel (at once), or after 24 hours untouched (7 days in an open batch) |
 | Batch page's original file, queued | `documents/workspace/<batch>/` | When the page is queued | When its record is saved, or with its batch |
-| Original upload | `scans/` (one per page of a spread) | On save | Never (records cannot be deleted) |
-| Page as read, and line images | `records/{id}/page.png` (`page-2.png` for page 2), `records/{id}/crops/` | On save | Never |
+| Original upload | `scans/` (one per page of a spread), **encrypted** | On save | Never (records cannot be deleted) |
+| Page as read, and line images | `records/{id}/page.png` (`page-2.png` for page 2), `records/{id}/crops/`, **encrypted** | On save | Never |
+| Setup token (Docker) | `setup-token` | When first asked for | Once the account exists |
 | Layout sample | `template-samples/` | On upload | When replaced or deleted |
 | Training export | `training-exports/<time>/`, or `ml/datasets/<name>/` | By the command | By hand |
 | AI models | `ml/models/<name>/` (about 1.3 GB each, not in git) | Add model, or copied by hand | Delete in the OCR Workspace |
 
-In Docker the same files live in `docker-data/storage/` in the project folder, and the database in a Docker volume.
+The encrypted files (AES-256-GCM in 1 MB chunks, each file with its own key made from `APP_KEY` and a random salt)
+are decrypted only on the way to the browser; a changed or cut-short file is refused, never shown. The working files of
+a page in progress stay plain, because Kraken and TrOCR read them, and they are deleted once the record is saved.
+**Losing `APP_KEY` loses the saved files**: keep a copy of `.env` with the backups.
+
+In Docker the same files live in `docker-data/storage/` in the project folder, and the database in a Docker volume
+(every table encrypted, its key in a volume of its own).
 
 ---
 
@@ -1112,7 +1202,7 @@ In Docker the same files live in `docker-data/storage/` in the project folder, a
 
 | Table | Holds | Important columns |
 | :--- | :--- | :--- |
-| `users` | The account | `name`, `username` (signs in with it; lower case, unique; there is no email column), `password` (bcrypt hash), `must_change_password`, `password_changed_at`, `recovery_codes` (keyed hashes of the unused codes), `recovery_codes_generated_at`, `details_locked_at`, `last_login_at` |
+| `users` | The account | `name`, `username` (signs in with it; lower case, unique; there is no email column), `password` (bcrypt hash), `must_change_password`, `password_changed_at`, `recovery_codes` (keyed hashes of the unused codes), `recovery_codes_generated_at`, `two_factor_secret` (the authenticator key, encrypted), `two_factor_confirmed_at`, `two_factor_last_step` (so a code works once), `details_locked_at`, `last_login_at` |
 | `document_types` | Kinds of document | `key`, `name`, `short_name`, `icon`, `is_system` (built-in), `archived_at` |
 | `document_templates` | Layouts and their duplicates | `name`, `document_type_id`, `page_ratio`, `columns` (ledger column markers, JSON), `ruled_ys` (row line positions), `ruled_tilts`, `ruled_spans`, `ruled_bends`, `field_map` (Columns → fields), `grouping_mode`, `sample_*`, `is_active` (published), `published_at`, `archived_at`, `revision`, `parent_id`, `page_two_template_id`, `is_page_two` |
 | `document_template_fields` | The rectangle fields of a layout | `name`, `x`, `y`, `width`, `height`, `angle`, `person_group`, `role` (name or entry number), `value_type`, `options`, `hint`, `is_required` |
@@ -1127,8 +1217,8 @@ In Docker the same files live in `docker-data/storage/` in the project folder, a
 | `page_runs` | One scan run, for the dashboard | `user_id`, `mode`, `outcome`, `duration_ms`, `read_ms`, `lines`, `ocr_model_key`, `error` |
 | `scan_batches` | A batch being worked on | `user_id`, `doc_type`, `document_template_id`, `page_two_template_id`, `batch_key`, `status` (`open`, `done`, `abandoned`), `version`, `tab`, `seen_at` |
 | `scan_batch_pages` | One page of a batch | `scan_batch_id`, `client_key`, `position`, `source_name`, `source_hash`, `page_no`, `page_total`, `record_key`, `status`, `document_page_id`, `workspace_scan_path`, `alignment`, `flags`, `error`, `record_id` |
-| `scan_batch_drafts` | What was typed and ticked for a record of a batch, before it is saved | `scan_batch_id`, `record_key`, `draft` (JSON) |
-| `audit_logs` | The audit trail | `user_id`, `actor_name`, `actor_role` (entries before 29 Nov only), `action`, `auditable_type`, `auditable_id`, `description`, `old_values`, `new_values`, `ip_address`, `user_agent`, `created_at` |
+| `scan_batch_drafts` | What was typed and checked for a record of a batch, before it is saved | `scan_batch_id`, `record_key`, `draft` (JSON) |
+| `audit_logs` | The audit trail (append-only; in MySQL two triggers refuse UPDATE and DELETE) | `user_id`, `actor_name`, `actor_role` (entries before 29 Nov only), `action`, `auditable_type`, `auditable_id`, `description`, `old_values`, `new_values`, `ip_address`, `user_agent`, `created_at` |
 | `ocr_models` | AI models CRMS knows | `key` (folder name), `label`, `color_slot`, `is_active`, `cer`, `wer`, `exact_match`, `evaluation_*` (dataset, split, sample count, hashes), `disk_deleted_at` |
 | `ocr_settings` | Scanning settings (one row) | `confidence_review_threshold` |
 
@@ -1139,7 +1229,7 @@ Laravel's own tables: `sessions`, `cache`, `cache_locks`, `jobs` (the queue), `j
 - **One record is one page, or one two-page spread.** A ledger page with 20 people is one record with up to 450 values per page, grouped by `person_group` (Person 01, 02, ...). Search finds the page, and the record page shows each person.
 - **Each person is also one register row.** For Birth, Death and Marriage, every person on a saved page is one row of
   the book's register table, with typed columns, linked to the record by `civil_record_id`. The register rows are what
-  the record's CSV and **Download one book** give. Review & Export keeps the two in step: a register cell that came
+  the record's CSV and **Download one book** give. The records table keeps the two in step: a register cell that came
   from the scan changes its field too.
 - **A register page is saved once.** A book and page that already has register rows is refused, by the save and by
   edits. A register number may repeat on a page, because the books themselves have repeats: the database's unique key
@@ -1154,7 +1244,9 @@ Laravel's own tables: `sessions`, `cache`, `cache_locks`, `jobs` (the queue), `j
 - **The audit log copies the person's name and role** at the time, so history stays readable even if the account changes later.
 - **Times are stored in UTC** and shown in Philippine time.
 - **The document type is stored twice** (`document_type_id` and an older `doc_type` column). See [11.3](#113-risks-and-gaps-found-in-this-review).
-- The database structure is built by **69 migration files** in `database/migrations/`.
+- **There is no `roles` table any more** (dropped on 29 November with `users.role_id`), and no seeders: a fresh
+  database is empty until Set up CRMS makes the account.
+- The database structure is built by **73 migration files** in `database/migrations/`.
 
 ---
 
@@ -1184,8 +1276,8 @@ For each page:
 | 6. Give every stroke to one line | A pen stroke that enters a line's core band belongs to that line, even if its capital or tail reaches into the next row. Other lines' strokes, and marks running across the whole page, are cut out of the outline. |
 | 7. Fill gaps | A cell with ink but no detected line (a single letter, an entry number) gets a line built from that ink. |
 | 8. Free text | If a column's writing does not follow the rows at all (a list of diseases under a ledger layout), that column is read as free text, line by line. |
-| 9. Cut each line | Each line is cut along its polygon, other ink is masked out, and the background is filled with the paper's own tone with an 8-pixel margin. On two real register pages (440 cells) this read at 2.0% character error rate, against 3.1% with a white fill. |
-| 10. Report | Flags (`no_row`, `shared_cell`) and grid notes (for example "written lines below the last row") are saved for the Verify step. |
+| 9. Cut each line | Each line is cut along its polygon, other ink is masked out, and the background is filled with the paper's own tone with an 8-pixel margin. On two real register pages (440 cells) this read at 2.0% character error rate, against 3.1% with a white fill. Since 28 November every table line is also cut to its cell **as drawn in Align** (before snapping to the printed rules): a capital or tail crossing a drawn line is cut there, and a neighbour's stroke reaching in is left out. |
+| 10. Report | Flags (`no_row`, `shared_cell`) and grid notes (for example "written lines below the last row") are saved for Check & Save. |
 
 What Kraken found is saved beside the page under a fingerprint of the image, so outlining the page again after markers move reuses it (register page: 48.5 s → 4.8 s).
 
@@ -1376,8 +1468,12 @@ Measured during development (not a formal benchmark):
 
 ### 8.1 Privacy
 
-- **No internet, no cloud while it runs.** Every part runs on one computer. The website, the OCR service and the line finder service listen on `127.0.0.1` only, so other computers on the network cannot open CRMS. The AI model is never downloaded by itself.
+- **No internet, no cloud while it runs.** Every part runs on one computer. The website, the OCR service and the line finder service listen on `127.0.0.1` only, so other computers on the network cannot open CRMS unless the office-network option is set up ([8.2](#82-sign-in-and-permissions)). The AI model is never downloaded by itself.
 - **Files are private.** Scans and line images are stored outside the public web folder and are only served to the signed-in account, with "no-sniff" headers.
+- **Files are encrypted at rest.** A saved record's scan, page images and line crops are encrypted on disk
+  (AES-256-GCM, [5.9](#59-where-files-are-kept-and-when-they-are-deleted)); a copy of the storage folder shows
+  nothing without `APP_KEY`. Sessions are encrypted too. In Docker, every database table, its logs and every backup
+  are encrypted as well.
 - **Unfinished work is deleted.** A cancelled page is deleted at once. A page nobody saves is deleted after 24 hours by the hourly clean-up, and a batch left open after 7 days.
 - **Training data.** The training export writes only to this computer, and the code warns that it must not be
   uploaded. The model in use was trained in two stages ([7.5](#75-training-the-model)): stage 2, on the real ledger
@@ -1389,10 +1485,23 @@ Measured during development (not a formal benchmark):
 
 ### 8.2 Sign-in and permissions
 
-- No public sign-up; the one account is created at installation.
+- No public sign-up and no default account: the one account is made at **Set up CRMS**, which opens only on the CRMS
+  computer itself (or, in Docker, with a one-time setup token that only that computer can show), so another PC cannot
+  claim it first.
+- **Two factors**: the password, then a 6-digit authenticator code (TOTP, RFC 6238; the shared key is stored
+  encrypted; each code works once; 5 wrong codes pause it for 15 minutes). Required: an account without an
+  authenticator can open nothing but its setup page.
 - Passwords stored as bcrypt hashes; temporary passwords shown once, never stored in plain text, never logged.
-- Sign-in limited to 5 attempts per username and computer; the session is renewed at sign-in.
-- Forced password change at the first sign-in and after a temporary password, on every page (a new page cannot forget it).
+- Sign-in limited to 5 attempts per username and computer; the session is renewed at sign-in, and stored encrypted.
+- Forced password change after a temporary password, on every page (a new page cannot forget it).
+- **Browser security headers** on every answer: a Content-Security-Policy (a script runs only if it comes from CRMS or
+  carries the page's one-time nonce, so a script slipped into a value or a file name never runs, and a page can talk
+  to no other site but the OCR service for model uploads), no framing by other sites, no-sniff, same-origin referrer,
+  and no camera, microphone or location. A request with an unknown host name is refused (`CRMS_TRUSTED_HOSTS`).
+- **Office network (optional).** Docker: `docker-compose.lan.yml` serves CRMS over **HTTPS only** on the computer's
+  office address, with secure-only cookies. Windows: `tools/secure-lan.ps1` ([LAN-SETUP.md](LAN-SETUP.md)) lets only
+  the listed office PCs reach the web ports through the firewall, binds MySQL to the computer itself, and sets up
+  HTTPS with an office certificate.
 - **Recovery codes**: 10 one-time codes of 10 characters (about 50 bits each; old 6-digit sets work until replaced); only a keyed hash of each (HMAC-SHA256 with the app's secret key) is
   stored; at most 5 wrong codes per username an hour; a wrong username and a wrong code get the same answer; a wrong code
   for the account's own username is logged (`user.recovery_failed`).
@@ -1407,7 +1516,14 @@ Measured during development (not a formal benchmark):
 - Every such save writes **one `record.edited` audit entry** with each old and new value, so no value is lost.
 - **A register page is saved once**: a book and page with register rows is refused on a new save and on an edit,
   checked again inside the save with the book type locked, so two tabs cannot both save the same page.
-- The **audit log is append-only**: the code refuses to update or delete an entry, and passwords and tokens are redacted.
+- The **audit log is append-only**: the code refuses to update or delete an entry, and in MySQL two database triggers
+  refuse it too; passwords and tokens are redacted.
+- **In Docker the app cannot change the database's structure**: it signs in as `crms_app`, which may only read and
+  write rows. Only the one-off `migrate` container uses the owner account, and the root password lives in a secret
+  file, not in `.env`.
+- **Encrypted backups (Docker)**: `docker compose exec mysql crms-backup` writes the whole database compressed and
+  encrypted (AES-256, a passphrase kept in `docker-data/secrets`), with a fingerprint file to spot damage;
+  `crms-restore` puts one back.
 - A save is done in **one database transaction**: if anything fails, nothing is half-saved and the copied files are removed.
 - Every record keeps the exact layout and the exact images the AI read.
 
@@ -1415,7 +1531,8 @@ Measured during development (not a formal benchmark):
 
 - Every call to the OCR service and the line finder service carries the shared secret `X-CRMS-Service-Key`, compared in constant time. Without it they answer 401. Only `/health` (is it up?) is open.
 - Model uploads from the browser need a **signed ticket** (HMAC-SHA256 over the model name, user, expiry time and a random value), valid 15 minutes by default and at most 1 hour.
-- Uploaded ZIPs are checked: at most 500 files and 12 GB unpacked (against "zip bombs"), only expected file types, and no file may land outside the models folder.
+- Uploaded ZIPs are checked: at most 500 files and 12 GB unpacked (against "zip bombs"), only expected file types, and no file may land outside the models folder. Weights must be `model.safetensors`: `pytorch_model.bin` is refused, because loading it can run code.
+- The OCR service publishes no API documentation pages (`/docs`, `/openapi.json`), which would list its endpoints to anyone who can reach the port.
 
 ### 8.5 Checking what comes in
 
@@ -1434,16 +1551,17 @@ Measured during development (not a formal benchmark):
 | :--- | :--- | :--- |
 | Real data in a training set used on Kaggle | Stage 1's set was made from real words, names and paper, and holds 3,835 recombined pieces of real handwriting ([8.1](#81-privacy)) | Confirm; if so, delete the Kaggle dataset and say so in the manuscript; later, retrain stage 1 on public names and plain paper only |
 | PHP 8.2.12 (XAMPP) | A security review on 25 Oct 2026 found it affected by a published critical PHP vulnerability fixed in PHP 8.2.35; PHP 8.2 security support ends 31 Dec 2026 | Update PHP (Docker: rebuild the image) |
-| MySQL 9.3 on Windows | Out of support; the Windows MySQL also accepts network connections, though only `root@localhost` exists | Bind MySQL to 127.0.0.1; move to 9.7 (Docker already uses it) |
-| No encryption at rest | The database and scan files are plain on disk | Turn on disk encryption (BitLocker on Windows, FileVault on Mac) |
-| Audit log protected by the application only | Someone with direct database access could still change rows; there is no hash chain | Restrict database access; optionally chain entry hashes |
+| MySQL 9.3 on Windows | Out of support; the Windows MySQL also accepts network connections, and its `root` has no password | Bind MySQL to 127.0.0.1 (`tools/secure-lan.ps1` does) and give `root` a password; move to 9.7 (Docker already uses it) |
+| The Windows database is not encrypted | Saved files are encrypted, but the database rows (names, dates) are plain on disk outside Docker | Turn on disk encryption (BitLocker), or run CRMS in Docker, whose tables are encrypted |
+| `APP_KEY` is the key to everything | Losing it loses every saved scan, image and crop, the authenticator key and the recovery codes; anyone who has it and a copy of the files can read them | Keep a copy of `.env` apart from the backups (a password manager, a sealed note), never beside them |
+| The audit log can still be changed by a database administrator | Triggers stop the app and its account, but an administrator can drop them; there is no hash chain | Keep the administrator password apart; optionally chain entry hashes |
 | A saved record's values are edited directly, with no second person approving | With one account there is no separation of duties; a wrong edit is caught only by reading the audit log | Review `record.edited` entries regularly (the dashboard's **Edits after saving** links to them) |
-| Recovery codes depend on the app's secret key | Changing `APP_KEY` makes every code useless | Make a new set of codes after any key change |
-| Backups are manual | A disk failure could lose records | Schedule the backup in [DOCKER-SETUP.md](DOCKER-SETUP.md#backup-and-restore) (database dump plus the `docker-data` folder) |
-| `php artisan serve` is a development web server | Fine for one local computer, not for a shared office server | Use Nginx or Apache with PHP-FPM if CRMS is ever shared on a network |
+| Backups are not automatic | The Docker backup is one command, but nothing runs it by itself; outside Docker there is no backup script | Schedule `crms-backup` (Windows Task Scheduler), and keep its passphrase apart ([DOCKER-SETUP.md](DOCKER-SETUP.md#backup-and-restore)) |
+| `php artisan serve` is a development web server | Fine for one local computer, not for a shared office server | Use Docker (Nginx with PHP-FPM) or Apache with HTTPS ([LAN-SETUP.md](LAN-SETUP.md)) if CRMS is shared on the office network |
 
-(The 3 November edition listed "the seeded Super Admin password is not forced to change". That is fixed: the first
-sign-in now asks for a new password.)
+Closed since 3 November: the published default password (there is no seeded account now), "no encryption at rest"
+(saved files, sessions, and in Docker the database and backups, are encrypted), and "audit log protected by the
+application only" (database triggers).
 
 ---
 
@@ -1451,23 +1569,24 @@ sign-in now asks for a new password.)
 
 ### 9.1 Automated tests
 
-All four suites were run on **27 November 2026** for this document, on branch `gono-latest-v1` with the fixes of this
-review (the code committed as `40d36db`):
+All four suites were run on **29 November 2026** for this document, on branch `editing-core` at `2a8ae4a`:
 
 | Suite | What it tests | Tests | Passed | Failed | Skipped | Time |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: |
-| PHP (PHPUnit), 34 feature + 1 unit test classes | Website: permissions, sign-in and recovery, scanning and saving, register rows, batches, records, layouts, OCR client | 436 | 436 | 0 | 0 | 79 s |
-| JavaScript (Node test runner), 15 files | Screen logic: markers, ledger grid, row lines, line geometry, value and date checks, records table, batches, undo | 194 | 194 | 0 | 0 | 1 s |
-| Python, line detection (Kraken environment), 3 files | Line finding on synthetic pages and many ledger layouts; the line finder service | 123 | 122 | 0 | 1 (Linux only) | 60 s |
-| Python, OCR service, 4 files | Service key, batched reading, GPU fallback, report checks, no model installed | 30 | 29 | 0 | 1 | 8 s |
-| **Total** | | **783** | **781** | **0** | **2** | |
+| PHP (PHPUnit), 42 feature + 1 unit test classes | Website: setup, sign-in with two factors, recovery, security headers, file encryption, the audit log's database lock, scanning and saving, register rows, batches, records, layouts, OCR client | 496 | 496 | 0 | 0 | 70 s |
+| JavaScript (Node test runner), 16 files | Screen logic: markers, ledger grid, row lines, line geometry, value and date checks, the records table (checking cells), batches, code spacing, undo | 208 | 208 | 0 | 0 | 1 s |
+| Python, line detection (Kraken environment), 3 files | Line finding on synthetic pages and many ledger layouts; crops cut to the drawn cells; the line finder service | 123 | 121 | **1** | 1 (Linux only) | 60 s |
+| Python, OCR service, 4 files | Service key, batched reading, GPU fallback, report checks, no model installed | 30 | 29 | 0 | 1 | 7 s |
+| **Total** | | **857** | **854** | **1** | **2** | |
 
-**Fixed in this review.** One line-detection test (*rows guessed down to a footer line stop at the table*) failed
-before the fixes: its first check expected the row finder to guess rows on its drawing, which it no longer does since
-the faint-rows fix of 13 November (commit `152cbac`). The behaviour it is about, the rows stopping at the table, still
-held, so the test now checks that directly. Two new PHP tests check that a book and page saved by another tab during
-a save, or during an edit, is still refused; both fail without the fix. `tools/test-all.ps1` now runs all 7 Python
-test files.
+**The failing test** is `test_line_markers.py`: *a line straddling two rows is flagged no_row*. Michael's change of
+28 November (commit `372836b`) now puts a line written across a rule in the row that holds the middle of its writing,
+instead of flagging it, on purpose; the test still expects the old flag. It passes with the line detector of the commit
+before (`449967a`) and fails from `372836b` on. So the test is out of date, not the system: it should check the new
+placement instead.
+
+On 27 November (commit `40d36db`) an earlier out-of-date test was fixed, two tests were added for two tabs saving the
+same book and page, and `tools/test-all.ps1` was set to run all 7 Python test files.
 
 **The skipped tests**: one needs Linux (stopping helper processes), and one checks a fast image-resizing path that this
 version of Transformers does not take (it uses the standard processor instead, as it should).
@@ -1479,12 +1598,14 @@ All 5 failures of 3 November are gone too (their tests were updated or removed).
 | Area | Example tests |
 | :--- | :--- |
 | The one account, no permissions | `CapabilityMatrixTest` (every page, and removed pages give Not Found), `SingleAccountTest`, `AuthenticationTest`, `DetailsLockTest` (name and username once) |
+| Setup and two-factor sign-in | `FirstRunSetupTest` (only while no account exists, only on the CRMS computer or with the token), `TwoFactorTest` (required, codes once, tries left, recovery code instead, reset) |
 | Forgot password | `PasswordRecoveryTest`: codes work once, wrong codes limited, same answer for a wrong username |
+| Security | `SecurityHeadersTest`, `ContentSecurityPolicyTest`, `FileVaultTest` (encrypted on disk, decrypted on the way out, a changed file refused), `AuditLogDatabaseLockTest` (the triggers), `AuditEventsTest` (failed sign-ins, lockouts, records opened), `NoOcrModelUploadLockTest` |
 | Scanning and saving | `DocumentUploadWorkflowTest`, `LineOutlinePipelineTest`, `TwoPageRecordTest`, `MultiPageSourceTest`: page job, outlines, line fixes, missing required fields, spreads, pages of one PDF |
 | Register tables | `RegistryRowsTest` (rows checked and saved, a book and page saved once, even from two tabs, Columns → fields kept), `SavedRegisterEditTest`, `DocumentReferenceTest` (the book and page check); `RegisterDatesTest` (dates to YYYY-MM-DD, repaired dates) |
 | Batches | `ScanBatchTest`: kept on the server, versions, resume where it was left, release; `scan-source.test.js`: fingerprints, pages, page pairs, batch states |
 | Records and downloads | `RecordArchiveFilterTest`, `RecordsArchiveListTest`, `RecordDetailPresentationTest`, `RecordPersonNameTest`, `RecordCsvExportTest`, `RecordsExportTest` |
-| Review & Export | `RecordReviewTest`: only changed values saved, old and new logged, added cells, other records' fields refused; `review-table.test.js`: rows per person, register columns, CSV and Excel, keys, a batch as one table |
+| The records table | `RecordReviewTest`: only changed values saved, old and new logged, added cells, other records' fields refused; `review-table.test.js`: rows per person, register columns, checking cells with Space, CSV and Excel, keys, a batch as one table |
 | Layouts | `DocumentTemplateBuilderTest`, `TemplateVersioningTest`, `TemplateBuilderGridChecksTest`, `TemplateFieldSettingsTest`, `TemplatePublishFlowTest`, `LedgerTemplateAndExportTest`; `ledger-grid.test.js`, `layout-publish-checks.test.js` |
 | Dashboard | `AnalyticsDashboardTest`: each panel's own period, bad periods in the address |
 | OCR | `OcrClientTest` (the service key on every call), `OcrWorkspaceTest`, `OcrModelPerformanceTest`; Python: `test_service_key`, `test_ocr_batch`, `test_evaluation_report`, `test_no_model_installed` |
@@ -1503,7 +1624,7 @@ All 5 failures of 3 November are gone too (their tests were updated or removed).
 | 6 | Scoring: mean ranges and their verbal interpretation, the SUS formula |
 
 The copy in the repository is **blank**. No respondent results are stored in the repository. Its functional tasks
-were written before the register tables, batches and recovery codes; check them against [section 4](#4-the-screens-and-features) before use.
+were written before the register tables, batches, Check & Save and two-factor sign-in; check them against [section 4](#4-the-screens-and-features) before use.
 
 ---
 
@@ -1515,18 +1636,29 @@ Full steps are in the [README](../README.md) and [DOCKER-SETUP.md](DOCKER-SETUP.
 
 1. Get the code and copy `.env.example` to `.env`.
 2. Put a model folder in `ml/models/` (or add it later in the OCR Workspace).
-3. Run `docker-start.ps1` (Windows) or `docker-start.sh` (Mac/Linux), then `docker compose exec web php artisan key:generate` and `docker compose run --rm migrate` (migrations run as the database owner, which the running app never uses).
-4. Open http://localhost:8080, sign in, choose a new password, and activate the model in the OCR Workspace.
-5. In Account Settings, make the **recovery codes** and keep them somewhere safe.
+3. Run `docker-start.ps1` (Windows) or `docker-start.sh` (Mac/Linux). It writes `APP_KEY` into `.env` the first time,
+   makes the database passwords (`docker-data/secrets`) and encrypts the database. Then `docker compose run --rm
+   migrate` (migrations run as the database owner, which the running app never uses) and `docker compose restart`.
+4. Open http://localhost:8080. **Set up CRMS** asks for the setup token: `docker compose exec web php artisan
+   crms:setup-token` shows it. Choose the name, username and password.
+5. Set up the authenticator app (scan the QR code with a phone), make the **recovery codes** and keep them somewhere
+   safe, then activate the model in the OCR Workspace.
+6. **Keep a copy of `.env` and of `docker-data/secrets` apart from the backups**: without `APP_KEY` the saved files
+   cannot be opened, and without the backup passphrase the backups cannot.
+
+Office network (optional): see "Open CRMS to the office network" in [DOCKER-SETUP.md](DOCKER-SETUP.md), or
+[LAN-SETUP.md](LAN-SETUP.md) for a Windows server.
 
 Daily use: `docker compose up -d` to start, `docker compose down` to stop. **Never run `docker compose down -v` on a computer with real records**: it deletes the database.
 
 **Windows by hand:** install PHP, Composer, Node, MySQL and Python; build the two Python environments (`.venv` for the
 OCR service, `ml/.venv-kraken` for line detection); run `.\serve.ps1`, which checks everything and starts the website,
-worker, scheduler, OCR service and line finder service. Open http://127.0.0.1:8000.
+worker, scheduler, OCR service and line finder service. Open http://127.0.0.1:8000 on that computer: Set up CRMS
+appears the first time.
 
-**After pulling new code:** `php artisan migrate` (the register tables and batches came with new migrations), and
-once, `php artisan crms:normalize-dates` for register dates saved before 25 November.
+**After pulling new code:** `php artisan migrate` (the register tables, batches, two-factor columns and the username
+came with new migrations), once `php artisan crms:normalize-dates` for register dates saved before 25 November, and
+once `php artisan crms:encrypt-files` to encrypt files saved before 28 November (the scheduler also does it nightly).
 
 ---
 
@@ -1537,15 +1669,19 @@ once, `php artisan crms:normalize-dates` for register dates saved before 25 Nove
 1. **A person checks every value.** The AI never writes to the archive on its own, and the server enforces it.
 2. **Register-ready output.** Each person on a saved page is one typed row of the book's register table, checked
    field by field, with dates in one format, and a whole book downloads as one CSV for the client's old system.
-3. **Privacy by design while it runs.** Fully offline, private file storage, automatic deletion of unfinished pages and batches.
+3. **Privacy and security by design.** Fully offline, private and encrypted file storage, encrypted sessions,
+   automatic deletion of unfinished pages and batches, no default account, two-factor sign-in, browser security
+   headers; in Docker an encrypted database, encrypted backups and an app account that cannot change the database's
+   structure.
 4. **Line outlines instead of rectangles** handle the real problems of register books: drifting handwriting, tails crossing rows, merged cells, tilted scans, curved and faint rules, and more or fewer rows than the layout.
-5. **Strong traceability.** Every record keeps the AI reading next to the approved value, the exact images read, the model used and the exact layout; every action is in an append-only audit log.
+5. **Strong traceability.** Every record keeps the AI reading next to the approved value, the exact images read, the model used and the exact layout; every action, failed sign-ins and opened records included, is in an audit log that both the code and the database refuse to change.
 6. **Honest AI reporting.** Scores come only from locked test sets bound to the model file by hash; confidence is described as certainty, not accuracy; models are compared only on the same test set.
 7. **Measured on real ledger lines**: CER 94.2% → 6.3% and exact match 6.2% → 79.2% on 1,159 real lines, with a significance test (and an honest "never seen" figure beside it).
 8. **Batch work that survives a reload or a crash**: a whole book can be queued, read at once, checked record by record and resumed where it was left.
 9. **Resilience and speed**: slow work in the background, cancel at any point, GPU-to-CPU fallback, one bad line image never fails the page; a register page now scans in about 20–30 seconds instead of about a minute.
-10. **Runs anywhere** through Docker (Windows, Linux, Mac), with an optional NVIDIA GPU.
-11. **Large automated test suite** (783 tests across PHP, JavaScript and Python, none failing).
+10. **Runs anywhere** through Docker (Windows, Linux, Mac), with an optional NVIDIA GPU, and can be opened to a few
+    office PCs over HTTPS.
+11. **Large automated test suite** (857 tests across PHP, JavaScript and Python; 1 out-of-date test fails).
 
 ### 11.2 Limitations
 
@@ -1555,11 +1691,12 @@ once, `php artisan crms:normalize-dates` for register dates saved before 25 Nove
 | Training data is mostly from a few books | The real lines and the synthetic style come from the pages collected so far; other books, eras and writers may read worse. |
 | Confidence not calibrated | A high confidence does not guarantee a correct reading. |
 | Register tables for three types only | Birth, Death and Marriage have register tables and book downloads; a custom type is saved only as page records. |
-| One record at a time to check | A batch reads many pages at once, but each record is still checked in Verify and Review & Export by hand. |
-| No way to fix outlines before reading | With the smoke test hidden, a badly cut line is found and redrawn only after reading, in Verify. |
+| One record at a time to check | A batch reads many pages at once, but each record is still checked in Check & Save by hand. |
+| No way to fix outlines before reading | With the smoke test hidden, a badly cut line is found and redrawn only after reading, in Check & Save. |
 | One reading model for everything | Typed or printed text on a page is read by the same handwriting model; there is no separate engine for printed text. |
 | One record per page | A ledger page with many people is one record; Saved Records search finds the page, not a single person's own record (the register tables hold the people). |
-| Only this computer can open it | Ports are bound to `127.0.0.1`, so several staff on different computers cannot use one installation as set up today. |
+| One account for everyone | Several staff can open CRMS on the office network, but they all share the one account, so the audit log cannot tell who did what. |
+| A phone is needed to sign in | Without the authenticator app or a recovery code, only `crms:reset-password` on the CRMS computer gets back in; the computer's clock must be right. |
 | Line-finding rules tuned on a few sample pages | Very different ledger layouts may need layout adjustments or new rules. |
 | Search uses simple text matching (`LIKE`) | Fine for hundreds of records; slower with many thousands. |
 | No screen for the confidence threshold | It can only be changed in `.env`. |
@@ -1586,14 +1723,20 @@ once, `php artisan crms:normalize-dates` for register dates saved before 25 Nove
    affects the manuscript's privacy claims.
 2. **Which books and pages the real lines came from** is not recorded anywhere (the dataset has no page column). Write
    it down in [TRAINING-DATA.md](TRAINING-DATA.md), with who checked the labels.
-3. **Security items in [8.6](#86-known-security-gaps)**: outdated PHP and MySQL, no encryption at rest, record edits
-   with no second approver, manual backups. These change the computer, not the code.
-4. **Branches.** `main` lacks the 26–27 November work and these fixes; they are on `gono-latest-v1` (pushed). Merge
-   into `main` before the defense, so the code shown matches this document.
+3. **Security items in [8.6](#86-known-security-gaps)**: outdated PHP and MySQL, the Windows database not encrypted,
+   keeping `APP_KEY` safe, record edits with no second approver, backups not automatic. Most change the computer, not
+   the code.
+4. **Branches.** `main` lacks everything since 26 November. The newest work is on `editing-core` (`2a8ae4a`), which
+   holds `gono-latest-v1`. Merge into `main` before the defense, so the code shown matches this document.
 5. **The hidden smoke test**: show it again or remove its code.
-6. **Technical debt** (does not affect users today):
+6. **1 out-of-date test** ([9.1](#91-automated-tests)): `test_a_line_straddling_two_rows_is_flagged_no_row` should
+   check the new row placement of 28 November.
+7. **Leftover names**: much of the code, and the saved record's edit page, still say "Review & Export" and "Verify"
+   for what users now see as Check & Save; the old Verify field list is still built, unseen. Harmless, but confusing
+   for whoever reads the code.
+8. **Technical debt** (does not affect users today):
    - The document type is stored twice (`document_type_id` and an older `doc_type` column with a fixed list).
-   - Very large files: `resources/views/scan/workspace.blade.php` (15,682 lines, mostly JavaScript), `ml/line_markers.py` (4,035), `resources/js/template-builder.js` (3,094), `resources/js/review-table.js` (2,753), `app/Http/Controllers/DocumentTemplateController.php` (1,853).
+   - Very large files: `resources/views/scan/workspace.blade.php` (16,160 lines, mostly JavaScript), `ml/line_markers.py` (4,163), `resources/js/template-builder.js` (3,313), `resources/js/review-table.js` (2,860), `app/Http/Controllers/DocumentTemplateController.php` (1,866).
    - Old migrations create and later drop two unused tables (`ml_jobs`, `ml_datasets`).
    - The development database `crms` also holds `record_downloads` and `skipped_source_pages`, made by migrations from
      other branches; a fresh install does not have them. Drop them only once no branch needs them.
@@ -1607,9 +1750,12 @@ In order of value for the defense and for real use:
    score the base and active models on it, and report it per document type, as Part 3 of the evaluation kit asks.
    This is the strongest evidence missing.
 3. **Run the user evaluation** in `docs/System-Evaluation.pdf` (functional checklist, timing against manual encoding, questionnaire and SUS) with real registry staff.
-4. **Merge `gono-latest-v1` into `main`**, so the code shown at the defense is the code tested here.
-5. **Close the quick security gaps**: update PHP, bind MySQL to 127.0.0.1, turn on disk encryption, schedule backups.
-6. Later: network access for several staff computers (with HTTPS), full-text search, splitting the largest files.
+4. **Merge `editing-core` into `main`** and update the out-of-date test, so the code shown at the defense is the code
+   tested here.
+5. **Close the quick security gaps**: update PHP, bind MySQL to 127.0.0.1 and give `root` a password (or run in
+   Docker), turn on BitLocker, schedule backups, and keep `APP_KEY` and the backup passphrase safe and apart.
+6. Later: one account per staff member (now that several PCs can open it), full-text search, splitting the largest
+   files.
 
 ---
 
@@ -1619,11 +1765,13 @@ In order of value for the defense and for real use:
 | :--- | :--- |
 | All web addresses | `routes/web.php` |
 | Sidebar menu | `app/Support/Navigation.php` |
-| Sign-in, forced password change | `app/Http/Controllers/Auth/LoginController.php`, `PasswordChangeController.php`, `app/Http/Middleware/`, `app/Http/Requests/Auth/LoginRequest.php` |
+| First-run setup | `app/Http/Controllers/Auth/SetupController.php`, `app/Support/FirstRunSetup.php`, `app/Http/Middleware/EnsureSetupIsDone.php`, `app/Console/Commands/SetupToken.php`, `resources/views/auth/setup.blade.php` |
+| Sign-in, two-factor, forced password change | `app/Http/Controllers/Auth/LoginController.php`, `TwoFactorChallengeController.php`, `TwoFactorSetupController.php`, `PasswordChangeController.php`, `app/Services/SignIn.php`, `TwoFactor.php`, `app/Http/Middleware/`, `app/Http/Requests/Auth/LoginRequest.php` |
+| Security headers, encryption | `app/Http/Middleware/SecurityHeaders.php`, `app/Support/FileVault.php`, `SecretFile.php`, `app/Console/Commands/EncryptStoredFiles.php`, `config/crms.php` |
 | Forgot password, recovery codes | `app/Http/Controllers/Auth/PasswordRecoveryController.php`, `app/Models/User.php`, `resources/views/auth/forgot-password.blade.php` |
 | Account Settings | `app/Http/Controllers/AccountSettingsController.php`, `resources/views/settings/edit.blade.php`, `app/Console/Commands/ResetPassword.php`, `UnlockDetails.php` |
 | Dashboard | `app/Http/Controllers/DashboardController.php`, `app/Services/DashboardAnalytics.php`, `resources/views/dashboard.blade.php`, `resources/js/dashboard-analytics.js` |
-| Scan screen (Document, Align, Verify, Review & Export) | `app/Http/Controllers/DocumentScanController.php`, `resources/views/scan/workspace.blade.php`, `resources/js/field-marker.js`, `line-overlay.js`, `ledger-grid.js`, `row-lines.js`, `line-geometry.js`, `review-table.js`, `scan-source.js`, `pdf-source.js`, `scan-progress.js` |
+| Scan screen (Document, Align, Check & Save) | `app/Http/Controllers/DocumentScanController.php`, `resources/views/scan/workspace.blade.php`, `resources/js/field-marker.js`, `line-overlay.js`, `ledger-grid.js`, `row-lines.js`, `line-geometry.js`, `review-table.js`, `scan-source.js`, `pdf-source.js`, `scan-progress.js` |
 | Batch File Upload | `app/Http/Controllers/ScanBatchController.php`, `app/Models/ScanBatch*.php`, `resources/js/scan-source.js`, `resources/views/scan/workspace.blade.php` |
 | Register tables, Columns → fields, dates | `app/Support/RegistryFields.php`, `app/Models/BirthRecord.php`, `DeathRecord.php`, `MarriageRecord.php`, `resources/js/value-types.js`, `app/Console/Commands/NormalizeRegisterDates.php` |
 | Pages in progress, line fixes | `app/Http/Controllers/DocumentPageController.php`, `app/Jobs/ProcessDocumentPage.php`, `app/Services/Lines/` |
@@ -1631,13 +1779,14 @@ In order of value for the defense and for real use:
 | Reading service | `ml/api/main.py`, `ml/trocr_common.py`, `app/Services/Ocr/OcrClient.php` |
 | Saved Records, book download | `app/Http/Controllers/RecordController.php`, `app/Services/RecordFieldGrouper.php`, `app/Services/RecordCsv.php`, `app/Support/SimpleXlsx.php`, `resources/views/records/` |
 | Review & Export of a saved record | `app/Http/Controllers/RecordReviewController.php`, `resources/views/records/review.blade.php`, `resources/js/record-review.js`, `review-table.js` |
-| Audit log | `app/Services/AuditLogger.php`, `app/Models/AuditLog.php`, `app/Http/Controllers/AuditLogController.php` |
+| Audit log | `app/Services/AuditLogger.php`, `app/Models/AuditLog.php`, `app/Http/Controllers/AuditLogController.php`, migration `2026_11_28_000100_make_audit_logs_append_only_in_mysql` |
 | Template Builder | `app/Http/Controllers/DocumentTemplateController.php`, `DocumentTypeDefinitionController.php`, `resources/js/template-builder.js`, `layout-publish-checks.js`, `resources/views/templates/` |
 | OCR Workspace | `app/Http/Controllers/OcrModelController.php`, `OcrUploadController.php`, `app/Services/Ocr/`, `resources/js/ocr-workspace.js` |
 | Clean-up and training export | `app/Console/Commands/`, `routes/console.php` |
 | Database structure | `database/migrations/`, `app/Models/` |
 | Training and scoring | `finetuning-kaggle/*.ipynb` (the model in use: `trocr-finetuning-code.ipynb`, then `trocr-finetuning-from-model.ipynb`), `docs/TRAINING-DATA.md`, `ml/train_trocr.py`, `ml/test_finetuned.py`, `ml/metrics.py` |
-| Docker | `docker-compose.yml`, `docker-compose.gpu.yml`, `docker/` |
+| Docker | `docker-compose.yml`, `docker-compose.gpu.yml`, `docker-compose.lan.yml`, `docker/` (`app`, `nginx`, `ocr`, `mysql`), `docker-start.ps1` / `.sh` |
+| Office network on Windows | `tools/secure-lan.ps1`, `docs/LAN-SETUP.md` |
 | Tests | `tests/Feature/`, `tests/Unit/` (PHP), `tests/JavaScript/`, `tests/Python/`, `tools/test-all.ps1` |
 
 ---
@@ -1648,11 +1797,13 @@ In order of value for the defense and for real use:
 | :--- | :--- |
 | **Align** | Step 2 of scanning: placing the layout's markers on the scanned page and typing its book and page number |
 | **Audit log** | The permanent list of who did what and when |
+| **Authenticator app** | A phone app (Google Authenticator, Microsoft Authenticator, Authy) that shows a new 6-digit sign-in code every 30 seconds |
+| **Check & Save** | Step 3 of scanning (since 28 Nov 2026): the page's records table beside the scan, where every value is checked, corrected and saved |
 | **Baseline** | The imaginary line handwriting sits on; Kraken finds it for every line |
 | **Batch** | Many files or pages queued, read together with Scan all, and checked and saved one record at a time |
 | **Book No. / Page No.** | The register book and page a scan is; a book and page is saved once |
 | **CER / WER** | Character / word error rate: how much of the text the model got wrong (lower is better) |
-| **Columns → fields** | The step 4 choice of which scanned column fills each register field; kept on the layout |
+| **Columns → fields** | The Check & Save choice of which scanned column fills each register field; kept on the layout |
 | **Confidence** | The model's certainty in its own reading (0–100%), not its accuracy |
 | **Crop** | The small image of one line, cut from the page, that TrOCR reads |
 | **Deskew** | Straightening a page that was scanned slightly turned |
@@ -1673,10 +1824,13 @@ In order of value for the defense and for real use:
 | **Person group** | The values that belong to one person (one ledger row, or the mother's fields on a certificate) |
 | **Queue worker** | The background program that does slow work so the website stays fast |
 | **Re-align** | Sending a read document of a batch back to Align, to be read again |
-| **Recovery code** | One of 10 one-time 10-character codes that let the account set a new password from the sign-in page |
+| **Recovery code** | One of 10 one-time 10-character codes that let the account set a new password from the sign-in page, or sign in without the phone |
 | **Register table / register row** | `birth_records`, `death_records` or `marriage_records`: one typed row per person, linked to the saved page record |
-| **Review & Export** | Step 4 of scanning, and the edit page of a saved record: the values as a table, one row per person, to edit and download as CSV or Excel |
-| **Scheduler** | The background program that runs the hourly clean-up |
+| **Review & Export** | The edit page of a saved record: the values as a table, one row per person, to edit and download as CSV or Excel (until 28 Nov 2026 also step 4 of scanning) |
+| **Scheduler** | The background program that runs the hourly clean-up and the nightly file encryption |
+| **Set up CRMS** | The one-time page, shown while no account exists, where the Super Admin makes the account |
+| **Setup token** | A one-time code, shown only on the CRMS computer, that Set up CRMS asks for in Docker |
+| **Two-factor sign-in** | Signing in with two proofs: the password, and the code from the authenticator app |
 | **Service key** | The shared secret the website sends with every call to the OCR service and the line finder service |
 | **SHA-256** | A fingerprint of a file; any change to the file changes it |
 | **Smoke test scan** | Formerly "Detect fields and ink": outlining every line without reading. Hidden since 25 November 2026 |
@@ -1686,7 +1840,7 @@ In order of value for the defense and for real use:
 | **Test split** | Images kept apart and never used for training, used only to score the model |
 | **TrOCR** | Microsoft's Transformer-based model that reads one line of text from an image |
 | **Validation split** | Images used during training to choose the best epoch |
-| **Verify** | Step 3 of scanning: checking and ticking every value |
+| **Verify** | Until 28 Nov 2026, step 3 of scanning: checking and ticking every value (now part of Check & Save) |
 
 ---
 
@@ -1734,7 +1888,7 @@ In order of value for the defense and for real use:
 | :--- | :--- |
 | `no_row` | The line lies outside every row of the grid (before 28 Nov 2026: also a line far from where the page's writing usually sits) |
 | `shared_cell` | Two or more lines ended up in the same cell |
-| `redraw` | Its crop was deleted in Verify and must be drawn again (or it is left out) |
+| `redraw` | Its crop was deleted in Check & Save and must be drawn again (or it is left out) |
 
 **Grid notes** (shown at the top of Verify)
 
@@ -1753,15 +1907,16 @@ In order of value for the defense and for real use:
 
 | Area | Actions |
 | :--- | :--- |
-| Sign-in | `auth.login`, `auth.logout` |
-| The account | `user.updated` (name or username), `user.password_changed`, `user.password_reset` (command line), `user.password_recovered` (recovery code), `user.recovery_failed`, `user.recovery_codes_generated`, `user.details_unlocked` |
-| Records | `record.submitted`, `record.edited` (a save in Review & Export, with every old and new value), `record.exported` (one record, several records, or one book) |
+| Sign-in | `auth.login`, `auth.logout`, `auth.login_failed` (without the password), `auth.locked_out` (after 5 wrong tries), `auth.two_factor_failed` (a wrong authenticator or recovery code) |
+| The account | `user.created` (at Set up CRMS), `user.updated` (name or username), `user.password_changed`, `user.password_reset` (command line), `user.password_recovered` (recovery code), `user.recovery_failed`, `user.recovery_codes_generated`, `user.details_unlocked`, `user.two_factor_enabled`, `user.two_factor_reset` |
+| Records | `record.submitted`, `record.viewed` (a record opened), `record.edited` (a save in Review & Export, with every old and new value), `record.exported` (one record, several records, or one book) |
+| Batches | `scan.discarded` (a batch discarded before all its records were saved) |
 | Register tables | `registry.dates_normalized` (`crms:normalize-dates`) |
 | Exports | `training.exported` |
 | Document types | `document-type.created`, `document-type.renamed`, `document-type.archived`, `document-type.restored`, `document-type.deleted` |
 | Layouts | `template.created`, `template.updated`, `template.versioned` (saved as a duplicate), `template.duplicated`, `template.activated` (published), `template.archived`, `template.restored`, `template.deleted`, `template.sample-uploaded`, `template.sample-replaced`, `template.sample-deleted`, `template.field_map_changed` (Columns → fields) |
 | AI models | `ocr_model.added`, `ocr_model.registered`, `ocr_model.restored`, `ocr_model.replaced`, `ocr_model.activated`, `ocr_model.renamed`, `ocr_model.color_changed`, `ocr_model.deleted`, `ocr_model.marked_missing`, `ocr_model.evaluation_imported`, `ocr_model.evaluation_cleared` |
-| Removed features (older entries only) | `user.created`, `user.activated`, `user.deactivated`, `users.removed` (11 Nov migration), `change_request.opened`, `change_request.approved`, `change_request.rejected`, `change_request.withdrawn`, `record.corrected`, `report.generated`, `ocr_settings.updated` |
+| Removed features (older entries only) | `user.activated`, `user.deactivated`, `users.removed` (11 Nov migration), `change_request.opened`, `change_request.approved`, `change_request.rejected`, `change_request.withdrawn`, `record.corrected`, `report.generated`, `ocr_settings.updated` |
 
 ## Appendix C. Main settings
 
@@ -1772,7 +1927,7 @@ Set in the `.env` file. Defaults from `.env.example`.
 | `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD` | `crms`, `root`, empty | Database connection |
 | `QUEUE_CONNECTION` | `database` | The job queue lives in the database |
 | `DB_QUEUE_RETRY_AFTER` | `960` | Seconds before a stuck page job is tried again; keep it above the worker's 900 |
-| `SESSION_DRIVER`, `SESSION_LIFETIME` | `database`, `120` | Sign-in sessions and their length in minutes |
+| `SESSION_DRIVER`, `SESSION_LIFETIME`, `SESSION_ENCRYPT` | `database`, `240`, `true` | Sign-in sessions, their length in minutes, and whether they are stored encrypted |
 | `OCR_API_URL` | `http://127.0.0.1:8001` | Where the website reaches the OCR service |
 | `OCR_BROWSER_API_URL` | `http://127.0.0.1:8001` | Where the browser uploads models |
 | `OCR_API_TIMEOUT` | `120` | Seconds to wait for a reading |
@@ -1791,6 +1946,10 @@ Set in the `.env` file. Defaults from `.env.example`.
 | `CRMS_CONFIDENCE_THRESHOLD` | `80` | Readings below this confidence are flagged |
 | `CRMS_REPORTING_TIMEZONE` | `Asia/Manila` | Time zone for screens, filters and the CSV |
 | `CRMS_SETUP_LOCAL_ONLY` | `true` | The one-time Set up CRMS page (makes the account) opens only on the CRMS computer itself; when `false` (Docker) it asks for the token from `php artisan crms:setup-token` |
+| `CRMS_ENCRYPT_FILES` | `true` | Saved scans, page images and line crops encrypted on disk with a key made from `APP_KEY` |
+| `CRMS_CSP` | `enforce` | The Content-Security-Policy: `enforce`, `report-only` (only warns in the browser console) or `off` |
+| `CRMS_TRUSTED_HOSTS` | `localhost,127.0.0.1` | Host names the site answers to besides `APP_URL`'s; others are refused (outside `APP_ENV=local`) |
+| `CRMS_LAN_IP` | empty | Docker office-network option: this computer's fixed address on the office network |
 
 ## Appendix D. Service endpoints
 
@@ -1842,7 +2001,7 @@ Example reply from `/ocr`:
 | Reading time per line | 12.0 ms (RTX 4050, fp16, test set); 19.5 ms (development laptop, real scans) | report; `page_runs` | Depends on hardware |
 | Scan with OCR of a page | 21.2 s on average (461 scans, 129 lines on average); 28.2 s for a 220-line register page | `page_runs`, 13–25 Nov 2026 | Development laptop with GPU; about 2 minutes on CPU only |
 | Paper-tone crop fill | 3.1% → 2.0% CER, 440 cells of 2 real pages | `ml/line_markers.py` comment | Design check with an earlier model, not a formal test |
-| Automated tests | 783 (781 pass, 2 skipped, none fail) | run of 27 Nov 2026 | After this review's fixes |
+| Automated tests | 857 (854 pass, 1 fails, 2 skipped) | run of 29 Nov 2026 | The failure is an out-of-date test |
 | Earlier model on synthetic data | `100k-finetuned-dataset-model`: CER 4.33%, exact match 79.20% on 10,000 synthetic images | its `evaluation-report.json` | Not comparable with the real-line figures |
 
 **Do not quote** averages from the local development database (about 110 test records made with several experimental models). They are not an evaluation sample.

@@ -13684,9 +13684,10 @@
         }
     }
 
-    // Delete crop (the button, or Delete / Backspace on the selected field)
-    // asks first. The keys never act while typing in a box, so correcting a
-    // typo never deletes a crop.
+    // Delete crop (the button, or Delete / Backspace on the selected field:
+    // click its box on the page, or its card) asks first. The keys never act
+    // while typing in a box, so correcting a typo never deletes a crop. With a
+    // table cell picked, the keys clear the cell's value instead (review-table.js).
     let cropToDelete = null;
 
     function askToDeleteCrop(index) {
@@ -13709,14 +13710,21 @@
     });
     document.addEventListener('keydown', (event) => {
         if (!['Delete', 'Backspace'].includes(event.key) || event.ctrlKey || event.metaKey || event.altKey) return;
-        if (!processedPage || el('step-verify').classList.contains('d-none')) return;
+        // Check & Save is where this runs now: Verify's own panel stays hidden behind it.
+        if (!processedPage || (el('step-verify').classList.contains('d-none') && el('step-review').classList.contains('d-none'))) return;
         if (addingMissedField || groupingFields || redrawingLineId !== null || editingLineIndex !== null || recordSubmitting) return;
         if (document.querySelector('.modal.show')) return;
         const target = event.target;
         if (target instanceof HTMLElement && (target.matches('input, textarea, select, button') || target.isContentEditable)) return;
         if (activeValidationIndex === null) return;
         event.preventDefault();
-        askToDeleteCrop(activeValidationIndex);
+        // A box the reviewer added that is on no person yet has Remove, not Delete crop.
+        const item = cropped[activeValidationIndex];
+        const remove = item && isRemovableField(item)
+            ? validationRow(activeValidationIndex)?.querySelector('.validation-field__remove')
+            : null;
+        if (remove instanceof HTMLButtonElement) remove.click();
+        else askToDeleteCrop(activeValidationIndex);
     });
 
     el('redrawFieldCancel').addEventListener('click', stopRedrawField);
