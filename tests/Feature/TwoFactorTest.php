@@ -228,4 +228,49 @@ class TwoFactorTest extends TestCase
             ->assertSee('Two-factor sign-in')
             ->assertSee('Set up on a new phone');
     }
+
+    public function test_a_wrong_code_says_how_many_tries_are_left(): void
+    {
+        $user = User::factory()->create(['password' => 'password']);
+        $right = $this->twoFactor()->currentCode($user->two_factor_secret);
+        $wrong = $right === '000000' ? '000001' : '000000';
+
+        $this->password($user);
+
+        $this->post(route('two-factor.challenge.store'), ['code' => $wrong])->assertSessionHasErrors('code');
+        $this->assertStringContainsString('4 tries left', session('errors')->first('code'));
+
+        foreach (range(1, 3) as $ignored) {
+            $this->post(route('two-factor.challenge.store'), ['code' => $wrong]);
+        }
+        $this->post(route('two-factor.challenge.store'), ['code' => $wrong]);
+        $this->assertStringContainsString('paused for 15 minutes', session('errors')->first('code'));
+    }
+
+    public function test_the_code_page_hints_about_old_entries_only_after_a_wrong_code(): void
+    {
+        $user = User::factory()->create(['password' => 'password']);
+        $this->password($user);
+
+        $this->get(route('two-factor.challenge'))->assertOk()->assertDontSee('more than once');
+
+        $this->from(route('two-factor.challenge'))
+            ->post(route('two-factor.challenge.store'), ['code' => '000000']);
+        $this->get(route('two-factor.challenge'))->assertOk()->assertSee('more than once');
+    }
+
+    public function test_account_settings_warns_when_there_are_no_recovery_codes(): void
+    {
+        $user = User::factory()->create();
+
+        $this->actingAs($user)->get(route('settings.edit'))
+            ->assertOk()
+            ->assertSee('You have no recovery codes.');
+
+        $user->generateRecoveryCodes();
+
+        $this->actingAs($user->refresh())->get(route('settings.edit'))
+            ->assertOk()
+            ->assertDontSee('You have no recovery codes.');
+    }
 }

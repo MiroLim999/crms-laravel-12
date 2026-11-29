@@ -104,7 +104,18 @@ class TwoFactorChallengeController extends Controller
             actor: $user,
         );
 
-        throw ValidationException::withMessages([$field => $message]);
+        throw ValidationException::withMessages([$field => $message.' '.$this->triesLeftNote($key)]);
+    }
+
+    /** What happens next, so the pause never comes as a surprise. */
+    private function triesLeftNote(string $key): string
+    {
+        $left = RateLimiter::remaining($key, self::MAX_ATTEMPTS);
+        $minutes = intdiv(self::DECAY_SECONDS, 60);
+
+        return $left <= 0
+            ? "Sign-in is now paused for {$minutes} minutes."
+            : "{$left} ".($left === 1 ? 'try' : 'tries')." left before sign-in pauses for {$minutes} minutes.";
     }
 
     private function startOver(): RedirectResponse

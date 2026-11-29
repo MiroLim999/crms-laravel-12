@@ -102,6 +102,15 @@
 @section('content')
     <x-page-header title="Account Settings" subtitle="Your name, username, password, authenticator app and recovery codes." />
 
+    {{-- Without recovery codes, a lost or mismatched phone leaves no way in except the command line. --}}
+    @if ($user->hasTwoFactor() && $codesLeft === 0 && ! session('recovery_codes'))
+        <div class="alert alert-warning d-flex align-items-start gap-2 mb-4" role="alert">
+            <i class="icon-base bx bx-error mt-1" aria-hidden="true"></i>
+            <span><strong>You have no recovery codes.</strong> If your phone is lost or its codes stop working, they are the
+                way back in. <a href="#recoveryCodesCard" class="alert-link">Make them now</a>.</span>
+        </div>
+    @endif
+
     {{-- Who is signed in, at a glance. --}}
     <div class="card settings-hero mb-4">
         <div class="card-body">
@@ -292,7 +301,7 @@
         </div>
 
         <div class="col-xl-6">
-            <div class="card settings-section h-100">
+            <div class="card settings-section h-100" id="recoveryCodesCard">
                 <div class="card-header">
                     <span class="settings-icon bg-label-{{ $codeTone === 'secondary' ? 'warning' : $codeTone }}"><i class="icon-base bx bx-key" aria-hidden="true"></i></span>
                     <div class="flex-grow-1">

@@ -18,6 +18,10 @@
                 <div class="invalid-feedback">{{ $message }}</div>
             @enderror
             <div class="form-text">A new code every 30 seconds. Each code works once.</div>
+            @if ($errors->has('code'))
+                <div class="form-text">Code not working? If your app lists CRMS more than once, use the entry you added last
+                    and delete the old ones. Also check that the phone's clock is set to automatic time.</div>
+            @endif
         </div>
 
         <details class="mb-6" @if ($errors->has('recovery_code')) open @endif>
