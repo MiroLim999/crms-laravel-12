@@ -69,6 +69,7 @@ For anyone updating the manuscript: every change that a reader or user would not
 | 28 Nov | Every crop is cut to its cell as drawn in Align; Template Builder: a register column picks its field from a list, **Needed columns** in the order of the printed page; upload locked while no OCR model is active; more audit events (failed sign-ins, lockouts, records opened) | [4.12](#412-template-builder), [4.11](#411-audit-log) |
 | 28 Nov | Sign-in by **username** instead of email; roles and permission checks removed: signing in is the only door | [2](#2-who-uses-it), [4.1](#41-sign-in-and-the-account) |
 | 29 Nov | Check & Save: Space checks the picked cell and goes on to the next; a row with every value checked gets a green tick. The code page says how many tries are left, and Account Settings warns when no recovery codes are left | [4.6](#46-new-document-step-3-check--save-checking-each-value), [4.14](#414-account-settings) |
+| 1 Dec | Saved Records: the type and book are picked once, in the filters, and the results offer **Download Book N CSV** (the separate download card, the unused several-records and per-record downloads, and the Excel book download removed); each register record says its book, or **Not in a book** | [4.7](#47-saved-records), [4.10](#410-removed-screens-and-features) |
 
 ---
 
@@ -346,10 +347,10 @@ What each module contains:
  │   │   │   and correct each value, redraw or delete crops, add missed fields,
  │   │   │   Columns → fields, CSV / Excel, Save record
  │   │   └── Batch mode: queue, Scan all, Save & next, Save & finish batch,
- │   │       Resume, Re-align, Download all
+ │   │       Resume, Re-align
  │   └── Saved Records: search, filter (type, book, batch, dates),
- │       Download one book as CSV, view a record beside its scan,
- │       Edit in Review & Export, Download CSV
+ │       Download Book N CSV, view a record beside its scan,
+ │       Edit in Review & Export
  ├── HISTORY
  │   └── Audit Log: view, filter, search
  ├── SYSTEM SETUP
@@ -727,8 +728,8 @@ are removed.
 - Each row is named by its file and pages (a register page also says how many people it holds and its first and last
   entry number), and a **Source** column says whether a batch or a single file saved it (records saved before batches
   were kept show "—").
-- **Download one book as CSV**: pick the type (Birth, Death or Marriage) and a book number. One CSV file, one row per
-  register entry, sorted by page and then register number, with the register's own columns. Dates are YYYY-MM-DD, text
+- **Download Book N CSV**: pick a type (Birth, Death or Marriage) and a **Book** in the filters; the list shows that
+  book's records and the results offer the whole book as one CSV file. One row per register entry, sorted by page and then register number, with the register's own columns. Dates are YYYY-MM-DD, text
   is in capitals, late registration is 1 or 0, and the file is UTF-8 with a byte-order mark, so Excel shows ñ and
   accents. Each download is one audit entry (`record.exported`).
 - The **record page** shows the values grouped by person (**Verified data**), each named by entry number and name
@@ -738,14 +739,12 @@ are removed.
 - It marks values that were corrected during verification, notes under a value when it was last edited ("Edited 2
   days ago"), and lists every later save (**Edit history**: who, when and which values, with a link to the audit log).
 - **Edit in Review & Export** changes values (see [4.8](#48-the-records-table-check--save-and-editing-a-saved-record)).
-- **Download CSV** gives this document's checked values, edits included, **one row per person**, for import into the
-  client's old system. For Birth, Death and Marriage the columns are the register's own; for other types they follow
-  the layout's field names, page 1 then page 2, and fields that belong to no person (for example Page No.) repeat on
-  every row. The two pages of a document join by row: row 5 of page 1 and row 5 of page 2 are one CSV row. Each
-  download is in the audit log (`record.exported`).
+- Each row of a Birth, Death or Marriage record says which **Book** it is in, or **Not in a book** (saved before the
+  register tables were kept, 23 November 2026, so no book download has it).
 
-**Download all** and **Download ticked** (several records' tables as one CSV or Excel file) were taken off this page
-on 26 November 2026. The same download is still offered at the end of a batch ([4.9](#49-batch-file-upload)).
+Downloads are by book only. **Download all** and **Download ticked** (several records' tables as one file) were taken
+off this page on 26 November 2026, a record's own **Download CSV** on 29 November, and the separate **Download one book
+as CSV** card on 1 December (its Type and Book pickers repeated the filters'; the filters now pick the book).
 
 ### 4.8 The records table (Check & Save) and editing a saved record
 
@@ -794,7 +793,7 @@ Other document types (custom types) have no register table: their columns are th
 **A saved record.** On the record page, **Edit in Review & Export** opens the same table for that record, holding the
 register rows as they were saved.
 
-1. Change cells, or fill cells where nothing was read. Download CSV or Excel at any time.
+1. Change cells, or fill cells where nothing was read.
 2. **Save changes** writes the changed values at once. The register rows go through the same checks as when the record was saved, and
    a book and page that another record has is refused. A save that changes nothing writes nothing.
 3. Each save is one audit entry, `record.edited`, with every old and new value (fields and register rows). The record
@@ -822,9 +821,8 @@ exactly as a single record does.
    taken out with its × in the queue list.
 5. **Save & finish batch** (the last record's button) saves every Done record, one after another. A record that cannot
    be saved stops it there, with its message.
-6. **Batch complete**: a summary of every record (file, pages, rows, Saved, Rejected or Skipped, View) with
-   **Download all**: every saved record's table as one CSV, or one Excel file with an "All records" sheet and a sheet
-   per record (up to 50).
+6. **Batch complete**: a summary of every record (file, pages, rows, Saved, Rejected or Skipped, View). A register
+   book is downloaded from Saved Records ([4.7](#47-saved-records)).
 
 The batch is kept on the server while it is worked on (`scan_batches`, `scan_batch_pages`, `scan_batch_drafts`). After a
 reload or a crash, opening the workspace offers **Resume**, which opens the page and step it was left on ("left on
@@ -845,7 +843,10 @@ What earlier documents, diagrams or the manuscript may still show, but CRMS no l
 | **Correct record** and the **Corrections** page (change requests and approval) | 15 Nov | Review & Export on a saved record ([4.8](#48-the-records-table-check--save-and-editing-a-saved-record)) |
 | **Reports** page and its CSV of record summaries | 22 Nov | The record's Download CSV and Download one book ([4.7](#47-saved-records)) |
 | **Smoke test scan** (Detect fields and ink) | 25 Nov (hidden) | Outline fixes in Check & Save ([4.5](#45-smoke-test-scan-detect-hidden)) |
-| Download all and Download ticked on Saved Records | 26 Nov | Download one book; Download all at the end of a batch |
+| Download all and Download ticked on Saved Records | 26 Nov | Download one book |
+| Download all at the end of a batch | 27 Nov | Download one book |
+| A record's own **Download CSV** (and Excel) | 29 Nov | Download one book |
+| The **Download one book as CSV** card on Saved Records, and the server's several-records download (`records.export`) and per-record CSV (`records.csv`) | 1 Dec | The Type and Book filters, then **Download Book N CSV** on the results |
 | Add column in Review & Export | 26 Nov | Columns are added in Align or the Template Builder |
 | Duplicate file check (an Account Settings switch) and the ✓ on pages of a file already saved | 27 Nov | The Book No. and Page No. check ([4.4](#44-new-document-step-2-align)) |
 | The seeded account `superadmin@admin.com` with a published first password | 27 Nov | **Set up CRMS** on the first visit ([2.3](#23-the-account-at-installation)) |
@@ -1139,7 +1140,7 @@ their audit entries (`change_request.*`, `record.corrected`) are kept.
    > Scan all: every queued page is read
    > each record: Check & Save > Save & next (Done, not saved yet)
    > Save & finish batch: every Done record is saved, one after another
-   > Batch complete: summary, Download all
+   > Batch complete: summary
  Kept on the server all along: Resume after a reload or crash (opens where it was left);
  Keep for later or Discard batch on leaving; removed 7 days after it was last used.
 ```
@@ -1234,7 +1235,7 @@ Laravel's own tables: `sessions`, `cache`, `cache_locks`, `jobs` (the queue), `j
 - **One record is one page, or one two-page spread.** A ledger page with 20 people is one record with up to 450 values per page, grouped by `person_group` (Person 01, 02, ...). Search finds the page, and the record page shows each person.
 - **Each person is also one register row.** For Birth, Death and Marriage, every person on a saved page is one row of
   the book's register table, with typed columns, linked to the record by `civil_record_id`. The register rows are what
-  the record's CSV and **Download one book** give. The records table keeps the two in step: a register cell that came
+  **Download Book N CSV** gives. The records table keeps the two in step: a register cell that came
   from the scan changes its field too.
 - **A register page is saved once.** A book and page that already has register rows is refused, by the save and by
   edits. A register number may repeat on a page, because the books themselves have repeats: the database's unique key
@@ -1612,7 +1613,7 @@ All 5 failures of 3 November are gone too (their tests were updated or removed).
 | Scanning and saving | `DocumentUploadWorkflowTest`, `LineOutlinePipelineTest`, `TwoPageRecordTest`, `MultiPageSourceTest`: page job, outlines, line fixes, missing required fields, spreads, pages of one PDF |
 | Register tables | `RegistryRowsTest` (rows checked and saved, a book and page saved once, even from two tabs, Columns → fields kept), `SavedRegisterEditTest`, `DocumentReferenceTest` (the book and page check); `RegisterDatesTest` (dates to YYYY-MM-DD, repaired dates) |
 | Batches | `ScanBatchTest`: kept on the server, versions, resume where it was left, release; `scan-source.test.js`: fingerprints, pages, page pairs, batch states |
-| Records and downloads | `RecordArchiveFilterTest`, `RecordsArchiveListTest`, `RecordDetailPresentationTest`, `RecordPersonNameTest`, `RecordCsvExportTest`, `RecordsExportTest` |
+| Records and downloads | `RecordArchiveFilterTest`, `RecordsArchiveListTest`, `RecordDetailPresentationTest`, `RecordPersonNameTest`, `SavedRegisterEditTest`, `RegistryRowsTest` |
 | The records table | `RecordReviewTest`: only changed values saved, old and new logged, added cells, other records' fields refused; `review-table.test.js`: rows per person, register columns, checking cells with Space, CSV and Excel, keys, a batch as one table |
 | Layouts | `DocumentTemplateBuilderTest`, `TemplateVersioningTest`, `TemplateBuilderGridChecksTest`, `TemplateFieldSettingsTest`, `TemplatePublishFlowTest`, `LedgerTemplateAndExportTest`; `ledger-grid.test.js`, `layout-publish-checks.test.js` |
 | Dashboard | `AnalyticsDashboardTest`: each panel's own period, bad periods in the address |
@@ -1785,7 +1786,7 @@ In order of value for the defense and for real use:
 | Pages in progress, line fixes | `app/Http/Controllers/DocumentPageController.php`, `app/Jobs/ProcessDocumentPage.php`, `app/Services/Lines/` |
 | Line detection | `ml/line_markers.py`, `ml/line_markers_service.py` |
 | Reading service | `ml/api/main.py`, `ml/trocr_common.py`, `app/Services/Ocr/OcrClient.php` |
-| Saved Records, book download | `app/Http/Controllers/RecordController.php`, `app/Services/RecordFieldGrouper.php`, `app/Services/RecordCsv.php`, `app/Support/SimpleXlsx.php`, `resources/views/records/` |
+| Saved Records, book download | `app/Http/Controllers/RecordController.php`, `app/Services/RecordFieldGrouper.php`, `app/Support/RegistryFields.php`, `app/Support/CsvCell.php`, `resources/views/records/` |
 | Review & Export of a saved record | `app/Http/Controllers/RecordReviewController.php`, `resources/views/records/review.blade.php`, `resources/js/record-review.js`, `review-table.js` |
 | Audit log | `app/Services/AuditLogger.php`, `app/Models/AuditLog.php`, `app/Http/Controllers/AuditLogController.php`, migration `2026_11_28_000100_make_audit_logs_append_only_in_mysql` |
 | Template Builder | `app/Http/Controllers/DocumentTemplateController.php`, `DocumentTypeDefinitionController.php`, `resources/js/template-builder.js`, `layout-publish-checks.js`, `resources/views/templates/` |

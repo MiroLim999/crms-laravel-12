@@ -150,9 +150,9 @@ class TwoPageRecordTest extends TestCase
     /**
      * Batch mode sends a two-page ledger as one record: page 2's people are
      * numbered after page 1's and its row names carry on ("· row 21"), but its
-     * lines keep their own row. The CSV joins the pages by that row.
+     * lines keep their own row, which joins a person's two pages.
      */
-    public function test_a_two_page_ledger_downloads_as_one_csv_row_per_person(): void
+    public function test_a_two_page_ledger_keeps_each_pages_own_rows(): void
     {
         $page = function (string $name, string $column, array $values, int $personOffset, int $rowOffset): array {
             [$documentPage, , $scan] = $this->readPage($name);
@@ -197,17 +197,15 @@ class TwoPageRecordTest extends TestCase
             ])
             ->assertCreated();
 
+        // Each page's lines keep their own row, so row 1 of page 1 and row 1 of page 2 are one person's.
         $record = CivilRecord::firstOrFail();
-        $csv = $this->actingAs($this->account)->get(route('records.csv', $record))->assertOk()->streamedContent();
-        $rows = array_map(
-            fn (string $line) => str_getcsv($line, ',', '"', ''),
-            array_values(array_filter(preg_split('/\r?\n/', preg_replace('/^\x{FEFF}/u', '', $csv)))),
-        );
+        $rows = fn (int $pageNo) => $record->fields()->where('page_no', $pageNo)->orderBy('line_row')
+            ->get(['line_row', 'verified_value'])
+            ->map(fn ($field) => [(int) $field->line_row, $field->verified_value])
+            ->all();
 
-        $this->assertSame(['Record ID', 'Document type', 'Row', 'Name', 'Father'], $rows[0]);
-        $this->assertSame(['1', 'ANA CRUZ', 'PEDRO CRUZ'], array_slice($rows[1], 2));
-        $this->assertSame(['2', 'BEN REYES', 'JOSE REYES'], array_slice($rows[2], 2));
-        $this->assertCount(3, $rows);
+        $this->assertSame([[1, 'Ana Cruz'], [2, 'Ben Reyes']], $rows(1));
+        $this->assertSame([[1, 'Pedro Cruz'], [2, 'Jose Reyes']], $rows(2));
     }
 
     /**

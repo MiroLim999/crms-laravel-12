@@ -2,14 +2,10 @@
 
 namespace App\Http\Controllers;
 
-use App\Enums\RecordStatus;
 use App\Models\AuditLog;
-use App\Models\BirthRecord;
 use App\Models\CivilRecord;
 use App\Support\FileVault;
-use App\Models\DeathRecord;
 use App\Models\DocumentTypeDefinition;
-use App\Models\MarriageRecord;
 use App\Models\RecordField;
 use App\Models\RecordPage;
 use App\Models\ScanBatch;
@@ -17,17 +13,13 @@ use App\Models\ScanBatchPage;
 use App\Services\AuditLogger;
 use App\Support\CsvCell;
 use App\Support\RegistryFields;
-use App\Support\SimpleXlsx;
-use App\Services\RecordCsv;
 use App\Services\RecordFieldGrouper;
 use App\Support\LocalTime;
 use App\Support\SearchWords;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Response;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\ViewErrorBag;
@@ -43,17 +35,15 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  */
 class RecordController extends Controller
 {
-    /** The most records one download joins (Download selected, or all matching). */
-    public const EXPORT_LIMIT = 1000;
-
     /** See batchesKeptSince(): false until asked. */
     private \Illuminate\Support\Carbon|false|null $batchesKeptSince = false;
 
     public function __construct(private readonly RecordFieldGrouper $fieldGrouper) {}
 
     /**
-     * The archive's filters: the search words, type, status, the batch the
-     * records were saved from, and submitted dates.
+     * The archive's filters: the search words, type, the batch the records were
+     * saved from, a register book, and submitted dates. (Every record is
+     * Submitted, so there is no status filter.)
      *
      * @return array<string, array<int, string>>
      */
@@ -62,7 +52,6 @@ class RecordController extends Controller
         return [
             'q' => ['nullable', 'string', 'max:255'],
             'type' => ['nullable', 'string', 'exists:document_types,key'],
-            'status' => ['nullable', 'string', 'in:'.implode(',', array_column(RecordStatus::cases(), 'value'))],
             // A batch's id, or "single": records saved one file at a time.
             'batch' => ['nullable', 'string', 'regex:/^(single|[1-9][0-9]{0,9})$/'],
             // A register book of the chosen type (birth, death, marriage): its records.
@@ -86,7 +75,6 @@ class RecordController extends Controller
                 'documentTypeDefinition',
                 fn ($typeQuery) => $typeQuery->where('key', $type),
             ))
-            ->when($filters['status'] ?? null, fn ($q, $status) => $q->where('status', $status))
             // The records one batch saved (its pages know their record), or those saved
             // one file at a time since batches are kept (older ones cannot be told apart).
             ->when($filters['batch'] ?? null, fn ($q, $batch) => $batch === 'single'
@@ -161,12 +149,9 @@ class RecordController extends Controller
             'batches' => $this->savedBatches(isset($filters['batch']) && $filters['batch'] !== 'single' ? (int) $filters['batch'] : null),
             'filters' => $filters,
             'documentTypes' => DocumentTypeDefinition::ordered(),
-            // The Book filter, shown once a register type (birth, death, marriage) is picked.
+            // The Book filter, shown once a register type (birth, death, marriage) is
+            // picked; a book picked there is also what "Download Book N CSV" gives.
             'books' => $this->booksOf($filters['type'] ?? null),
-            // "Download one book as CSV": each register type's book numbers.
-            'booksByType' => collect(['birth', 'death', 'marriage'])
-                ->mapWithKeys(fn (string $type) => [$type => $this->booksOf($type)])
-                ->all(),
         ]);
     }
 
@@ -180,7 +165,7 @@ class RecordController extends Controller
      * "single" (one file at a time), or "unknown" (saved before batches were
      * kept, so either).
      *
-     * @return array<int, array{title: string, people: int, range: array{0: string, 1: string}|null, file: string|null, source: string, batch: array{id: int, label: string}|null}>
+     * @return array<int, array{title: string, people: int, range: array{0: string, 1: string}|null, file: string|null, source: string, books: list<string>|null, batch: array{id: int, label: string}|null}>
      */
     private function listDetails(LengthAwarePaginator $records): array
     {
@@ -214,8 +199,19 @@ class RecordController extends Controller
             ->get(['scan_batch_pages.record_id', 'scan_batches.id as batch_id', 'scan_batches.created_at as batch_created'])
             ->keyBy('record_id');
         $keptSince = $this->batchesKeptSince();
+        // The register book(s) each one's entries are in (birth, death, marriage), so
+        // the list says which book downloads it, or that none does (saved before the
+        // register tables were kept).
+        $booksOf = collect(['birth', 'death', 'marriage'])
+            ->flatMap(fn (string $type) => RegistryFields::model($type)::query()
+                ->whereIn('civil_record_id', $ids)
+                ->whereNotNull('book_no')
+                ->distinct()
+                ->get(['civil_record_id', 'book_no']))
+            ->groupBy('civil_record_id')
+            ->map(fn ($rows) => $rows->pluck('book_no')->map(fn ($book) => (string) $book)->unique()->sort(SORT_NATURAL)->values()->all());
 
-        return $page->mapWithKeys(function (CivilRecord $record) use ($people, $lines, $extraPages, $batchOf, $keptSince) {
+        return $page->mapWithKeys(function (CivilRecord $record) use ($people, $lines, $extraPages, $batchOf, $keptSince, $booksOf) {
             $count = (int) ($people[$record->getKey()] ?? 0);
             $titleField = $record->fields->first();
 
@@ -261,6 +257,10 @@ class RecordController extends Controller
                 'range' => $range,
                 'file' => $register ? null : $file,
                 'source' => $source,
+                // A register type's record: the books it is in ([] none); null for other types.
+                'books' => RegistryFields::model((string) ($record->documentTypeDefinition?->key ?? $record->doc_type?->value ?? '')) !== null
+                    ? ($booksOf[$record->getKey()] ?? [])
+                    : null,
                 'batch' => $fromBatch ? [
                     'id' => (int) $fromBatch->batch_id,
                     'label' => LocalTime::format(\Illuminate\Support\Carbon::parse($fromBatch->batch_created), 'j M, g:i a'),
@@ -369,65 +369,18 @@ class RecordController extends Controller
     }
 
     /**
-     * Download one document's checked values as CSV, one row per person, for the
-     * client's old system. UTF-8 with a byte-order mark, so Excel shows ñ and
-     * accents correctly.
-     */
-    public function csv(CivilRecord $record, Request $request, RecordCsv $csv, AuditLogger $audit): StreamedResponse
-    {
-        $record->load(['fields', 'documentTypeDefinition']);
-        $table = $csv->table($record);
-
-        $audit->log(
-            'record.exported',
-            $record,
-            new: ['rows' => count($table['rows'])],
-            description: "Downloaded record #{$record->getKey()} as CSV.",
-            actor: $request->user(),
-        );
-
-        // Excel: every cell is text, so a date stays 1957-02-11 (a CSV is re-read by Excel as a date).
-        if ($request->query('format') === 'xlsx') {
-            return response()->streamDownload(function () use ($table) {
-                echo SimpleXlsx::build($table['header'], $table['rows']);
-            }, $csv->baseName($record).'.xlsx', [
-                'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-                'Cache-Control' => 'no-store, no-cache',
-            ]);
-        }
-
-        return response()->streamDownload(function () use ($table) {
-            $handle = fopen('php://output', 'w');
-            fwrite($handle, "\u{FEFF}");
-            fputcsv($handle, $table['header']);
-            foreach ($table['rows'] as $row) {
-                fputcsv($handle, array_map([CsvCell::class, 'forCsv'], $row));
-            }
-            fclose($handle);
-        }, $csv->filename($record), [
-            'Content-Type' => 'text/csv; charset=UTF-8',
-            'Cache-Control' => 'no-store, no-cache',
-        ]);
-    }
-
-    /**
-     * Download one book's entries as one UTF-8 CSV. The type and book number
-     * are picked from dropdowns on the archive page. One row per register
-     * entry, with the certificate's typed columns as headers.
+     * Download one book's entries as one UTF-8 CSV: the archive's Type and Book
+     * filters pick it, and the results then offer "Download Book N CSV". One row
+     * per register entry, with the register's columns as headers.
      */
     public function downloadBook(Request $request): StreamedResponse
     {
         $validated = $request->validate([
             'type' => ['required', 'string', 'in:birth,death,marriage'],
             'book_no' => ['required', 'string', 'max:32'],
-            'format' => ['sometimes', 'in:csv,xlsx'],
         ]);
 
-        $model = match ($validated['type']) {
-            'birth' => BirthRecord::class,
-            'death' => DeathRecord::class,
-            'marriage' => MarriageRecord::class,
-        };
+        $model = RegistryFields::model($validated['type']);
 
         $records = $model::where('book_no', $validated['book_no'])
             ->get()
@@ -448,27 +401,15 @@ class RecordController extends Controller
                 'book_no' => $validated['book_no'],
                 'rows' => $records->count(),
             ],
-            description: "Downloaded book {$validated['book_no']} ({$validated['type']}) as ".(($validated['format'] ?? 'csv') === 'xlsx' ? 'Excel.' : 'CSV.'),
+            description: "Downloaded book {$validated['book_no']} ({$validated['type']}) as CSV.",
             actor: $request->user(),
         );
 
         $fileName = RegistryFields::fileName(
-            \App\Models\DocumentTypeDefinition::where('key', $validated['type'])->first()?->label() ?? ucfirst($validated['type']),
+            DocumentTypeDefinition::where('key', $validated['type'])->first()?->label() ?? ucfirst($validated['type']),
             "Book {$validated['book_no']}",
             now()->toDateString(),
         );
-
-        // Excel: every cell is text, so a date stays 1957-02-11 (a CSV is re-read by Excel as a date).
-        if (($validated['format'] ?? 'csv') === 'xlsx') {
-            return response()->streamDownload(function () use ($records, $columns) {
-                echo SimpleXlsx::build($columns, $records->map(
-                    fn ($record) => array_map(fn (string $column) => RegistryFields::exportCell($column, $record->getAttribute($column)), $columns),
-                )->all(), 'Book');
-            }, $fileName.'.xlsx', [
-                'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-                'Cache-Control' => 'no-store, no-cache',
-            ]);
-        }
 
         return response()->streamDownload(function () use ($records, $columns) {
             $handle = fopen('php://output', 'w');
@@ -487,68 +428,6 @@ class RecordController extends Controller
             'Content-Type' => 'text/csv; charset=UTF-8',
             'Cache-Control' => 'no-store, no-cache',
         ]);
-    }
-
-    /**
-     * Several records' typed tables at once: Download selected and Download all
-     * matching in the archive, and Download all at the end of a batch. Each
-     * table is the one that record's own CSV download gives (RecordCsv), so later
-     * edits are in it; the browser joins them into one CSV, or one Excel file with
-     * a sheet for all of them and one per record. Oldest record first.
-     *
-     * `ids` picks the records; without it, `all` takes every record the archive's
-     * filters (q, type, status, from, to) match. At most EXPORT_LIMIT records.
-     */
-    public function export(Request $request, RecordCsv $csv, AuditLogger $audit): JsonResponse
-    {
-        $validated = $request->validate([
-            'ids' => ['required_without:all', 'array', 'min:1', 'max:'.self::EXPORT_LIMIT],
-            'ids.*' => ['integer', 'min:1'],
-            'all' => ['sometimes', 'boolean'],
-            ...$this->filterRules(),
-        ], [
-            'ids.max' => 'Pick at most '.number_format(self::EXPORT_LIMIT).' records for one download.',
-        ]);
-
-        $query = CivilRecord::query()->with(['fields', 'documentTypeDefinition']);
-        if (! empty($validated['ids'])) {
-            $query->whereKey(array_map('intval', $validated['ids']));
-        } else {
-            $this->applyFilters($query, $validated, SearchWords::from($validated['q'] ?? null));
-        }
-
-        $count = (clone $query)->count();
-        if ($count > self::EXPORT_LIMIT) {
-            return response()->json([
-                'message' => number_format($count).' records match. One download takes at most '
-                    .number_format(self::EXPORT_LIMIT).': narrow the search or the dates first.',
-            ], 422);
-        }
-
-        $records = $query->orderBy('id')->get();
-        $tables = $records->map(function (CivilRecord $record) use ($csv) {
-            $table = $csv->table($record);
-
-            return [
-                'id' => $record->getKey(),
-                'type' => $record->typeShortLabel(),
-                'header' => $table['header'],
-                'rows' => $table['rows'],
-            ];
-        })->values();
-
-        $audit->log(
-            'record.exported',
-            new: [
-                'records' => $records->count(),
-                'rows' => $tables->sum(fn (array $table) => count($table['rows'])),
-                'ids' => $records->modelKeys(),
-            ],
-            description: "Downloaded {$records->count()} ".str('record')->plural($records->count()).' as one table.',
-            actor: $request->user(),
-        );
-
-        return response()->json(['records' => $tables], 200, ['Cache-Control' => 'no-store, no-cache']);
     }
 
     /**

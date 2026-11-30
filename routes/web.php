@@ -197,14 +197,10 @@ Route::middleware('auth')->group(function () {
      */
     Route::group([], function () {
         Route::get('records', [RecordController::class, 'index'])->name('records.index');
-        // One register book as one UTF-8 CSV: type + book number picked from dropdowns.
+        // One register book as one UTF-8 CSV: the Type and Book filters pick it.
         Route::get('records/books/download', [RecordController::class, 'downloadBook'])
             ->name('records.books.download');
-        // Several records' typed tables at once (Download selected / all matching, a batch's Download all).
-        Route::get('records/export', [RecordController::class, 'export'])->name('records.export');
         Route::get('records/{record}', [RecordController::class, 'show'])->name('records.show');
-        // One document's checked values as CSV, one row per person, for the client's old system.
-        Route::get('records/{record}/csv', [RecordController::class, 'csv'])->name('records.csv');
         Route::get('records/{record}/scan', [RecordController::class, 'scan'])->name('records.scan');
         Route::get('records/{record}/page', [RecordController::class, 'pageImage'])->name('records.page-image');
         Route::get('records/{record}/pages/{pageNo}/page', [RecordController::class, 'extraPageImage'])

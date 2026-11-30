@@ -2,7 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Enums\DocumentType;
 use App\Models\CivilRecord;
+use App\Models\MarriageRecord;
 use App\Models\RecordField;
 use App\Models\RecordPage;
 use App\Models\ScanBatch;
@@ -133,6 +135,48 @@ class RecordsArchiveListTest extends TestCase
             ->assertSee('16 records')
             ->assertDontSee('matching')
             ->assertDontSee('Clear all filters');
+    }
+
+    public function test_a_register_record_says_which_book_has_it_or_that_none_does(): void
+    {
+        $user = User::factory()->create();
+        $inBook = CivilRecord::factory()->ofType(DocumentType::Marriage)->submitted($user)->create(['created_by' => $user->getKey()]);
+        MarriageRecord::create(['civil_record_id' => $inBook->getKey(), 'book_no' => '12', 'page_no' => '3', 'reg_no' => '1', 'husband_name' => 'Juan', 'wife_name' => 'Maria']);
+        // Saved before the register tables were kept: no book has it.
+        CivilRecord::factory()->ofType(DocumentType::Marriage)->submitted($user)->create(['created_by' => $user->getKey()]);
+        // Not a register type: neither said.
+        CivilRecord::factory()->ofType(DocumentType::Custom)->submitted($user)->create(['created_by' => $user->getKey()]);
+
+        $response = $this->actingAs($user)->get(route('records.index'))->assertOk();
+
+        $response->assertSee('· Book 12')->assertSee('Not in a book');
+        $this->assertSame(1, substr_count($response->getContent(), 'Not in a book</span>'));
+    }
+
+    public function test_the_type_and_book_are_picked_once_in_the_filters(): void
+    {
+        $user = User::factory()->create();
+        MarriageRecord::create(['book_no' => '4', 'page_no' => '1', 'reg_no' => '1', 'husband_name' => 'Juan', 'wife_name' => 'Maria']);
+
+        // No separate download card: one Type picker, no Book picker until a register type is picked.
+        $this->actingAs($user)->get(route('records.index'))
+            ->assertOk()
+            ->assertDontSee('Download one book as CSV')
+            ->assertDontSee('id="bookType"', false)
+            ->assertDontSee('id="book"', false)
+            ->assertSee('No saved records yet')
+            ->assertDontSee('0 records');
+
+        // A register type without books says so.
+        $this->actingAs($user)->get(route('records.index', ['type' => 'death']))
+            ->assertOk()
+            ->assertSee('No books saved yet');
+
+        // A book picked: its download.
+        $this->actingAs($user)->get(route('records.index', ['type' => 'marriage', 'book' => '4']))
+            ->assertOk()
+            ->assertSee('Download Book 4 CSV')
+            ->assertSee('No records match');
     }
 
     private function batch(User $user, $createdAt): ScanBatch

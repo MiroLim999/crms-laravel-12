@@ -6,67 +6,14 @@
     // Every record has one status (Submitted), so there is no status filter or
     // column here.
     $hasFilters = collect($filters)->filter(fn ($value) => $value !== null && $value !== '')->isNotEmpty();
-    // A book picked (birth, death or marriage): Download gives that whole book, in page order.
+    // A register type (birth, death, marriage) has books: its Book filter is shown.
+    $registerType = in_array($filters['type'] ?? null, ['birth', 'death', 'marriage'], true) ? $filters['type'] : null;
+    // A book picked: the list shows its records, and "Download Book N CSV" gives that whole book, in page order.
     $book = $books !== [] && in_array((string) ($filters['book'] ?? ''), $books, true) ? (string) $filters['book'] : null;
 @endphp
 
 @section('content')
     <x-page-header title="Saved Records" />
-
-    {{-- Download one register book as one UTF-8 CSV: type + book number from dropdowns.
-         Its columns are the register's, in its fixed order (RegistryFields::keys). --}}
-    <x-card title="Download one book as CSV" subtitle="One CSV per book, one row per register entry. UTF-8.">
-        <form id="bookDownload" method="GET" action="{{ route('records.books.download') }}"
-              class="row g-3 align-items-end">
-            <input type="hidden" name="format" value="csv">
-            <div class="col-sm-6 col-lg-3">
-                <label for="bookType" class="form-label">Document type</label>
-                <select id="bookType" name="type" class="form-select">
-                    @foreach (['birth' => 'Birth', 'death' => 'Death', 'marriage' => 'Marriage'] as $key => $label)
-                        <option value="{{ $key }}" @selected(($filters['type'] ?? null) === $key)>{{ $label }}</option>
-                    @endforeach
-                </select>
-            </div>
-            <div class="col-sm-6 col-lg-3">
-                <label for="bookNo" class="form-label">Book number</label>
-                <select id="bookNo" name="book_no" class="form-select" required>
-                    <option value="" disabled selected>Select a type first</option>
-                </select>
-            </div>
-            <div class="col-sm-12 col-lg-3 d-grid">
-                <button type="submit" class="btn btn-primary" id="bookDownloadBtn">
-                    <i class="icon-base bx bx-download icon-sm me-1" aria-hidden="true"></i> Download CSV
-                </button>
-            </div>
-        </form>
-    </x-card>
-
-    <script @nonce>
-        // Fill the book-number dropdown for the chosen type; nothing to download without a book.
-        (() => {
-            const booksByType = @js($booksByType ?? []);
-            const typeSelect = document.getElementById('bookType');
-            const bookSelect = document.getElementById('bookNo');
-            const button = document.getElementById('bookDownloadBtn');
-
-            function fillBooks() {
-                const books = booksByType[typeSelect.value] ?? [];
-                const option = (value, text, disabled = false) => {
-                    const item = new Option(text, value, disabled, disabled);
-                    item.disabled = disabled;
-                    return item;
-                };
-                bookSelect.replaceChildren(
-                    books.length === 0 ? option('', 'No books for this type', true) : option('', 'Select a book number', true),
-                    ...books.map((book) => option(book, `Book ${book}`)),
-                );
-                button.disabled = books.length === 0;
-            }
-
-            typeSelect.addEventListener('change', fillBooks);
-            fillBooks();
-        })();
-    </script>
 
     <div id="recordsFilterCard">
     <x-card>
@@ -101,15 +48,19 @@
                 </select>
                 @error('type')<div class="invalid-feedback">{{ $message }}</div>@enderror
             </div>
-            {{-- A register type's books (Birth, Death, Marriage): one book's records, downloaded as that book. --}}
-            @if ($books !== [])
+            {{-- A register type's books (Birth, Death, Marriage): one book's records, and its download. --}}
+            @if ($registerType)
                 <div class="col-sm-6 col-lg-3 col-xl">
                     <label for="book" class="form-label">Book</label>
-                    <select id="book" name="book" class="form-select @error('book') is-invalid @enderror">
-                        <option value="">All</option>
-                        @foreach ($books as $number)
-                            <option value="{{ $number }}" @selected($book === $number)>Book {{ $number }}</option>
-                        @endforeach
+                    <select id="book" name="book" class="form-select @error('book') is-invalid @enderror" @disabled($books === [])>
+                        @if ($books === [])
+                            <option value="">No books saved yet</option>
+                        @else
+                            <option value="">All</option>
+                            @foreach ($books as $number)
+                                <option value="{{ $number }}" @selected($book === $number)>Book {{ $number }}</option>
+                            @endforeach
+                        @endif
                     </select>
                     @error('book')<div class="invalid-feedback">{{ $message }}</div>@enderror
                 </div>
@@ -170,10 +121,20 @@
 
     {{-- Swapped in place by the script below (filters, search, pages): no whole-page reload. --}}
     <div id="recordsResults" aria-live="polite">
-    <x-card class="mt-4" :title="number_format($records->total()).' '.($hasFilters ? 'matching ' : '').str('record')->plural($records->total())">
+    {{-- No title when empty: the empty state says it, not "0 records" above it too. --}}
+    <x-card class="mt-4" :title="$records->isEmpty() ? null : number_format($records->total()).' '.($hasFilters ? 'matching ' : '').str('record')->plural($records->total())">
+        {{-- A book picked in the filters: that whole book as one UTF-8 CSV, one row per register entry. --}}
+        @if ($book !== null)
+            <x-slot:actions>
+                <a href="{{ route('records.books.download', ['type' => $registerType, 'book_no' => $book]) }}"
+                   class="btn btn-sm btn-primary" id="bookDownload" download>
+                    <i class="icon-base bx bx-download icon-sm me-1" aria-hidden="true"></i> Download Book {{ $book }} CSV
+                </a>
+            </x-slot:actions>
+        @endif
         @if ($records->isEmpty())
-            <x-empty-state icon="bx-folder-open" title="No records match"
-                           message="Adjust the search, or digitise a new certificate." />
+            <x-empty-state icon="bx-folder-open" :title="$hasFilters ? 'No records match' : 'No saved records yet'"
+                           :message="$hasFilters ? 'Change the search or the filters, or press Reset.' : 'Digitise a certificate in New Document: it is listed here once saved.'" />
         @else
             <div class="table-responsive">
                 <table class="table table-hover align-middle">
@@ -188,7 +149,7 @@
                     <tbody>
                         @foreach ($records as $record)
                             <tr>
-                                @php($detail = $details[$record->getKey()] ?? ['title' => $record->title(), 'people' => 0, 'range' => null, 'file' => null, 'source' => 'unknown', 'batch' => null])
+                                @php($detail = $details[$record->getKey()] ?? ['title' => $record->title(), 'people' => 0, 'range' => null, 'file' => null, 'source' => 'unknown', 'books' => null, 'batch' => null])
                                 <td class="records-list__record">
                                     <a href="{{ route('records.show', $record) }}" class="fw-medium records-list__title">{{ $detail['title'] }}</a>
                                     {{-- Every record is locked once submitted: only one that is not says so. --}}
@@ -206,6 +167,12 @@
                                             @endif
                                             @if ($detail['file'])
                                                 · {{ $detail['file'] }}
+                                            @endif
+                                            {{-- A register record: the book that downloads it, or that none does. --}}
+                                            @if ($detail['books'] !== null && $detail['books'] !== [])
+                                                · {{ str('Book')->plural(count($detail['books'])) }} {{ implode(', ', $detail['books']) }}
+                                            @elseif ($detail['books'] === [])
+                                                · <span class="text-warning" title="Saved before register books were kept, so no book download has it.">Not in a book</span>
                                             @endif
                                         </small>
                                     </div>
@@ -301,7 +268,6 @@
                 }
                 if (push) window.history.pushState({ records: true }, '', response.url || url);
                 document.title = page.title || document.title;
-                setUpResults();
                 if (scroll) results.scrollIntoView({ block: 'start', behavior: 'smooth' });
             } catch (error) {
                 if (error.name === 'AbortError') return;
@@ -391,10 +357,5 @@
         });
         window.addEventListener('popstate', () => loadRecords(window.location.href, { push: false }));
         window.history.replaceState({ records: true }, '', window.location.href);
-
-        // Results swapped in: nothing more to set up on them.
-        function setUpResults() {}
-
-        setUpResults();
     </script>
 @endpush

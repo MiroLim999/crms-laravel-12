@@ -9,7 +9,6 @@ use App\Models\CivilRecord;
 use App\Models\DocumentTemplate;
 use App\Models\OcrModel;
 use App\Models\User;
-use App\Services\RecordCsv;
 use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -71,10 +70,12 @@ class SavedRegisterEditTest extends TestCase
         $this->assertSame($record->getKey(), $ana->civil_record_id);
         $this->assertSame(2, BirthRecord::where('civil_record_id', $record->getKey())->count());
 
-        // The record's download (and so the book's) has the fix, rows in their order.
-        $table = app(RecordCsv::class)->table($record->fresh());
-        $name = array_search('name', $table['header'], true);
-        $this->assertSame(['ANA CRUZ', 'BEN SANTOS'], array_column($table['rows'], $name));
+        // The book's download has the fix, rows in their order.
+        $csv = $this->actingAs($this->user)
+            ->get(route('records.books.download', ['type' => 'birth', 'book_no' => $ana->book_no]))
+            ->assertOk()->streamedContent();
+        $lines = array_map(fn (string $line) => str_getcsv($line, ',', '"', ''), array_values(array_filter(preg_split('/\r?\n/', preg_replace('/^\x{FEFF}/u', '', $csv)))));
+        $this->assertSame(['ANA CRUZ', 'BEN SANTOS'], array_column(array_slice($lines, 1), array_search('name', $lines[0], true)));
 
         $log = AuditLog::where('action', 'record.edited')->latest('id')->firstOrFail();
         $this->assertSame('Ana Crus', $log->old_values['register']['05']['name']);
@@ -194,8 +195,11 @@ class SavedRegisterEditTest extends TestCase
             ->assertOk();
 
         $this->assertSame([$record->getKey()], $response->viewData('records')->pluck('id')->all());
-        // The book is downloaded from "Download one book as CSV", not from the list.
-        $response->assertSee('id="bookDownload"', false)->assertDontSee('Download Book 7');
+        // The picked book is offered as a download on the results.
+        $response->assertSee('Download Book 7 CSV')
+            ->assertSee(e(route('records.books.download', ['type' => 'birth', 'book_no' => '7'])), false);
+        // Without a book: no download.
+        $this->actingAs($this->user)->get(route('records.index', ['type' => 'birth']))->assertDontSee('id="bookDownload"', false);
 
         // Without a book: every birth record.
         $all = $this->actingAs($this->user)->get(route('records.index', ['type' => 'birth']))->assertOk();
