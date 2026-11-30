@@ -13,8 +13,11 @@ use Illuminate\Validation\ValidationException;
  */
 final class GeometryInput
 {
-    /** The most points one bent row line is sent as (two per column, and its ends). */
-    public const MAX_PATH_POINTS = 2 * 60 + 2;
+    /**
+     * The most points one bent row line is sent as: per column its two ends and up
+     * to 4 points added inside it (ledger-grid.js MAX_BEND_POINTS), and the line's ends.
+     */
+    public const MAX_PATH_POINTS = (2 + 4) * 60 + 2;
 
     /**
      * The geometry can arrive as one JSON input (geometry_json), which keeps a

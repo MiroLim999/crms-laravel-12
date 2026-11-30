@@ -106,19 +106,27 @@ class LedgerTemplateAndExportTest extends TestCase
             'grouping_mode' => 'auto',
             'fields_json' => json_encode([], JSON_THROW_ON_ERROR),
             'columns_json' => json_encode(self::COLUMNS, JSON_THROW_ON_ERROR),
-            'ruled_ys_json' => json_encode([0.2, 0.5, 0.8], JSON_THROW_ON_ERROR),
+            'ruled_ys_json' => json_encode([0.2, 0.4, 0.6, 0.8], JSON_THROW_ON_ERROR),
             // Line 1 bent: column 2's left end up, its right end down. An older lone number is a
             // left end, a shift past ±0.2 is held there, and a line moved nowhere is straight (null).
+            // Line 3 straight at its ends but curved by points added inside column 1: kept, sorted
+            // across the column, those outside it (t not between 0 and 1) dropped, at most 4.
             'ruled_bends_json' => json_encode([
                 [[0, 0], [-0.01, 0.02]],
                 [0.5, 0],
+                [[0, 0, [[0.7, 0.01], [0.3, -0.005], [1.2, 0.01]]], [0, 0]],
                 [[0, 0], [0, 0]],
             ], JSON_THROW_ON_ERROR),
             'publish' => 1,
         ])->assertRedirect()->assertSessionHasNoErrors();
 
         $template = DocumentTemplate::where('name', 'Bent register')->firstOrFail();
-        $this->assertEquals([[[0, 0], [-0.01, 0.02]], [[0.2, 0], [0, 0]], null], $template->ruled_bends);
+        $this->assertEquals([
+            [[0, 0], [-0.01, 0.02]],
+            [[0.2, 0], [0, 0]],
+            [[0, 0, [[0.3, -0.005], [0.7, 0.01]]], [0, 0]],
+            null,
+        ], $template->ruled_bends);
 
         $this->actingAs($admin)->get(route('templates.edit', $template))
             ->assertOk()

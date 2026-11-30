@@ -19,21 +19,38 @@
  * dragging a grip sideways moves that end only, and Alt+drag pulls that end
  * anywhere (up or down too, which turns the line about its other end).
  *
- * With `bendable`, each column's part of a line has a small square at each end
- * (on the column's left and right edges, the table's own two ends included):
- * dragging one moves that end up or down (`bends[i][c]` = [left, right], page
- * fractions; the line is then drawn one piece per column). Shift+drag moves
+ * With `bendable`, a line has a small square on every column edge it crosses
+ * (the table's own two ends included): dragging one moves the line there up or
+ * down (`bends[i][c]` = [left, right], page fractions; the line is then drawn
+ * one piece per column). Where two columns meet, one square moves both their
+ * ends, so the line stays joined there as the scan reads it. Shift+drag moves
  * that same square on every line at once, for a column whose lines all sit a
  * little off. A line's grip follows its bent end.
+ *
+ * A double-click on a line adds a square inside a column (`bends[i][c][2]`,
+ * see fitBends), to curve the line round a capital or a tail there; a
+ * double-click on such a square takes it away again.
+ *
+ * The squares show on the line under the pointer and the selected line only,
+ * so they do not cover the writing. A square clicked stays picked: the arrow
+ * keys move it (nudgePicked) and Delete puts it back (removePicked).
  *
  * The layer keeps no rows of its own: the page renders the rows it holds and
  * is told about every change, so undo and the server see one set of rows.
  */
 
-import { clampRuledY, nearestLine, rowLineY, shiftRuledYs } from './ledger-grid.js';
+import { MAX_BEND_POINTS, clampRuledY, nearestLine, rowLineY, shiftRuledYs } from './ledger-grid.js';
 
 /** The shortest a stretched line may be, as a share of the page's width. */
 const MIN_SPAN = 0.05;
+/** Column edges closer than this (share of the page's width) meet: one square moves both. */
+const JOIN = 0.004;
+/** The pointer within this many screen pixels of a line shows that line's squares. */
+const NEAR_PIXELS = 14;
+/** A point added inside a column stays this many screen pixels from the column's edges. */
+const POINT_EDGE_PIXELS = 10;
+/** How far a line's square may move from where the line would be (as fitBends keeps it). */
+const MAX_BEND = 0.2;
 /** The most a line may be turned (degrees). */
 const MAX_LINE_TILT = 25;
 
@@ -56,20 +73,21 @@ export class RowLineLayer {
      * @param {(spans: {l: number, r: number}[]) => void} [options.onStretchAll]  Every line selected and a grip
      *   dragged sideways: that end of every line moved by the same amount (each line's new span).
      * @param {boolean} [options.bendable]  Each column's part of a line can be moved up or down.
-     * @param {(index: number, column: number, dy: number, side: 'l'|'r') => void} [options.onBend]
-     * @param {(bends: number[][][]) => void} [options.onBendAll]  A square Shift+dragged: that end of that
-     *   column moved on every line (every line's bends, per column [left, right]).
+     * @param {(bends: Array) => void} [options.onBendAll]  A square moved, added or taken away (dragged,
+     *   Shift+dragged on every line, nudged with the arrow keys): every line's bends as they now are
+     *   (per line, per column [left, right] or [left, right, points]; see fitBends), one undo step.
+     * @param {(message: string) => void} [options.onNotice]  Why a point could not be added.
      */
     constructor({
         overlay, printedLines = () => null, onSelect = () => {}, onMove = () => {}, onRemove = () => {},
-        stretchable = false, onStretch = () => {}, onStretchAll = () => {}, bendable = false, onBend = () => {},
-        onBendAll = () => {},
+        stretchable = false, onStretch = () => {}, onStretchAll = () => {}, bendable = false,
+        onBendAll = () => {}, onNotice = () => {},
     }) {
+        this.onNotice = onNotice;
         this.stretchable = stretchable;
         this.onStretch = onStretch;
         this.onStretchAll = onStretchAll;
         this.bendable = bendable;
-        this.onBend = onBend;
         this.onBendAll = onBendAll;
         this.overlay = overlay;
         this.printedLines = printedLines;
@@ -77,6 +95,13 @@ export class RowLineLayer {
         this.onMove = onMove;
         this.onRemove = onRemove;
         this.state = { rows: [], left: 0, right: 1, selected: null, estimated: new Set(), locked: false, tilt: 0, tilts: [], spans: [], columns: [], bends: [], aspect: 1 };
+        // The line under the pointer (its squares show), the square picked for the
+        // arrow keys ({index, key}), each line as drawn ({xs, ys}, for finding the
+        // line under the pointer) and the lines being dragged.
+        this.near = null;
+        this.picked = null;
+        this.paths = [];
+        this.dragging = null;
 
         this.layer = document.createElement('div');
         this.layer.className = 'row-line-layer';
@@ -93,13 +118,26 @@ export class RowLineLayer {
             event.stopPropagation();
         });
 
-        // Each column's piece of each line, with its handle (bendable only). A layer of
-        // its own: the row layer's children are its lines, one each.
+        // A bent line's pieces (bendable only), and above them its squares. Layers of
+        // their own: the row layer's children are its lines, one each.
         this.pieces = document.createElement('div');
         this.pieces.className = 'row-line-layer row-line-layer--pieces';
         this.pieces.setAttribute('aria-hidden', 'true');
         overlay.appendChild(this.pieces);
-        this.pieces.addEventListener('pointerdown', (event) => this.bend(event));
+        this.handles = document.createElement('div');
+        this.handles.className = 'row-line-layer row-line-layer--handles';
+        this.handles.setAttribute('aria-hidden', 'true');
+        overlay.appendChild(this.handles);
+        this.handles.addEventListener('pointerdown', (event) => this.bend(event));
+
+        if (bendable) {
+            // The line the pointer is near shows its squares; leaving the page hides them.
+            overlay.addEventListener('pointermove', (event) => this.track(event));
+            overlay.addEventListener('pointerleave', () => this.setNear(null));
+            // Before the markers see it: a double-click on a line adds a square there,
+            // on a square added that way takes it away.
+            overlay.addEventListener('dblclick', (event) => this.addOrRemovePoint(event), true);
+        }
     }
 
     /**
@@ -116,6 +154,11 @@ export class RowLineLayer {
     render(state = {}, dragging = null) {
         this.state = { ...this.state, ...state };
         const { rows, left, right, selected, estimated, locked, aspect } = this.state;
+        this.dragging = dragging;
+        // A picked square goes with its line: another line selected, or the line gone, lets go of it.
+        if (this.picked && (this.picked.index >= rows.length || locked
+            || (selected !== 'all' && selected !== this.picked.index))) this.picked = null;
+        if (this.near !== null && this.near >= rows.length) this.near = null;
 
         this.layer.classList.toggle('is-locked', Boolean(locked));
         // The lines' elements are kept and updated, not replaced: a click selects
@@ -171,12 +214,30 @@ export class RowLineLayer {
         return side === 'l' ? Number(raw) || 0 : 0;
     }
 
+    /** The points added inside column `column` on line `index`: [[t, dy], ...], left to right (see fitBends). */
+    pointsOf(index, column) {
+        const raw = this.state.bends?.[index]?.[column];
+        const points = Array.isArray(raw) && Array.isArray(raw[2]) ? raw[2] : [];
+        return points
+            .filter((point) => Array.isArray(point) && Number(point[0]) > 0 && Number(point[0]) < 1)
+            .map((point) => [Number(point[0]), Number(point[1]) || 0])
+            .sort((a, b) => a[0] - b[0]);
+    }
+
+    /** Every line's bends as they stand, as copies: per line, per column [left, right, points]. */
+    bendTable() {
+        const count = this.state.columns?.length ?? 0;
+        return this.state.rows.map((_, line) => Array.from({ length: count }, (_, c) => [
+            this.bendOf(line, c, 'l'), this.bendOf(line, c, 'r'), this.pointsOf(line, c).map((point) => [...point]),
+        ]));
+    }
+
     /**
-     * Line `index` as one piece per column it crosses. Each piece has a handle at
-     * each end (on the column's left and right edges): dragging one moves that end
-     * only, the piece's other end stays, and no other column changes. The line's
-     * own ends have one too when they are on a column's edge (`lineEnd`; its grip
-     * goes with it); an end part way across a column has none and does not move.
+     * Line `index` as one piece per column it crosses, each with the ends it can
+     * move: on the column's left and right edges, and the line's own ends when they
+     * are on a column's edge (`startEnd`, `finishEnd`; its grip goes with it). An
+     * end part way across a column does not move. `points` are those added inside
+     * the column, where the line reaches them (k: their place in pointsOf).
      */
     piecesOf(index) {
         const { l, r } = this.spanOf(index);
@@ -189,10 +250,14 @@ export class RowLineLayer {
             const finishEnd = Math.abs(column.r - r) <= 0.002;
             const left = column.l > l + 0.002 || startEnd;
             const right = column.r < r - 0.002 || finishEnd;
+            const width = column.r - column.l;
             pieces.push({
                 column: c, xa, xb, left, right, startEnd, finishEnd,
                 dl: left ? this.bendOf(index, c, 'l') : 0,
                 dr: right ? this.bendOf(index, c, 'r') : 0,
+                points: this.pointsOf(index, c)
+                    .map(([t, dy], k) => ({ x: column.l + t * width, dy, k }))
+                    .filter((point) => point.x > xa + 0.0005 && point.x < xb - 0.0005),
             });
         });
         return pieces;
@@ -209,130 +274,350 @@ export class RowLineLayer {
 
     isBent(index) {
         return this.bendable && (this.state.columns?.length ?? 0) > 0
-            && this.piecesOf(index).some((piece) => Math.abs(piece.dl) > 1e-9 || Math.abs(piece.dr) > 1e-9);
-    }
-
-    /** Each line drawn one piece per column (when bent), with a handle at each end of each piece. */
-    renderPieces(dragging = null) {
-        const { rows, columns, aspect, selected, estimated, locked } = this.state;
-        this.pieces.classList.toggle('is-locked', Boolean(locked));
-        const pieces = [];
-        if (this.bendable && columns?.length) {
-            rows.forEach((y, index) => {
-                const angle = this.angleOf(index);
-                const own = this.piecesOf(index).map((piece) => ({
-                    ...piece,
-                    index,
-                    // Each end where its own handle put it, on the line as it is turned.
-                    ya: rowLineY(y + piece.dl, piece.xa, angle, aspect),
-                    yb: rowLineY(y + piece.dr, piece.xb, angle, aspect),
-                }));
-                // The line stays one line: where no column covers it (before the first column,
-                // between columns apart, after the last), a plain piece joins the ends either
-                // side of the gap, from the line's own end grips to the columns' squares.
-                const { l, r } = this.spanOf(index);
-                const joint = (xa, ya, xb, yb) => {
-                    if (xb - xa > 0.0005) pieces.push({ index, connector: true, xa, xb, ya, yb, left: false, right: false, column: -1 });
-                };
-                let x = l;
-                let yAt = rowLineY(y, l, angle, aspect);
-                own.forEach((piece) => {
-                    joint(x, yAt, piece.xa, piece.ya);
-                    pieces.push(piece);
-                    x = piece.xb;
-                    yAt = piece.yb;
-                });
-                joint(x, yAt, r, rowLineY(y, r, angle, aspect));
-            });
-        }
-        while (this.pieces.children.length > pieces.length) this.pieces.lastElementChild.remove();
-        while (this.pieces.children.length < pieces.length) this.pieces.appendChild(createPiece());
-
-        pieces.forEach((piece, k) => {
-            const node = this.pieces.children[k];
-            // In pixels the run is (xb - xa) * width and the rise (yb - ya) * height (aspect = width / height).
-            const turn = Math.atan2(piece.yb - piece.ya, (piece.xb - piece.xa) * aspect) * 180 / Math.PI;
-            const length = Math.hypot(piece.xb - piece.xa, (piece.yb - piece.ya) / aspect);
-            node.style.top = `${piece.ya * 100}%`;
-            node.style.left = `${piece.xa * 100}%`;
-            node.style.width = `${length * 100}%`;
-            node.style.transform = Math.abs(turn) > 1e-6 ? `rotate(${turn}deg)` : '';
-            node.classList.toggle('is-bent', this.isBent(piece.index));
-            node.classList.toggle('is-selected', selected === 'all' || piece.index === selected);
-            node.classList.toggle('is-estimated', estimated.has(rowKey(rows[piece.index])));
-            node.classList.toggle('is-dragging', Boolean(dragging?.has(piece.index)));
-            // An end part way across a column has no handle. On the line's own end the
-            // handle sits just inside the grip, so both can be taken.
-            node.querySelectorAll('.row-line__bend').forEach((handle) => {
-                const side = handle.dataset.side;
-                const shown = side === 'l' ? piece.left : piece.right;
-                handle.classList.toggle('d-none', !shown);
-                handle.classList.toggle('is-line-end', Boolean(side === 'l' ? piece.startEnd : piece.finishEnd));
-                handle.dataset.index = String(piece.index);
-                handle.dataset.column = String(shown ? piece.column : -1);
-                handle.title = `Row line ${piece.index + 1}, column ${piece.column + 1}, ${side === 'l' ? 'left' : 'right'} end: `
-                    + 'drag up or down to move this end (the other end and the other columns stay). '
-                    + 'Shift+drag: this end of this column on every line.';
-            });
-        });
+            && this.piecesOf(index).some((piece) => Math.abs(piece.dl) > 1e-9 || Math.abs(piece.dr) > 1e-9
+                || piece.points.some((point) => Math.abs(point.dy) > 1e-9));
     }
 
     /**
-     * A column edge's handle dragged: that point of its line moves up or down, between
-     * its neighbours. Shift: that point on every line that has it, by the same amount
-     * (each still kept between its own neighbours).
+     * Line `index` as drawn: `line`, its points left to right ({x, y}, page
+     * fractions), and `handles`, its squares ({x, y, dy, refs, key, end, point}).
+     * `refs` are the bends a square moves ([column, 0 | 1] for a column's left or
+     * right end, [column, 2, k] for a point inside it). Where two columns meet,
+     * one square holds both ends (the scan reads the line through one point
+     * there, so the line is never drawn apart at a column edge).
      */
-    bend(event) {
-        const handle = event.target instanceof Element ? event.target.closest('.row-line__bend') : null;
-        if (!handle || Number(handle.dataset.column) < 0 || event.button !== 0 || this.state.locked) return;
+    nodesOf(index) {
+        const { rows, aspect } = this.state;
+        const y = rows[index];
+        const angle = this.angleOf(index);
+        const at = (x, dy) => rowLineY(y + dy, x, angle, aspect);
+        const { l, r } = this.spanOf(index);
+        const line = [];
+        const handles = [];
+        this.piecesOf(index).forEach((piece) => {
+            line.push({ x: piece.xa, y: at(piece.xa, piece.dl) });
+            if (piece.left) handles.push({ x: piece.xa, dy: piece.dl, refs: [[piece.column, 0]], end: piece.startEnd ? 'l' : null });
+            piece.points.forEach((point) => {
+                line.push({ x: point.x, y: at(point.x, point.dy) });
+                handles.push({ x: point.x, dy: point.dy, refs: [[piece.column, 2, point.k]], end: null, point: true });
+            });
+            line.push({ x: piece.xb, y: at(piece.xb, piece.dr) });
+            if (piece.right) handles.push({ x: piece.xb, dy: piece.dr, refs: [[piece.column, 1]], end: piece.finishEnd ? 'r' : null });
+        });
+        // The line's own ends, where no column's piece already starts or finishes it.
+        if (!line.length || line[0].x > l + 1e-6) line.unshift({ x: l, y: at(l, 0) });
+        if (line[line.length - 1].x < r - 1e-6) line.push({ x: r, y: at(r, 0) });
+
+        const joined = [];
+        handles.forEach((handle) => {
+            const last = joined[joined.length - 1];
+            const meets = last && !last.point && !handle.point && !last.end && !handle.end
+                && last.refs[last.refs.length - 1][1] === 1 && handle.refs[0][1] === 0
+                && handle.x - last.x <= JOIN;
+            if (meets) {
+                joined[joined.length - 1] = {
+                    x: (last.x + handle.x) / 2, dy: (last.dy + handle.dy) / 2, refs: [...last.refs, ...handle.refs], end: null,
+                };
+            } else {
+                joined.push(handle);
+            }
+        });
+        joined.forEach((handle) => {
+            handle.key = handle.refs.map(([c, slot, k]) => (slot === 2 ? `${c}p${k}` : `${c}${slot ? 'r' : 'l'}`)).join('+');
+            handle.y = at(handle.x, handle.dy);
+        });
+        return { line, handles: joined };
+    }
+
+    /** Line `index`'s square `key` as it stands now, or null. */
+    handleOf(index, key) {
+        if (!Number.isInteger(index) || index < 0 || index >= this.state.rows.length) return null;
+        return this.nodesOf(index).handles.find((handle) => handle.key === key) ?? null;
+    }
+
+    /** How far line `index`'s squares may go: not past the lines above and below, nor off the page. */
+    limitOf(line) {
+        const { rows } = this.state;
+        const gap = 0.004;
+        return {
+            low: Math.max(-MAX_BEND, (line > 0 ? rows[line - 1] + gap : 0) - rows[line]),
+            high: Math.min(MAX_BEND, (line < rows.length - 1 ? rows[line + 1] - gap : 1) - rows[line]),
+        };
+    }
+
+    /** Each line drawn one piece per stretch between its squares (when bent), and its squares. */
+    renderPieces() {
+        const { rows, columns, aspect, selected, estimated, locked } = this.state;
+        const dragging = this.dragging;
+        this.pieces.classList.toggle('is-locked', Boolean(locked));
+        this.handles.classList.toggle('is-locked', Boolean(locked));
+        const segments = [];
+        const handles = [];
+        this.paths = [];
+        if (this.bendable && columns?.length) {
+            rows.forEach((_, index) => {
+                const { line, handles: own } = this.nodesOf(index);
+                this.paths[index] = { xs: line.map((point) => point.x), ys: line.map((point) => point.y) };
+                if (this.isBent(index)) {
+                    for (let k = 1; k < line.length; k += 1) {
+                        if (Math.hypot(line[k].x - line[k - 1].x, line[k].y - line[k - 1].y) > 1e-6) {
+                            segments.push({ index, a: line[k - 1], b: line[k] });
+                        }
+                    }
+                }
+                own.forEach((handle) => handles.push({ ...handle, index }));
+            });
+        }
+
+        while (this.pieces.children.length > segments.length) this.pieces.lastElementChild.remove();
+        while (this.pieces.children.length < segments.length) this.pieces.appendChild(createPiece());
+        segments.forEach(({ index, a, b }, k) => {
+            const node = this.pieces.children[k];
+            // In pixels the run is (b.x - a.x) * width and the rise (b.y - a.y) * height (aspect = width / height).
+            const turn = Math.atan2(b.y - a.y, (b.x - a.x) * aspect) * 180 / Math.PI;
+            const length = Math.hypot(b.x - a.x, (b.y - a.y) / aspect);
+            node.style.top = `${a.y * 100}%`;
+            node.style.left = `${a.x * 100}%`;
+            node.style.width = `${length * 100}%`;
+            node.style.transform = Math.abs(turn) > 1e-6 ? `rotate(${turn}deg)` : '';
+            node.classList.toggle('is-selected', selected === 'all' || index === selected);
+            node.classList.toggle('is-estimated', estimated.has(rowKey(rows[index])));
+            node.classList.toggle('is-dragging', Boolean(dragging?.has(index)));
+        });
+
+        while (this.handles.children.length > handles.length) this.handles.lastElementChild.remove();
+        while (this.handles.children.length < handles.length) this.handles.appendChild(createHandle());
+        handles.forEach((handle, k) => {
+            const node = this.handles.children[k];
+            node.style.left = `${handle.x * 100}%`;
+            node.style.top = `${handle.y * 100}%`;
+            node.dataset.index = String(handle.index);
+            node.dataset.key = handle.key;
+            // On the line's own end the grip is there: the square sits just inside it, so both can be taken.
+            node.classList.toggle('is-line-start', handle.end === 'l');
+            node.classList.toggle('is-line-finish', handle.end === 'r');
+            node.classList.toggle('is-point', Boolean(handle.point));
+            node.classList.toggle('is-selected', selected === 'all' || handle.index === selected);
+            node.classList.toggle('is-estimated', estimated.has(rowKey(rows[handle.index])));
+            node.title = handleTitle(handle);
+        });
+        this.updateShown();
+    }
+
+    /**
+     * Which squares show: those of the selected line, of the line under the
+     * pointer and of the lines being dragged, and the picked one.
+     */
+    updateShown() {
+        const { selected } = this.state;
+        const dragging = this.dragging;
+        [...this.handles.children].forEach((node) => {
+            const index = Number(node.dataset.index);
+            const picked = Boolean(this.picked && this.picked.index === index && this.picked.key === node.dataset.key);
+            node.classList.toggle('is-picked', picked);
+            node.classList.toggle('is-dragging', Boolean(dragging?.has(index)));
+            node.classList.toggle('is-shown', picked || index === selected || index === this.near || Boolean(dragging?.has(index)));
+        });
+    }
+
+    /** The pointer moved over the page: show the squares of the line it is near. */
+    track(event) {
+        if (this.dragging || this.state.locked || !this.paths.length) return;
+        const box = this.overlay.getBoundingClientRect();
+        if (box.width < 1 || box.height < 1) return;
+        this.setNear(this.lineNear((event.clientX - box.left) / box.width, (event.clientY - box.top) / box.height, box));
+    }
+
+    setNear(index) {
+        if (index === this.near) return;
+        this.near = index;
+        this.updateShown();
+    }
+
+    /** The line within NEAR_PIXELS of the page point (px, py), the nearest one, or null. */
+    lineNear(px, py, box) {
+        const reach = NEAR_PIXELS / Math.max(1, box.width);
+        let best = null;
+        let bestDistance = NEAR_PIXELS;
+        this.paths.forEach((path, index) => {
+            if (!path || path.xs.length < 2) return;
+            if (px < path.xs[0] - reach || px > path.xs[path.xs.length - 1] + reach) return;
+            const distance = Math.abs(interpolate(px, path.xs, path.ys) - py) * box.height;
+            if (distance <= bestDistance) {
+                best = index;
+                bestDistance = distance;
+            }
+        });
+        return best;
+    }
+
+    /**
+     * A double-click on a square added inside a column takes it away. On a line
+     * inside a column, it adds one there, where the line already is (nothing
+     * moves until it is dragged), picked for the arrow keys.
+     */
+    addOrRemovePoint(event) {
+        if (this.state.locked || !this.state.rows.length) return;
+        const target = event.target instanceof Element ? event.target : null;
+        const square = target?.closest('.row-line__bend');
+        if (square) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (square.classList.contains('is-point')) this.removePoint(Number(square.dataset.index), square.dataset.key);
+            return;
+        }
+        if (target?.closest('.row-line__grip')) return;
+
+        const box = this.overlay.getBoundingClientRect();
+        if (box.width < 1 || box.height < 1) return;
+        const px = (event.clientX - box.left) / box.width;
+        const py = (event.clientY - box.top) / box.height;
+        const index = this.lineNear(px, py, box);
+        if (index === null) return;
+        const columns = this.state.columns ?? [];
+        const column = columns.findIndex((candidate) => px > candidate.l && px < candidate.r);
+        if (column < 0) return;
         event.preventDefault();
         event.stopPropagation();
 
-        const index = Number(handle.dataset.index);
-        const column = Number(handle.dataset.column);
-        const side = handle.dataset.side === 'r' ? 'r' : 'l';
-        const end = side === 'r' ? 1 : 0;
+        const { l, r } = this.spanOf(index);
+        const edge = POINT_EDGE_PIXELS / box.width;
+        // Too near a column edge: the square already there does it.
+        if (px < Math.max(columns[column].l, l) + edge || px > Math.min(columns[column].r, r) - edge) return;
+        const table = this.bendTable();
+        const points = table[index][column][2];
+        if (points.length >= MAX_BEND_POINTS) {
+            this.onNotice(`A row line can have at most ${MAX_BEND_POINTS} added points in one column.`);
+            return;
+        }
+        const path = this.paths[index];
+        const base = rowLineY(this.state.rows[index], px, this.angleOf(index), this.state.aspect);
+        const t = Math.round(((px - columns[column].l) / (columns[column].r - columns[column].l)) * 100000) / 100000;
+        points.push([t, interpolate(px, path.xs, path.ys) - base]);
+        points.sort((a, b) => a[0] - b[0]);
+        this.picked = { index, key: `${column}p${points.findIndex((point) => point[0] === t)}` };
+        this.onSelect(index);
+        this.onBendAll(table);
+    }
+
+    /** Take away line `index`'s added point `key` (one undo step). */
+    removePoint(index, key) {
+        const match = /^(\d+)p(\d+)$/.exec(String(key));
+        if (!match || !Number.isInteger(index) || index < 0 || index >= this.state.rows.length) return;
+        const table = this.bendTable();
+        const points = table[index][Number(match[1])]?.[2];
+        if (!points || !points[Number(match[2])]) return;
+        points.splice(Number(match[2]), 1);
+        this.picked = null;
+        this.onBendAll(table);
+    }
+
+    /** A square was clicked and is held for the arrow keys. */
+    get hasPicked() {
+        return this.picked !== null;
+    }
+
+    /** Let go of the picked square. True when one was picked. */
+    clearPicked() {
+        if (!this.picked) return false;
+        this.picked = null;
+        this.updateShown();
+        return true;
+    }
+
+    /** The picked square moved `pixels` screen pixels down (up when negative), one undo step. True when done. */
+    nudgePicked(pixels) {
+        if (!this.picked || this.state.locked) return false;
+        const { index, key } = this.picked;
+        const handle = this.handleOf(index, key);
+        if (!handle) {
+            this.clearPicked();
+            return false;
+        }
+        const height = Math.max(1, this.overlay.getBoundingClientRect().height);
+        const table = this.bendTable();
+        setRefs(table[index], handle.refs, clampTo(handle.dy + pixels / height, this.limitOf(index)));
+        this.onBendAll(table);
+        return true;
+    }
+
+    /**
+     * Delete on the picked square: an added point is taken away, a column edge's
+     * square goes back onto the straight line. True when done.
+     */
+    removePicked() {
+        if (!this.picked || this.state.locked) return false;
+        const { index, key } = this.picked;
+        const handle = this.handleOf(index, key);
+        if (!handle) {
+            this.clearPicked();
+            return false;
+        }
+        if (handle.point) {
+            this.removePoint(index, key);
+            return true;
+        }
+        const table = this.bendTable();
+        setRefs(table[index], handle.refs, 0);
+        this.onBendAll(table);
+        return true;
+    }
+
+    /**
+     * A square dragged: the line moves there, up or down, between its neighbours.
+     * Shift: that square on every line that has it, by the same amount (each still
+     * kept between its own neighbours). A click without a drag picks the square
+     * for the arrow keys.
+     */
+    bend(event) {
+        const node = event.target instanceof Element ? event.target.closest('.row-line__bend') : null;
+        if (!node || event.button !== 0 || this.state.locked) return;
+        event.preventDefault();
+        event.stopPropagation();
+
+        const index = Number(node.dataset.index);
+        const key = node.dataset.key;
+        const handle = this.handleOf(index, key);
+        if (!handle) return;
         const { rows } = this.state;
         const originalBends = this.state.bends;
-        const gap = 0.004;
-        const count = this.state.columns.length;
-        // Every line's bends as they stand, per column [left, right].
-        const start = rows.map((_, line) => Array.from({ length: count }, (_, c) => [this.bendOf(line, c, 'l'), this.bendOf(line, c, 'r')]));
-        // The lines that move: this one, or (Shift) every line with a handle at this point.
-        const hasHandle = (line) => this.piecesOf(line).some((piece) => piece.column === column && (end ? piece.right : piece.left));
-        const moving = event.shiftKey ? rows.map((_, line) => line).filter(hasHandle) : [index];
-        // Each stays between the lines above and below.
-        const limits = new Map(moving.map((line) => [line, {
-            low: (line > 0 ? rows[line - 1] + gap : 0) - rows[line],
-            high: (line < rows.length - 1 ? rows[line + 1] - gap : 1) - rows[line],
-        }]));
+        const start = this.bendTable();
+        // An added point is its own line's only; a column edge's square is on every line that reaches it.
+        const from = new Map(event.shiftKey && !handle.point
+            ? rows.map((_, line) => [line, line === index ? handle : this.handleOf(line, key)]).filter(([, own]) => own)
+            : [[index, handle]]);
+        const moving = new Set(from.keys());
+        const limits = new Map([...moving].map((line) => [line, this.limitOf(line)]));
         const pageY = (clientY) => {
-            const box = this.pieces.getBoundingClientRect();
+            const box = this.overlay.getBoundingClientRect();
             return (clientY - box.top) / Math.max(1, box.height);
         };
         const startY = pageY(event.clientY);
         let current = start;
         let moved = false;
+        this.picked = { index, key };
         this.onSelect(index);
+        this.updateShown();
 
         const move = (moveEvent) => {
+            // A click that wobbles a pixel only picks the square.
+            if (!moved && Math.abs(moveEvent.clientY - event.clientY) < 2) return;
+            moved = true;
             const dy = pageY(moveEvent.clientY) - startY;
             current = start.map((own, line) => {
-                const limit = limits.get(line);
-                if (!limit) return own;
-                const next = own.map((ends) => [...ends]);
-                next[column][end] = Math.min(limit.high, Math.max(limit.low, own[column][end] + dy));
+                const square = from.get(line);
+                if (!square) return own;
+                const next = own.map(([l, r, points]) => [l, r, points.map((point) => [...point])]);
+                setRefs(next, square.refs, clampTo(square.dy + dy, limits.get(line)));
                 return next;
             });
-            moved = moving.some((line) => Math.abs(current[line][column][end] - start[line][column][end]) > 1e-9);
-            this.render({ bends: current }, new Set(moving));
+            this.render({ bends: current }, moving);
         };
         const finish = () => {
             window.removeEventListener('pointermove', move);
             window.removeEventListener('pointerup', finish);
             window.removeEventListener('pointercancel', finish);
             if (!moved) this.render({ bends: originalBends });
-            else if (moving.length === 1 && moving[0] === index && !event.shiftKey) this.onBend(index, column, current[index][column][end], side);
             else this.onBendAll(current);
         };
         window.addEventListener('pointermove', move);
@@ -482,21 +767,62 @@ function gripOf(event) {
     return event.target instanceof Element ? event.target.closest('.row-line__grip') : null;
 }
 
-/** One row line: the dashed rule and a grip at each end of the table. */
+/** One stretch of a bent row line, between two of its squares (or its ends). */
 function createPiece() {
     const piece = document.createElement('div');
     piece.className = 'row-line row-line__piece';
     const rule = document.createElement('span');
     rule.className = 'row-line__rule';
     piece.appendChild(rule);
-    // A handle at each end of the piece (its column's left and right edges).
-    ['l', 'r'].forEach((side) => {
-        const handle = document.createElement('span');
-        handle.className = `row-line__bend is-${side === 'l' ? 'start' : 'end'}`;
-        handle.dataset.side = side;
-        piece.appendChild(handle);
-    });
     return piece;
+}
+
+/** One square on a row line (see nodesOf). */
+function createHandle() {
+    const handle = document.createElement('span');
+    handle.className = 'row-line__bend';
+    return handle;
+}
+
+/** What a square does, on hover. */
+function handleTitle(handle) {
+    const line = `Row line ${handle.index + 1}`;
+    const keys = 'Click it, then ↑/↓ nudges it (Shift: 10 px); Delete puts it back.';
+    if (handle.point) {
+        return `${line}, a point you added in column ${handle.refs[0][0] + 1}: drag up or down to curve the line here. `
+            + 'Double-click it to take it away. Click it, then ↑/↓ nudges it (Shift: 10 px).';
+    }
+    const [column, side] = handle.refs[0];
+    const where = handle.refs.length > 1
+        ? `where columns ${column + 1} and ${handle.refs[1][0] + 1} meet`
+        : (handle.end ? `its ${handle.end === 'l' ? 'left' : 'right'} end` : `column ${column + 1}'s ${side ? 'right' : 'left'} edge`);
+    return `${line}, ${where}: drag up or down to move the line here (Shift+drag: here on every line). ${keys} `
+        + 'Double-click the line inside a column to add a point there.';
+}
+
+/** Set the bends `refs` (see nodesOf) of one line's [left, right, points] per column to `value`. */
+function setRefs(line, refs, value) {
+    refs.forEach(([column, slot, k]) => {
+        if (slot === 2) {
+            if (line[column]?.[2]?.[k]) line[column][2][k][1] = value;
+        } else if (line[column]) {
+            line[column][slot] = value;
+        }
+    });
+}
+
+const clampTo = (value, { low, high }) => Math.min(high, Math.max(low, value));
+
+/** y at x along the points (xs rising), held level past either end. */
+function interpolate(x, xs, ys) {
+    if (x <= xs[0]) return ys[0];
+    for (let k = 1; k < xs.length; k += 1) {
+        if (x <= xs[k]) {
+            const run = xs[k] - xs[k - 1];
+            return run > 0 ? ys[k - 1] + (ys[k] - ys[k - 1]) * (x - xs[k - 1]) / run : ys[k];
+        }
+    }
+    return ys[ys.length - 1];
 }
 
 function createRow() {

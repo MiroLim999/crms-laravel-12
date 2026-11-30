@@ -11,7 +11,9 @@ import {
     distributeRuledYs,
     fieldsOverLedger,
     fieldsToColumns,
+    fitBends,
     fitColumnsToPrinted,
+    MAX_BEND_POINTS,
     clampRowAngle,
     fitTilts,
     followFirstAndLastLine,
@@ -24,6 +26,7 @@ import {
     nearestLine,
     remapRuledYs,
     respaceTilts,
+    rowLinePaths,
     rowLineY,
     shiftRuledYs,
     tiltColumns,
@@ -498,4 +501,34 @@ test('overlapping neighbour columns meet half way; a sliver of a gap closes; a r
     assert.equal(field, boxes[4]);
     // Already side by side: nothing moves.
     assert.equal(columnsSideBySide(next), next);
+});
+
+test('points added inside a column are kept with a line’s bends, sorted, at most MAX_BEND_POINTS', () => {
+    const many = [[0.9, 0.01], [0.1, 0.01], [0.5, -0.01], [0.3, 0], [0.7, 0], [0.8, 0]];
+    const [curved, straight, plain] = fitBends([
+        [[0, 0, [[0.6, 0.01], [0.2, -0.02], [1.5, 0.01], [0, 0.01]]], [0, 0]],
+        [[0, 0], [0, 0]],
+        [[0.01, 0], [0, 0, many]],
+    ], 3, 2);
+    // Only those across the column (0 < t < 1), left to right.
+    assert.deepEqual(curved, [[0, 0, [[0.2, -0.02], [0.6, 0.01]]], [0, 0]]);
+    assert.equal(straight, null);
+    // A column without points keeps its plain [left, right]; too many are cut to the first ones.
+    assert.deepEqual(plain[0], [0.01, 0]);
+    assert.equal(plain[1][2].length, MAX_BEND_POINTS);
+    assert.deepEqual(plain[1][2].map(([t]) => t), [0.1, 0.3, 0.5, 0.7]);
+    // A point that leaves the line where it was still counts: the line keeps it.
+    assert.deepEqual(fitBends([[[0, 0, [[0.5, 0]]]]], 1, 1), [[[0, 0, [[0.5, 0]]]]]);
+});
+
+test('a row line is read through the points added inside a column, and one point where two columns meet', () => {
+    const columns = [{ x: 0.1, y: 0.1, w: 0.4, h: 0.8 }, { x: 0.5, y: 0.1, w: 0.4, h: 0.8 }];
+    const bends = [
+        null,
+        [[0, 0.01, [[0.5, 0.03]]], [0.01, 0]],
+    ];
+    const paths = rowLinePaths([0.3, 0.6], columns, { bends });
+    // Line 2: its left end, the point half across column 1, both columns' ends at x = 0.5 at one height, its right end.
+    assert.deepEqual(paths[1], [[0.1, 0.6], [0.3, 0.63], [0.5, 0.61], [0.5, 0.61], [0.9, 0.6]]);
+    assert.deepEqual(paths[0], [[0.1, 0.3], [0.5, 0.3], [0.5, 0.3], [0.9, 0.3]]);
 });

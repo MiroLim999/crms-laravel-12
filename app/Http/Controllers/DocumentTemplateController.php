@@ -39,6 +39,9 @@ use Throwable;
  */
 class DocumentTemplateController extends Controller
 {
+    /** The most points a row line may have added inside one column (ledger-grid.js MAX_BEND_POINTS). */
+    private const MAX_BEND_POINTS = 4;
+
     public function __construct(
         private readonly AuditLogger $audit,
         private readonly TemplateSampleStorage $samples,
@@ -1128,6 +1131,8 @@ class DocumentTemplateController extends Controller
             }, array_keys(array_values($validated['ruled_ys'] ?? [])));
 
         // One bend per row line: per column [left, right] shifts within ±0.2 of the page, or null (straight).
+        // A column may also hold points added inside it (ledger-grid.js fitBends): a third entry,
+        // [[t, dy], ...], t across the column (0 to 1), at most MAX_BEND_POINTS.
         // Read from the request itself, as the spans are.
         $bends = array_values((array) $request->input('ruled_bends', []));
         $validated['ruled_bends'] = $validated['columns'] === null
@@ -1138,11 +1143,33 @@ class DocumentTemplateController extends Controller
                     return null;
                 }
                 $fit = fn ($value) => round(max(-0.2, min(0.2, is_numeric($value) ? (float) $value : 0.0)), 5);
-                $ends = array_map(fn ($pair) => is_array($pair)
-                    ? [$fit(array_values($pair)[0] ?? 0), $fit(array_values($pair)[1] ?? 0)]
-                    : [$fit($pair), 0.0], array_values($bend));
+                $points = function ($list) use ($fit): array {
+                    $kept = [];
+                    foreach (array_values(is_array($list) ? $list : []) as $point) {
+                        $point = is_array($point) ? array_values($point) : [];
+                        $t = is_numeric($point[0] ?? null) ? (float) $point[0] : 0.0;
+                        if ($t > 0 && $t < 1) {
+                            $kept[] = [round($t, 5), $fit($point[1] ?? 0)];
+                        }
+                    }
+                    usort($kept, fn ($a, $b) => $a[0] <=> $b[0]);
 
-                return collect($ends)->flatten()->contains(fn ($value) => $value != 0) ? $ends : null;
+                    return array_slice($kept, 0, self::MAX_BEND_POINTS);
+                };
+                $ends = array_map(function ($pair) use ($fit, $points) {
+                    if (! is_array($pair)) {
+                        return [$fit($pair), 0.0];
+                    }
+                    $pair = array_values($pair);
+                    $inside = $points($pair[2] ?? null);
+
+                    return $inside === []
+                        ? [$fit($pair[0] ?? 0), $fit($pair[1] ?? 0)]
+                        : [$fit($pair[0] ?? 0), $fit($pair[1] ?? 0), $inside];
+                }, array_values($bend));
+
+                return collect($ends)->contains(fn ($ends) => $ends[0] != 0 || $ends[1] != 0 || isset($ends[2]))
+                    ? $ends : null;
             }, array_keys(array_values($validated['ruled_ys'] ?? [])));
 
         $fieldErrors = [];

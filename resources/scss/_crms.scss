@@ -6073,61 +6073,78 @@ html.layout-menu-collapsed .global-sidebar-toggle .bx-chevron-left {
   display: none;
 }
 
-.row-line__piece {
-  // A straight line shows its own rule: its pieces only carry the handles.
-  &:not(.is-bent) > .row-line__rule {
-    display: none;
-  }
+// A bent line's stretches between its squares (row-lines.js renderPieces).
+// Each is a .row-line too, so it takes the line's colours.
 
-  // Each handle: a small square on a column's left edge line, the point it moves.
-  .row-line__bend {
+// The squares (row-lines.js nodesOf): on every column edge a line crosses (one
+// where two columns meet), and round ones for points added inside a column.
+// Only the selected line's, the line under the pointer's and the picked one
+// show, so they do not cover the writing.
+.row-line__bend {
+  position: absolute;
+  display: none;
+  inline-size: .55rem;
+  block-size: .55rem;
+  background-color: #0a8a96;
+  border: 1px solid #fff;
+  border-radius: .1rem;
+  box-shadow: 0 1px 2px rgba(var(--crms-shadow-rgb), .4);
+  cursor: ns-resize;
+  pointer-events: auto;
+  touch-action: none;
+  transform: translate(-50%, -50%);
+
+  // A little more to take hold of than the square shows.
+  &::before {
     position: absolute;
-    inset-block-start: 0;
-    inset-inline-start: 0;
-    inline-size: .45rem;
-    block-size: .45rem;
-    background-color: #0a8a96;
-    border: 1px solid #fff;
-    border-radius: .1rem;
-    box-shadow: 0 1px 2px rgba(var(--crms-shadow-rgb), .4);
-    cursor: ns-resize;
-    pointer-events: auto;
-    touch-action: none;
-    transform: translate(-50%, -50%);
+    inset: -.3rem;
+    content: "";
   }
 
-  // The right end's handle sits on the column's right edge (its left one on the left edge).
-  .row-line__bend.is-end {
-    inset-inline-start: 100%;
+  &.is-shown,
+  &.is-picked {
+    display: block;
   }
 
-  // On the line's own end the grip is there: its handle sits just inside it, along
+  // On the line's own end the grip is there: the square sits just inside it, along
   // the line, so the grip (move the line) and the square (move this end) can both be taken.
-  .row-line__bend.is-line-end {
+  &.is-line-start {
     transform: translate(calc(-50% + .8rem), -50%);
   }
 
-  .row-line__bend.is-end.is-line-end {
+  &.is-line-finish {
     transform: translate(calc(-50% - .8rem), -50%);
   }
 
-  &.is-estimated .row-line__bend {
+  // A point added with a double-click.
+  &.is-point {
+    border-radius: 50%;
+  }
+
+  &.is-estimated {
     background-color: #e59500;
   }
 
-  &.is-selected .row-line__bend {
+  &.is-selected {
     background-color: var(--bs-primary);
   }
 
-  &.is-dragging .row-line__bend,
-  .row-line__bend:hover {
+  // Clicked: the arrow keys move it.
+  &.is-picked {
+    background-color: var(--bs-primary);
+    box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--bs-primary);
+  }
+
+  &.is-dragging,
+  &:hover {
     background-color: var(--bs-danger);
   }
 }
 
 // Over the column boxes, even a hovered or selected one (z-index 3), as the
-// lines' own end grips are: a column's handle is never hidden by its column.
-.row-line-layer--pieces {
+// lines' own end grips are: a column's square is never hidden by its column.
+.row-line-layer--pieces,
+.row-line-layer--handles {
   z-index: 4;
 
   &.is-locked .row-line__bend {

@@ -735,16 +735,34 @@ export function ledgerGridProblems(columns, ys, { minGap = MIN_ROW_GAP, aspect =
  * `count` row lines' bends for `columns` columns (the Align step's and the
  * Template Builder's column squares): per line, each column's [left end, right
  * end] moved up or down (page fractions, within ±0.2), or null for a straight
- * line. A lone number (an older bend) is a left end. Seen and lined up against
- * only: a page is read by one height per row line.
+ * line. A lone number (an older bend) is a left end.
+ *
+ * A column's part of a line may also bend inside the column (a point added
+ * with a double-click, for a tall capital or a tail in a wide cell): a third
+ * entry, [[t, dy], ...], each t how far across the column (0 to 1, left to
+ * right) and dy how far that point is moved, as the ends are. At most
+ * MAX_BEND_POINTS per column; a column without any keeps its plain [left, right].
  */
+export const MAX_BEND_POINTS = 4;
+
 export function fitBends(list, count, columns) {
     const fit = (dy) => Math.max(-0.2, Math.min(0.2, Math.round((Number(dy) || 0) * 100000) / 100000));
+    const fitPoints = (points) => (Array.isArray(points) ? points : [])
+        .filter((point) => Array.isArray(point) && Number(point[0]) > 0 && Number(point[0]) < 1)
+        .map((point) => [Math.round(Number(point[0]) * 100000) / 100000, fit(point[1])])
+        .sort((a, b) => a[0] - b[0])
+        // Two points at one place are one.
+        .filter((point, k, all) => k === 0 || point[0] - all[k - 1][0] > 0.001)
+        .slice(0, MAX_BEND_POINTS);
     return Array.from({ length: count }, (_, index) => {
         const raw = Array.isArray(list) ? list[index] : null;
         if (!Array.isArray(raw) || raw.length !== columns) return null;
-        const shifts = raw.map((ends) => (Array.isArray(ends) ? [fit(ends[0]), fit(ends[1])] : [fit(ends), 0]));
-        return shifts.some(([l, r]) => l !== 0 || r !== 0) ? shifts : null;
+        const shifts = raw.map((ends) => {
+            if (!Array.isArray(ends)) return [fit(ends), 0];
+            const points = fitPoints(ends[2]);
+            return points.length ? [fit(ends[0]), fit(ends[1]), points] : [fit(ends[0]), fit(ends[1])];
+        });
+        return shifts.some(([l, r, points]) => l !== 0 || r !== 0 || points?.length) ? shifts : null;
     });
 }
 
@@ -754,7 +772,8 @@ export function fitBends(list, count, columns) {
  * its own ends (`spans[i]`, else the table's edges), turned by the table's
  * tilt (the columns' median) and its own (`tilts[i]` degrees more), through
  * its held height at the middle of the page; each column's piece of it ends
- * where its bends put it (`bends[i][c]` = [left, right] moved up or down).
+ * where its bends put it (`bends[i][c]` = [left, right] moved up or down),
+ * through any points added inside the column (`bends[i][c][2]`, see fitBends).
  * What the server reads a bent or turned line along: one height per line
  * would read a curled page's rows on the straight.
  *
@@ -793,7 +812,13 @@ export function rowLinePaths(rows, columns, { tilts = [], spans = [], bends = nu
             // square (row-lines.js); an end part way across a column does not.
             const dl = bend && column.l > l - 0.002 ? bend[c][0] : 0;
             const dr = bend && column.r < r + 0.002 ? bend[c][1] : 0;
-            points.push(at(xa, dl), at(xb, dr));
+            points.push(at(xa, dl));
+            // Points added inside the column (a curve round a capital), where the line reaches them.
+            (bend?.[c]?.[2] ?? []).forEach(([t, dy]) => {
+                const x = column.l + t * (column.r - column.l);
+                if (x > xa + 0.0005 && x < xb - 0.0005) points.push(at(x, dy));
+            });
+            points.push(at(xb, dr));
         });
         // The line's own ends, where no column's piece already starts or finishes it.
         if (!points.length || points[0][0] > round(l)) points.unshift(at(l));

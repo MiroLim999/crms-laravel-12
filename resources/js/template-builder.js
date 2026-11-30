@@ -1985,6 +1985,25 @@ document.addEventListener('keydown', (event) => {
         return;
     }
 
+    // A square on a row line clicked: the arrow keys move it (Shift: 10 px), Delete
+    // puts it back (an added point goes), Esc lets go of it (the line stays selected).
+    if (!commandPressed && !event.altKey && rowLines.hasPicked) {
+        if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+            event.preventDefault();
+            rowLines.nudgePicked((event.key === 'ArrowUp' ? -1 : 1) * (event.shiftKey ? 10 : 1));
+            return;
+        }
+        if (event.key === 'Delete' || event.key === 'Backspace') {
+            event.preventDefault();
+            rowLines.removePicked();
+            return;
+        }
+        if (event.key === 'Escape') {
+            rowLines.clearPicked();
+            return;
+        }
+    }
+
     // Every row line selected: the arrow keys move them all (Shift: 10 px), Esc lets go.
     // Delete does nothing (the grid keeps its lines).
     if (!commandPressed && !event.altKey && allRulesSelected) {
@@ -2324,21 +2343,12 @@ const rowLines = new RowLineLayer({
         ));
         applyGrid(ruledYs, marker.toJSON(), fitTilts(rowTilts, ruledYs.length), own);
     },
-    // As in the Align step: a square at each end of each column's part of a line,
-    // dragged up or down, moves that end only (seen and lined up against only).
+    // As in the Align step: a square on each column edge (one where two columns meet)
+    // moves the line there up or down; a double-click adds one inside a column.
     bendable: true,
-    onBend: (index, column, dy, side) => {
-        const count = bendColumns().length;
-        if (index < 0 || index >= ruledYs.length || column < 0 || column >= count) return;
-        applyGrid(ruledYs, marker.toJSON(), rowTilts, rowSpans, fitBends(rowBends, ruledYs.length, count).map((bend, line) => {
-            if (line !== index) return bend;
-            const shifts = bend ? bend.map((ends) => [...ends]) : Array.from({ length: count }, () => [0, 0]);
-            shifts[column][side === 'r' ? 1 : 0] = dy;
-            return shifts;
-        }));
-    },
-    // A square Shift+dragged: that end of that column on every line, one undo step.
+    // A square dragged (Shift: on every line), nudged, added or taken away: one undo step.
     onBendAll: (bends) => applyGrid(ruledYs, marker.toJSON(), rowTilts, rowSpans, bends),
+    onNotice: (message) => showBuilderError(message),
 });
 
 const ruleKey = rowKey;

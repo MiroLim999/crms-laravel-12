@@ -225,9 +225,14 @@
                                         <div class="marker-shortcuts-menu__title">Row lines</div>
                                         <div><span>Drag the dot at a line's end</span><small>Move that line (<kbd>Shift</kbd>: all lines)</small></div>
                                         <div><span>Click a dot, then <kbd>↑</kbd> or <kbd>↓</kbd></span><small>Nudge it (<kbd>Shift</kbd>: 10 px)</small></div>
-                                        <div><span><kbd>Del</kbd> / <kbd>⌫</kbd> or double-click a dot</span><small>Remove that line</small></div>
+                                        <div><span><kbd>Del</kbd> / <kbd>⌫</kbd></span><small>Remove that line</small></div>
                                         <div><span><kbd>Esc</kbd></span><small>Let go of the line</small></div>
                                         <div><span><kbd>Alt</kbd> / <kbd>⌥</kbd> + drag a dot</span><small>Snap the line onto a printed line (it moves freely without)</small></div>
+                                        <div><span>Point at a line</span><small>Show its squares (one on each column edge)</small></div>
+                                        <div><span>Drag a square</span><small>Move the line there (<kbd>Shift</kbd>: on every line)</small></div>
+                                        <div><span>Click a square, then <kbd>↑</kbd> or <kbd>↓</kbd></span><small>Nudge it (<kbd>Shift</kbd>: 10 px); <kbd>Del</kbd> puts it back</small></div>
+                                        <div><span>Double-click a line in a column</span><small>Add a point to curve it round a capital or tail</small></div>
+                                        <div><span>Double-click a round point</span><small>Take it away</small></div>
                                         <div class="marker-shortcuts-menu__title">Table grid</div>
                                         <div><span>Type a row count, <kbd>Enter</kbd></span><small>Space that many rows evenly</small></div>
                                         <div><span>Tilt <kbd>↺</kbd> <kbd>↻</kbd></span><small>Turn the selected fields, or the table when none is selected, 0.1° (<kbd>Shift</kbd>: 1°); or type the degrees</small></div>

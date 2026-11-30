@@ -194,9 +194,18 @@
                                                 all lines)</small></div>
                                         <div><span>Click a dot, then <kbd>↑</kbd> or <kbd>↓</kbd></span><small>Nudge it
                                                 (<kbd>Shift</kbd>: 10 px)</small></div>
-                                        <div><span><kbd>Del</kbd> or double-click a dot</span><small>Remove that line</small>
+                                        <div><span><kbd>Del</kbd></span><small>Remove that line</small>
                                         </div>
                                         <div><span><kbd>Esc</kbd></span><small>Let go of the line</small></div>
+                                        <div><span>Point at a line</span><small>Show its squares (one on each column
+                                                edge)</small></div>
+                                        <div><span>Drag a square</span><small>Move the line there (<kbd>Shift</kbd>: on
+                                                every line)</small></div>
+                                        <div><span>Click a square, then <kbd>↑</kbd> or <kbd>↓</kbd></span><small>Nudge it
+                                                (<kbd>Shift</kbd>: 10 px); <kbd>Del</kbd> puts it back</small></div>
+                                        <div><span>Double-click a line in a column</span><small>Add a point to curve it round
+                                                a capital or tail</small></div>
+                                        <div><span>Double-click a round point</span><small>Take it away</small></div>
                                     @endif
 
                                     <div class="marker-shortcuts-menu__title">Line crops, after Detect</div>
@@ -2584,11 +2593,11 @@
             onStretch: (index, stretched) => stretchRow(index, stretched),
             // Gridlines → All lines and a grip dragged sideways: that end of every line.
             onStretchAll: (spans) => stretchAllRows(spans),
-            // A handle in each column: that column's part of the line moves up or down (on screen only).
+            // A square on each column edge (one where two columns meet) moves the line there up or
+            // down; Shift+drag, there on every line; a double-click adds one inside a column.
             bendable: true,
-            onBend: (index, column, dy, side) => bendRow(index, column, dy, side),
-            // Shift+drag on a square: that end of that column on every line at once.
             onBendAll: (bends) => bendAllRows(bends),
+            onNotice: (message) => showGridMessage(message),
         });
 
         const ledgerColumns = (boxes) => boxes.filter((box) => box.kind === 'column');
@@ -2922,20 +2931,7 @@
             rowsChanged();
         }
 
-        /** One end (`side` 'l' or 'r') of column `column`'s part of row line `index` moved by `dy`, one undo step. */
-        function bendRow(index, column, dy, side = 'l') {
-            const count = bendColumns().length;
-            if (index < 0 || index >= gridRows.length || column < 0 || column >= count) return;
-            rowBends = fitBends(rowBends, gridRows.length, count).map((bend, line) => {
-                if (line !== index) return bend;
-                const shifts = bend ? bend.map((ends) => [...ends]) : Array.from({ length: count }, () => [0, 0]);
-                shifts[column][side === 'r' ? 1 : 0] = dy;
-                return shifts;
-            });
-            rowsChanged();
-        }
-
-        /** Every line's bends at once (a square Shift+dragged), one undo step. */
+        /** Every line's bends at once (a square dragged, nudged, added or taken away), one undo step. */
         function bendAllRows(bends) {
             rowBends = fitBends(bends, gridRows.length, bendColumns().length);
             rowsChanged();
@@ -10386,6 +10382,25 @@
 
             const commandPressed = event.ctrlKey || event.metaKey;
             const key = event.key.toLowerCase();
+
+            // A square on a row line clicked: the arrow keys move it (Shift: 10 px), Delete
+            // puts it back (an added point goes), Esc lets go of it (the line stays selected).
+            if (rowLines.hasPicked && !commandPressed && !event.altKey) {
+                if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+                    event.preventDefault();
+                    rowLines.nudgePicked((event.key === 'ArrowUp' ? -1 : 1) * (event.shiftKey ? 10 : 1));
+                    return;
+                }
+                if (event.key === 'Delete' || event.key === 'Backspace') {
+                    event.preventDefault();
+                    rowLines.removePicked();
+                    return;
+                }
+                if (event.key === 'Escape') {
+                    rowLines.clearPicked();
+                    return;
+                }
+            }
 
             // Every row line selected: the arrow keys move them all (Shift: 10 px), Esc lets go.
             // Delete does nothing (a ledger keeps its lines).
