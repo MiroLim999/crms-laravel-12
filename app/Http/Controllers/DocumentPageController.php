@@ -20,6 +20,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
@@ -274,7 +275,10 @@ class DocumentPageController extends Controller
         }
 
         try {
-            $result = $this->markers->snap($image->getRealPath(), $geometry, (bool) ($validated['lines_only'] ?? false));
+            $linesOnly = (bool) ($validated['lines_only'] ?? false);
+            $result = $linesOnly
+                ? $this->printedLines($image, $geometry)
+                : $this->markers->snap($image->getRealPath(), $geometry);
         } catch (LineMarkersException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
@@ -293,6 +297,40 @@ class DocumentPageController extends Controller
             'bends' => $result['fit']['ruled_bends'] ?? null,
             'lines' => $result['lines'] ?? ['vertical' => [], 'horizontal' => []],
         ]);
+    }
+
+    /**
+     * The printed lines of a page, as it opens (nothing is fitted).
+     *
+     * They depend on the page alone, and every page switch, spread and "new
+     * page" asks for them again, each time starting Python afresh (about a
+     * second). The website answers one request at a time on Windows, so a Snap
+     * clicked meanwhile would wait. They are kept for a while under a
+     * fingerprint of the image (and of the script, so a changed detector is not
+     * answered from the old lines).
+     *
+     * @param  array<string, mixed>  $geometry
+     * @return array<string, mixed>
+     */
+    private function printedLines(UploadedFile $image, array $geometry): array
+    {
+        $script = (string) config('services.line_markers.script');
+        $key = 'snap-lines:'.sha1_file($image->getRealPath()).':'.(is_file($script) ? filemtime($script) : 0);
+
+        $lines = Cache::get($key);
+        if (! is_array($lines)) {
+            $lines = $this->markers->snap($image->getRealPath(), $geometry, true)['lines'] ?? null;
+            // Only an answer is remembered, never a missing one.
+            if (is_array($lines)) {
+                Cache::put($key, $lines, now()->addMinutes(30));
+            }
+        }
+
+        return [
+            'fit' => ['fitted' => false, 'reason' => 'Only the printed lines were asked for.'],
+            'geometry' => $geometry,
+            'lines' => $lines ?? ['vertical' => [], 'horizontal' => []],
+        ];
     }
 
     /**

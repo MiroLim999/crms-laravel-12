@@ -575,6 +575,17 @@ class LineOutlinePipelineTest extends TestCase
         $this->assertTrue($markers->calls[1]['linesOnly']);
         $this->assertArrayNotHasKey('ruled_paths', $markers->calls[1]['geometry']);
 
+        // The same page again (a page switch, a spread): its lines are remembered, Python is not started again.
+        $this->actingAs($user)->withHeader('Accept', 'application/json')
+            ->post(route('documents.pages.snap'), [
+                'page' => UploadedFile::fake()->image('page.png', 800, 600),
+                'geometry_json' => json_encode($this->geometry(), JSON_THROW_ON_ERROR),
+                'lines_only' => '1',
+            ])
+            ->assertOk()
+            ->assertJsonPath('lines.horizontal', [0.1]);
+        $this->assertCount(2, $markers->calls);
+
         // Paths that do not match the row lines one for one are left out: the rows are read straight.
         $this->actingAs($user)->withHeader('Accept', 'application/json')
             ->post(route('documents.pages.snap'), [
