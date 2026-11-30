@@ -382,6 +382,73 @@ def _apply_homography(h, x, y):
     return (h[0, 0] * x + h[0, 1] * y + h[0, 2]) / w, (h[1, 0] * x + h[1, 1] * y + h[1, 2]) / w
 
 
+def outline_map(corners, edge_points=None):
+    """The table's outline as clicked: a function taking (u, v) in the unit
+    square (0, 0 top-left, 1, 1 bottom-right) to page points.
+
+    `corners`: top-left, top-right, bottom-right, bottom-left. Without
+    `edge_points` the outline is the four corners' perspective (a homography).
+    `edge_points`: extra dots a person put on the outline where the page curls,
+    each taken onto the side it is nearest. Each side then runs through its
+    dots: how far each dot is from the straight side is spread smoothly along
+    the side (nothing at its corners), and across the table from one side to
+    the opposite one (a Coons patch), so a curled page's lines start curled.
+    """
+    corners = np.asarray(corners, float)
+    h = _homography([(0, 0), (1, 0), (1, 1), (0, 1)], corners)
+    if edge_points is None or len(edge_points) == 0:
+        return lambda u, v: _apply_homography(h, u, v)
+
+    from scipy.interpolate import PchipInterpolator
+
+    inverse = np.linalg.inv(h)
+    # Per side (top, right, bottom, left): (where along it 0..1, its dot's offset from the straight side).
+    sides = [[], [], [], []]
+    for x, y in np.asarray(edge_points, float):
+        u, v = (float(value) for value in _apply_homography(inverse, x, y))
+        side = int(np.argmin([abs(v), abs(1 - u), abs(1 - v), abs(u)]))
+        t = u if side in (0, 2) else v
+        if not 0.01 < t < 0.99:
+            continue  # On a corner: the corner itself is moved instead.
+        straight = [(t, 0.0), (1.0, t), (t, 1.0), (0.0, t)][side]
+        bx, by = _apply_homography(h, *straight)
+        sides[side].append((t, x - float(bx), y - float(by)))
+
+    curves = []
+    for dots in sides:
+        dots.sort()
+        kept = [(0.0, 0.0, 0.0)]
+        for dot in dots:
+            if dot[0] - kept[-1][0] > 1e-3:
+                kept.append(dot)
+        if 1.0 - kept[-1][0] <= 1e-3:
+            kept.pop()
+        kept.append((1.0, 0.0, 0.0))
+        if len(kept) <= 2:
+            curves.append(None)
+            continue
+        ts = np.array([dot[0] for dot in kept])
+        offsets = np.array([dot[1:] for dot in kept])
+        # Through every dot without overshooting between them.
+        curves.append(PchipInterpolator(ts, offsets, axis=0))
+
+    def offset(curve, t):
+        if curve is None:
+            return np.zeros(t.shape + (2,))
+        return curve(np.clip(t, 0.0, 1.0))
+
+    def mapped(u, v):
+        u = np.asarray(u, float)
+        v = np.asarray(v, float)
+        x, y = _apply_homography(h, u, v)
+        top, right, bottom, left = (offset(curve, t) for curve, t in zip(curves, (u, v, u, v)))
+        moved = ((1 - v)[..., None] * top + v[..., None] * bottom
+                 + (1 - u)[..., None] * left + u[..., None] * right)
+        return x + moved[..., 0], y + moved[..., 1]
+
+    return mapped
+
+
 def _placements(h_map, v_map, xs, ys, tilt):
     """The best few ways to lay the grid on the page: (score, mapper) pairs.
 
@@ -697,7 +764,82 @@ def page_rows(evidence, xs, ys, tilt=0.0):
     }
 
 
-def fit_grid(image, xs, ys, tilt=0.0, corners=None, evidence=None, start=None):
+# count_rows: a row line may sit this share of a row off where even spacing puts
+# it (rows ruled by hand differ), and the outline is read this share beyond its
+# top and bottom (a corner clicked a little off its rule).
+COUNT_REACH = 0.18
+COUNT_PAD = 0.03
+
+
+def count_rows(image, corners, edge_points=None, evidence=None, most=200):
+    """How many rows lie between the outline's top and bottom (the first and
+    last row lines, as clicked), read off the page's printed rules; or None
+    when there are none to read.
+
+    The table is straightened along the outline (outline_map) and cut into
+    strips; the height its rules repeat at is the row height (_row_height),
+    the strips are lined up where the outline did not undo a curl (_line_up),
+    and of the counts near "the table's height over the row height" the one
+    whose evenly spaced lines meet the most rule, and the least between, wins
+    (half or twice the rows each leave half their lines on paper).
+    """
+    from scipy import ndimage
+
+    h_map, _, scale = evidence if evidence is not None else line_evidence(image)
+    corners = np.asarray(corners, float) * scale
+    outline = outline_map(corners, None if edge_points is None else np.asarray(edge_points, float) * scale)
+    # One sample per map pixel down the table, as tall as its sides.
+    height = 0.5 * (np.hypot(*(corners[3] - corners[0])) + np.hypot(*(corners[2] - corners[1])))
+    down = max(60, int(round(height * (1 + 2 * COUNT_PAD))))
+    v = np.linspace(-COUNT_PAD, 1 + COUNT_PAD, down)
+    per_strip = 6
+    u = np.linspace(0.02, 0.98, ROW_STRIPS * per_strip)
+    uu, vv = np.meshgrid(u, v)
+    px, py = outline(uu.ravel(), vv.ravel())
+    level = _bilinear(*_padded(h_map), px, py)[0].reshape(down, len(u))
+    strips = level.reshape(down, ROW_STRIPS, per_strip).mean(2).T
+    strips = ndimage.gaussian_filter1d(strips, 1.0, axis=1)
+
+    top = COUNT_PAD / (1 + 2 * COUNT_PAD) * (down - 1)
+    bottom = (1 + COUNT_PAD) / (1 + 2 * COUNT_PAD) * (down - 1)
+    span = bottom - top
+    pitch = _row_height(strips)
+    if pitch is not None:
+        drops = _line_up(strips, pitch)
+        # Lined up on the two end strips, not the middle one: they run from the
+        # corners themselves, where the first and last row lines are, while the
+        # middle of a page curled past four corners sags below the outline.
+        drops = drops - (drops[0] + drops[-1]) / 2
+        y = np.arange(down)
+        profile = np.mean([np.interp(y + drops[s], y, strips[s], left=0.0, right=0.0)
+                           for s in range(ROW_STRIPS)], axis=0)
+        guess = span / pitch
+        counts = range(max(1, int(guess * 0.7)), min(most, int(math.ceil(guess * 1.3)) + 1) + 1)
+    else:
+        profile = strips.mean(0)
+        counts = range(1, min(most, int(span / MIN_ROW_HEIGHT)) + 1)
+    profile = ndimage.gaussian_filter1d(profile, 1.2)
+    if profile.max() <= 0 or len(counts) == 0:
+        return None
+    profile = profile / profile.max()
+    index = np.arange(down)
+
+    def score(rows):
+        step = span / rows
+        reach = max(1.0, COUNT_REACH * step)
+        offsets = np.arange(-reach, reach + 1e-6, 0.5)
+        lines = top + step * np.arange(rows + 1)
+        middles = lines[:-1] + step / 2
+        on = np.interp(lines[:, None] + offsets[None, :], index, profile).max(1).mean()
+        between = np.interp(middles[:, None] + offsets[None, :], index, profile).mean()
+        return on - between
+
+    scores = [(score(rows), rows) for rows in counts]
+    best, rows = max(scores)
+    return rows if best > 0.05 else None
+
+
+def fit_grid(image, xs, ys, tilt=0.0, corners=None, evidence=None, start=None, edge_points=None):
     """Bend a ledger grid onto a page.
 
     `xs`: the layout's column edges, `ys`: its row lines, both in page pixels
@@ -706,7 +848,9 @@ def fit_grid(image, xs, ys, tilt=0.0, corners=None, evidence=None, start=None):
     points where the first row line's left and right ends and the last row
     line's right and left ends are (top-left, top-right, bottom-right,
     bottom-left), when a person clicked them: then no search is made, and the
-    grid is bent from there. `start`: the same for rows read off the page
+    grid is bent from there. `edge_points`: with `corners`, extra page points
+    clicked on the outline where the page curls (see outline_map): the grid
+    starts bent through them. `start`: the same for rows read off the page
     (page_rows): a function taking layout points to page points, in map pixels.
 
     Returns {"nodes": array (len(ys), len(xs), 2) in page pixels, "score",
@@ -724,12 +868,12 @@ def fit_grid(image, xs, ys, tilt=0.0, corners=None, evidence=None, start=None):
     cols = len(xs)
 
     if corners is not None:
-        corners = np.asarray(corners, float) * scale
-        source = [(xs[0], ys[0]), (xs[-1], ys[0]), (xs[-1], ys[-1]), (xs[0], ys[-1])]
-        h = _homography(source, corners)
+        outline = outline_map(np.asarray(corners, float) * scale,
+                              None if edge_points is None else np.asarray(edge_points, float) * scale)
 
         def clicked(x, y):
-            return _apply_homography(h, x, y)
+            return outline((np.asarray(x, float) - xs[0]) / (xs[-1] - xs[0]),
+                           (np.asarray(y, float) - ys[0]) / (ys[-1] - ys[0]))
         placements = [(0.0, clicked, {"corners": True})]
     elif start is not None:
         placements = [(0.0, start, {"page_rows": True})]
@@ -978,7 +1122,7 @@ def peaks(profile, count, spacing):
     return sorted(chosen)
 
 
-def grid_from_corners(image, corners, rows, columns, evidence=None, edges=None):
+def grid_from_corners(image, corners, rows, columns, evidence=None, edges=None, edge_points=None):
     """A grid of `rows` rows and `columns` columns inside four clicked corners.
 
     `corners`: the table's rows area on the page (pixels), top-left,
@@ -992,6 +1136,8 @@ def grid_from_corners(image, corners, rows, columns, evidence=None, edges=None):
     `edges`: the column edges as shares (0..1) of the table's width, when the
     layout already has its columns (some printed columns left out, others
     merged): those are bent onto the page instead of the strongest lines found.
+    `edge_points`: extra points clicked on the outline where the page curls
+    (page pixels, see outline_map): the table is straightened along them.
 
     Returns fit_grid's answer, with "xs" and "ys": the column edges and row
     lines it started from, as shares (0..1) of the straightened table's width
@@ -999,12 +1145,12 @@ def grid_from_corners(image, corners, rows, columns, evidence=None, edges=None):
     """
     h_map, v_map, scale = evidence if evidence is not None else line_evidence(image)
     corners = np.asarray(corners, float)
-    h = _homography([(0, 0), (1, 0), (1, 1), (0, 1)], corners * scale)
+    outline = outline_map(corners * scale, None if edge_points is None else np.asarray(edge_points, float) * scale)
 
     # The table straightened: 1,000 across, rows * 40 down.
     across, down = 1000, max(200, rows * 40)
     u, v = np.meshgrid((np.arange(across) + 0.5) / across, (np.arange(down) + 0.5) / down)
-    px, py = _apply_homography(h, u.ravel(), v.ravel())
+    px, py = outline(u.ravel(), v.ravel())
 
     def straightened(evidence_map):
         return _bilinear(*_padded(evidence_map), px, py)[0].reshape(down, across)
@@ -1032,7 +1178,7 @@ def grid_from_corners(image, corners, rows, columns, evidence=None, edges=None):
     side_height = float(np.hypot(*(corners[3] - corners[0])))
     xs = [x * top_width for x in edges]
     ys = [y * side_height for y in lines]
-    fitted = fit_grid(image, xs, ys, corners=corners, evidence=(h_map, v_map, scale))
+    fitted = fit_grid(image, xs, ys, corners=corners, evidence=(h_map, v_map, scale), edge_points=edge_points)
     fitted["xs"] = edges
     fitted["ys"] = lines
     return fitted

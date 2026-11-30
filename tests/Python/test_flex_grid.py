@@ -492,15 +492,101 @@ class CornersSnapTest(unittest.TestCase):
         self.assertOnRules(page, snapped, rows=15)
         self.assertEqual(15, snapped["fit"]["rows"]["count"])
 
+    def test_without_a_row_count_the_pages_own_rows_are_counted(self):
+        # As Snap to table: the page is ruled for 15 rows, the layout has 12, nothing typed.
+        page = Register(rows=15, curl=10.0)
+
+        snapped = lm.corners_snap(page.save(), Register().geometry(), self.corners(page, rows=15))
+
+        self.assertOnRules(page, snapped, rows=15)
+        self.assertTrue(snapped["fit"]["rows"]["counted"])
+
+    def test_rows_are_counted_between_corners_of_a_page_curled_past_them(self):
+        import flex_grid
+
+        # Curled more than a row at the spine (or three rows), short and tall rows alike.
+        for rows, pitch, curl in ((20, 31, 40.0), (15, 40, 120.0), (30, 24, 20.0), (5, 60, 10.0)):
+            with self.subTest(rows=rows, pitch=pitch, curl=curl):
+                page = Register(shade=30, curl=curl, rows=rows, pitch=pitch)
+                bottom = TOP + rows * pitch
+                corners = np.array([(EDGES[0], TOP), (EDGES[-1], page.y_at(TOP, EDGES[-1])),
+                                    (EDGES[-1], page.y_at(bottom, EDGES[-1])), (EDGES[0], bottom)], float)
+                self.assertEqual(rows, flex_grid.count_rows(page.image, corners))
+
+    def test_blank_paper_has_no_rows_to_count(self):
+        import flex_grid
+
+        blank = Image.new("RGB", (WIDTH, HEIGHT), PAPER)
+        corners = np.array([(100, 200), (1300, 200), (1300, 900), (100, 900)], float)
+        self.assertIsNone(flex_grid.count_rows(blank, corners))
+
     def test_corners_too_close_together_are_refused(self):
         page = Register()
         with self.assertRaisesRegex(ValueError, "too close together"):
             lm.corners_snap(page.save(), page.geometry(), [[0.5, 0.5], [0.51, 0.5], [0.51, 0.51], [0.5, 0.51]])
 
-    def test_markers_without_a_table_are_refused(self):
+    def test_dots_added_on_a_steeply_curled_outline_bend_the_grid_through_them(self):
+        # Curled three rows deep at the spine, where four corners alone leave every
+        # row line a row off (53 px): the outline's top and bottom are clicked at a
+        # third and two thirds of the way across too.
+        page = Register(shade=35, curl=3 * PITCH)
+        bottom = TOP + ROWS * PITCH
+        span = EDGES[-1] - EDGES[0]
+        extra = [(EDGES[0] + share * span, page.y_at(y, EDGES[0] + share * span))
+                 for share in (1 / 3, 2 / 3) for y in (TOP, bottom)]
+
+        snapped = lm.corners_snap(page.save(), page.geometry(), self.corners(page, wobble=0),
+                                  edge_points=[[x / WIDTH, y / HEIGHT] for x, y in extra])
+
+        self.assertTrue(snapped["fit"]["fitted"])
+        self.assertOnRules(page, snapped)
+
+    def test_the_outline_runs_through_its_added_dots_and_keeps_its_corners(self):
+        import flex_grid
+
+        corners = np.array([[100.0, 100.0], [900.0, 120.0], [880.0, 700.0], [90.0, 690.0]])
+        plain = flex_grid.outline_map(corners)
+        # Without dots: the corners' perspective, as before.
+        h = flex_grid._homography([(0, 0), (1, 0), (1, 1), (0, 1)], corners)
+        for u, v in ((0, 0), (1, 0), (1, 1), (0, 1), (0.3, 0.6)):
+            self.assertAlmostEqual(float(flex_grid._apply_homography(h, u, v)[1]), float(plain(u, v)[1]), places=6)
+
+        # A dot pulled 40 px below the top side's middle, one 25 px right of the right side's.
+        top_x, top_y = (float(value) for value in plain(0.5, 0.0))
+        right_x, right_y = (float(value) for value in plain(1.0, 0.4))
+        curved = flex_grid.outline_map(corners, [[top_x, top_y + 40], [right_x + 25, right_y]])
+        self.assertAlmostEqual(top_y + 40, float(curved(0.5, 0.0)[1]), delta=0.5)
+        self.assertAlmostEqual(right_x + 25, float(curved(1.0, 0.4)[0]), delta=0.5)
+        # The corners and the untouched bottom side stay; the middle moves part way.
+        for u, v in ((0, 0), (1, 0), (1, 1), (0, 1), (0.5, 1.0)):
+            for k in (0, 1):
+                self.assertAlmostEqual(float(plain(u, v)[k]), float(curved(u, v)[k]), places=6)
+        self.assertGreater(float(curved(0.5, 0.5)[1]), float(plain(0.5, 0.5)[1]) + 10)
+
+    def test_a_page_with_no_columns_asks_how_many(self):
         page = Register()
-        with self.assertRaisesRegex(ValueError, "no table"):
-            lm.corners_snap(page.save(), {"columns": [], "ruled_ys": [], "fields": []}, self.corners(page))
+        with self.assertRaisesRegex(ValueError, "no columns"):
+            lm.corners_snap(page.save(), {"columns": [], "ruled_ys": [], "fields": []}, self.corners(page), rows=ROWS)
+
+    def test_a_page_with_no_columns_gets_a_new_grid_inside_the_corners(self):
+        # Every field deleted in Align: the corners, rows and columns typed place a new grid.
+        page = Register(shade=35, curl=12.0)
+        kept = {"name": "Book", "box": [0.1, 0.02, 0.1, 0.02]}
+
+        # The rows counted on the page (nothing typed), the columns typed.
+        snapped = lm.corners_snap(page.save(), {"columns": [], "ruled_ys": [], "fields": [kept]},
+                                  self.corners(page), columns=len(EDGES) - 1)
+
+        self.assertTrue(snapped["fit"]["fitted"])
+        self.assertOnRules(page, snapped)
+        columns = sorted(snapped["geometry"]["columns"], key=lambda c: c["box"][0])
+        self.assertEqual([f"Column {c + 1}" for c in range(len(EDGES) - 1)], [c["name"] for c in columns])
+        for column, (a, b) in zip(columns, zip(EDGES, EDGES[1:])):
+            self.assertAlmostEqual(a, column["box"][0] * WIDTH, delta=6)
+            self.assertAlmostEqual(b, (column["box"][0] + column["box"][2]) * WIDTH, delta=6)
+        # A field placed by hand stays.
+        self.assertEqual([kept], snapped["geometry"]["fields"])
+        self.assertEqual(len(snapped["fit"]["ruled_tilts"]), ROWS + 1)
 
     def test_the_script_takes_the_corners(self):
         page = Register(shade=40, curl=12.0)

@@ -4959,7 +4959,22 @@ def _ordered_corners(corners, size):
     return points
 
 
-def corners_snap(page_path, geometry, corners, rows=None):
+# "4 corners" counts at most this many rows (the Align step's own limit).
+MAX_CORNER_ROWS = 200
+
+
+def _edge_pixels(edge_points, size):
+    """Extra dots clicked on the table's outline (page fractions) as page pixels, or None."""
+    if not edge_points:
+        return None
+    width, height = size
+    points = np.array([[float(x) * width, float(y) * height] for x, y in edge_points], float)
+    if points.ndim != 2 or points.shape[1] != 2:
+        raise ValueError("Each extra dot on the outline needs an x and a y.")
+    return points
+
+
+def corners_snap(page_path, geometry, corners, rows=None, columns=None, edge_points=None):
     """Align step, "4 corners": Snap to table from the table's four corners,
     clicked by a person, for a page Snap cannot find the table on by itself.
 
@@ -4968,7 +4983,18 @@ def corners_snap(page_path, geometry, corners, rows=None):
     columns (names, gaps) and fields are kept and bent onto the page from
     there (flex_grid.fit_grid with corners: no search is made). `rows`: how
     many rows the table has; another number than the markers' spreads that
-    many rows evenly between the first and last row line.
+    many rows evenly between the first and last row line. Without `rows` they
+    are counted on the page between the corners, as Snap to table reads a
+    page's own rows (flex_grid.count_rows); the markers' own number only when
+    the page has no rules to count.
+
+    A page with no columns at all (the layout's deleted in Align) gets a new
+    grid of `rows` rows and `columns` columns inside the corners instead, its
+    column edges found on the page (corners_grid); fields placed by hand stay.
+
+    `edge_points`: extra dots (page fractions) clicked on the outline between
+    the corners where the page curls: the grid starts bent through them
+    (flex_grid.outline_map).
 
     Returns what snap_page returns; "fitted" is always true (the person put
     the corners), and lines with hardly a printed rule under them are listed
@@ -4977,13 +5003,22 @@ def corners_snap(page_path, geometry, corners, rows=None):
     import flex_grid
 
     image = Image.open(page_path).convert("RGB")
+    points = _ordered_corners(corners, image.size)
+    edge_pixels = _edge_pixels(edge_points, image.size)
+    evidence = flex_grid.line_evidence(image)
+    counted = None
+    if not rows:
+        # As Snap to table: the page's own rows, between the first and last row line clicked.
+        counted = flex_grid.count_rows(image, points, edge_pixels, evidence=evidence, most=MAX_CORNER_ROWS)
+    if not geometry.get("columns"):
+        return _corners_fresh_grid(image, geometry, corners, int(rows) if rows else counted, columns,
+                                   edge_points, evidence=evidence, counted=counted is not None)
     layout = _flex_layout(geometry, image.size)
     if layout is None:
         raise ValueError("These markers have no table (columns and row lines) to place. Press Reset, then try again.")
     xs, ys, edge_of, ruled = layout
     template_rows = max(0, len(geometry.get("ruled_ys") or []) - 1)
-    points = _ordered_corners(corners, image.size)
-    rows = int(rows) if rows else len(ruled) - 1
+    rows = int(rows) if rows else (counted or len(ruled) - 1)
     if rows < 1:
         raise ValueError("A table needs at least one row.")
     geometry = {**geometry, "ruled_ys": ruled}
@@ -4992,9 +5027,9 @@ def corners_snap(page_path, geometry, corners, rows=None):
         ruled = [ruled[0] + (ruled[-1] - ruled[0]) * k / rows for k in range(rows + 1)]
         geometry = _geometry_with_rows(geometry, ruled)
         ys = [y * image.size[1] for y in ruled]
-    found = flex_grid.fit_grid(image, xs, ys, corners=points)
+    found = flex_grid.fit_grid(image, xs, ys, corners=points, evidence=evidence, edge_points=edge_pixels)
     fitted, fit = _flex_answer((geometry, found, found["rows"], []), image.size, edge_of, template_rows)
-    fit = {**fit, "fitted": True, "corners": True}
+    fit = {**fit, "fitted": True, "corners": True, "rows": {**fit["rows"], "counted": counted is not None}}
     return {
         "size": list(image.size),
         "fit": fit,
@@ -5003,7 +5038,38 @@ def corners_snap(page_path, geometry, corners, rows=None):
     }
 
 
-def corners_grid(page, corners, rows, columns, layout=None):
+def _corners_fresh_grid(image, geometry, corners, rows, columns, edge_points=None, evidence=None, counted=False):
+    """corners_snap for a page with no columns: a grid of `rows` by `columns`
+    inside the corners (corners_grid), as snap_page answers. `counted`: the
+    rows were counted on the page, not typed."""
+    if not columns:
+        raise ValueError("This page has no columns: type how many columns the table has, then press Fit grid.")
+    if not rows:
+        raise ValueError("No row lines could be counted between those corners: type how many rows the table has, "
+                         "then press Fit grid.")
+    grid = corners_grid(image, corners, rows, columns, edge_points=edge_points, evidence=evidence)
+    fitted = {
+        **geometry,
+        "columns": [{"name": f"Column {k + 1}", **column} for k, column in enumerate(grid["columns"])],
+        "ruled_ys": grid["ruled_ys"],
+        "fields": list(geometry.get("fields") or []),
+    }
+    tilt = float(np.median([c.get("angle", 0.0) for c in fitted["columns"]])) if fitted["columns"] else 0.0
+    fit = {
+        "fitted": True,
+        "corners": True,
+        "flexible": True,
+        "score": grid["score"],
+        "rows": {"from_page": True, "count": len(fitted["ruled_ys"]) - 1, "template": 0,
+                 "estimated": grid["estimated"], "counted": counted},
+        **({"tilt": round(tilt, 1)} if abs(tilt) >= SNAP_TILT else {}),
+        "ruled_tilts": grid["tilts"],
+        "ruled_bends": grid["bends"],
+    }
+    return {"size": list(image.size), "fit": fit, "geometry": fitted, "lines": _grid_lines(fitted)}
+
+
+def corners_grid(page, corners, rows, columns, layout=None, edge_points=None, evidence=None):
     """Template Builder: a grid of `rows` rows and `columns` columns inside the
     four corners a person clicked on the sample (page fractions: the first row
     line's left and right ends, then the last row line's right and left ends),
@@ -5040,7 +5106,8 @@ def corners_grid(page, corners, rows, columns, layout=None):
         edges.sort()
         pairs = [(min(range(len(edges)), key=lambda k: abs(edges[k] - left)),
                   min(range(len(edges)), key=lambda k: abs(edges[k] - right))) for left, right in spans]
-    found = flex_grid.grid_from_corners(image, points, rows, columns, edges=edges)
+    found = flex_grid.grid_from_corners(image, points, rows, columns, edges=edges, evidence=evidence,
+                                        edge_points=_edge_pixels(edge_points, image.size))
     nodes = np.asarray(found["nodes"], float)
     xs = nodes[:, :, 0].mean(axis=0)
     top_y, bottom_y = float(nodes[0, :, 1].min()), float(nodes[-1, :, 1].max())
@@ -5126,6 +5193,10 @@ def run_command(argv=None):
     snap.add_argument("--lines-only", action="store_true", help="Only the printed lines, no fit.")
     snap.add_argument("--corners", help="JSON file or string: the table's four corners clicked (page fractions).")
     snap.add_argument("--rows", type=int, help="With --corners: how many rows the table has.")
+    snap.add_argument("--columns", type=int,
+                      help="With --corners, for a page with no columns: how many columns the new grid has.")
+    snap.add_argument("--edge-points",
+                      help="With --corners: JSON file or string, extra [x, y] dots on the outline (page fractions).")
 
     corners = commands.add_parser("corners", help="A grid inside four clicked corners, bent onto the page.")
     corners.add_argument("--page", required=True)
@@ -5172,7 +5243,10 @@ def run_command(argv=None):
         elif args.command == "snap":
             if args.corners:
                 summary = {"ok": True, **corners_snap(args.page, _read_json_arg(args.geometry),
-                                                      _read_json_arg(args.corners), rows=args.rows)}
+                                                      _read_json_arg(args.corners), rows=args.rows,
+                                                      columns=args.columns,
+                                                      edge_points=_read_json_arg(args.edge_points)
+                                                      if args.edge_points else None)}
             else:
                 summary = {"ok": True, **snap_page(args.page, _read_json_arg(args.geometry), lines_only=args.lines_only)}
         else:

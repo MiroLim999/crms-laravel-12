@@ -253,8 +253,14 @@
                         aria-label="Place the grid from four corners">
                         <i class="icon-base bx bx-border-outer" aria-hidden="true"></i>
                         <label for="cornersRows">Rows</label>
+                        {{-- Empty ("Auto"): the rows are counted on the page, as Snap to table does. --}}
                         <input type="number" class="form-control form-control-sm" id="cornersRows" min="1" max="200"
-                            step="1" inputmode="numeric" title="How many rows the table has (header not counted)">
+                            step="1" inputmode="numeric" placeholder="Auto"
+                            title="Leave on Auto to count the rows on the page, or type how many the table has (header not counted)">
+                        {{-- Only for a page whose columns were all deleted: the new grid's columns. --}}
+                        <label for="cornersColumns" class="d-none" id="cornersColumnsLabel">Columns</label>
+                        <input type="number" class="form-control form-control-sm d-none" id="cornersColumns" min="1" max="60"
+                            step="1" inputmode="numeric" title="How many columns the table has">
                         <span class="template-corners-bar__step" id="cornersStep" aria-live="polite"></span>
                         <div class="align-corners-bar__actions ms-auto">
                             <button type="button" class="btn btn-sm btn-outline-secondary" id="cornersClearBtn"
@@ -2631,12 +2637,18 @@
             onNotice: (message) => showGridMessage(message),
         });
 
-        // The light that runs over the grid's lines, as drawn, while Snap to table works.
+        // "4 corners" while Fit grid works: the grid it is placing, drawn inside the
+        // outline (cornerPreviewGrid), for the light to run over. Null otherwise.
+        let cornerPreview = null;
+
+        // The light that runs over the grid's lines, as drawn, while Snap to table (or Fit grid) works.
         const snapWave = new SnapWave({
             overlay: markerOverlay,
             grid: () => ({
-                lines: rowLines.state.rows.map((_, index) => rowLines.nodesOf(index).line),
-                boxes: marker.toJSON(),
+                ...(cornerPreview ?? {
+                    lines: rowLines.state.rows.map((_, index) => rowLines.nodesOf(index).line),
+                    boxes: marker.toJSON(),
+                }),
                 width: marker.canvas.width,
                 height: marker.canvas.height,
             }),
@@ -10912,6 +10924,7 @@
         /** The page's printed lines and the markers fitted to them (this page, or another drawn off-screen). */
         async function requestSnap(signal = null, {
             canvas = marker.canvas, geometry = currentGeometry(), linesOnly = false, corners = null, rows = null,
+            columns = null, edgePoints = [],
         } = {}) {
             const form = new FormData();
             form.set('geometry_json', JSON.stringify(geometry));
@@ -10924,6 +10937,13 @@
                     form.set(`corners[${index}][1]`, String(y));
                 });
                 if (Number.isInteger(rows)) form.set('rows', String(rows));
+                // A page with no columns left: a new grid of this many columns.
+                if (Number.isInteger(columns)) form.set('columns', String(columns));
+                // Extra dots double-clicked onto the outline where the page curls.
+                edgePoints.forEach(([x, y], index) => {
+                    form.set(`edge_points[${index}][0]`, String(x));
+                    form.set(`edge_points[${index}][1]`, String(y));
+                });
             }
             form.set('page', await canvasBlob(canvas), 'page.png');
             const response = await fetch(config.snapUrl, {
@@ -11046,7 +11066,15 @@
         // curled rules), its four corners are clicked by hand: the area inside
         // lights up, a dot can be dragged to fine-tune it, and Fit grid bends the
         // layout's own columns and row lines onto the page's printed lines from
-        // there, as Snap does (one undo step, Ctrl+Z).
+        // there, as Snap does (one undo step, Ctrl+Z). On a page curled too far
+        // for four corners, more dots are double-clicked onto the outline (and
+        // dragged onto the table's edge there): the grid starts bent through them.
+
+        // At most this many extra dots (the server takes as many).
+        const MAX_EDGE_POINTS = 40;
+        // Two presses within this long, and this close (px): a double-click.
+        const DOUBLE_PRESS_MS = 400;
+        const DOUBLE_PRESS_PX = 6;
 
         // Each corner: which one, where on the table, and of which column.
         const CORNER_STEPS = [
@@ -11076,7 +11104,11 @@
                 return;
             }
             if (done >= 4) {
-                step.replaceChildren('Drag a dot to fine-tune, then press ', strong('Fit grid'), ' (or ', key('Enter'), ').');
+                step.replaceChildren('Drag a dot to fine-tune. Page curved? ', strong('Double-click'),
+                    ' the outline to add a dot (double-click a dot to remove it)',
+                    ...(cornerPicking.fresh ? ['. Check the ', strong('Columns')] : []),
+                    '. Rows on ', strong('Auto'), ' are counted on the page. Then press ', strong('Fit grid'),
+                    ' (or ', key('Enter'), ').');
                 return;
             }
             // Built from nodes: a column's name is typed by people.
@@ -11089,24 +11121,153 @@
                 `, at the ${where}. `, key('Esc'), ' cancels.');
         }
 
+        /**
+         * The outline through the corners and the extra dots, in order round the
+         * table: each extra dot on the side it is nearest (top, right, bottom,
+         * left), where along that side it falls. Page fractions.
+         */
+        function cornerOutline(points, extras) {
+            const ordered = cornersInOrder(points);
+            if (ordered.length !== 4 || extras.length === 0) return ordered;
+            return outlineSides(ordered, extras).flatMap((side) => side.slice(0, -1));
+        }
+
+        /**
+         * The outline's four sides as polylines, each from its corner to the next
+         * (top: top-left to top-right, then right, bottom right to left, left
+         * bottom to top), through the extra dots nearest it. `ordered`: the corners
+         * in table order.
+         */
+        function outlineSides(ordered, extras) {
+            const aspect = pageAspect();
+            const sides = [[], [], [], []];
+            extras.forEach((point) => {
+                let best = null;
+                ordered.forEach((a, side) => {
+                    const b = ordered[(side + 1) % 4];
+                    const dx = (b[0] - a[0]) * aspect;
+                    const dy = b[1] - a[1];
+                    const px = (point[0] - a[0]) * aspect;
+                    const py = point[1] - a[1];
+                    const length = dx * dx + dy * dy;
+                    const t = length > 0 ? Math.min(1, Math.max(0, (px * dx + py * dy) / length)) : 0;
+                    const distance = Math.hypot(px - t * dx, py - t * dy);
+                    if (best === null || distance < best.distance) best = { side, t, distance };
+                });
+                sides[best.side].push({ point, t: best.t });
+            });
+            return ordered.map((corner, side) => [corner,
+                ...sides[side].sort((a, b) => a.t - b.t).map(({ point }) => point), ordered[(side + 1) % 4]]);
+        }
+
+        /** The point `share` (0..1) of the way along a polyline, by its length on screen. */
+        function alongPolyline(polyline, share, aspect) {
+            const lengths = polyline.slice(1).map((point, k) => Math.hypot(
+                (point[0] - polyline[k][0]) * aspect, point[1] - polyline[k][1]));
+            let left = share * lengths.reduce((sum, length) => sum + length, 0);
+            for (let k = 0; k < lengths.length; k += 1) {
+                if (left <= lengths[k] || k === lengths.length - 1) {
+                    const t = lengths[k] > 0 ? Math.min(1, left / lengths[k]) : 0;
+                    const [a, b] = [polyline[k], polyline[k + 1]];
+                    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+                }
+                left -= lengths[k];
+            }
+            return polyline[0];
+        }
+
+        /** A rough row count for the light while the rows are counted: the page's printed rules between the corners. */
+        function previewRowCount(ordered) {
+            const horizontal = marker.snapLines?.horizontal;
+            const top = (ordered[0][1] + ordered[1][1]) / 2;
+            const bottom = (ordered[2][1] + ordered[3][1]) / 2;
+            if (Array.isArray(horizontal) && horizontal.length > 0 && bottom > top) {
+                const reach = Math.max(0.004, (bottom - top) * 0.01);
+                const inside = horizontal.map(Number).filter((y) => y > top + reach && y < bottom - reach)
+                    .sort((a, b) => a - b);
+                const rules = inside.filter((y, index) => index === 0 || y - inside[index - 1] > reach);
+                if (rules.length >= 1 && rules.length < MAX_ROWS) return rules.length + 1;
+            }
+            return gridRows.length > 1 ? gridRows.length - 1 : 10;
+        }
+
+        /**
+         * The grid Fit grid is placing, inside the outline as clicked (dots too):
+         * `rows` row lines across and the column edges down, for the light to run
+         * over while the page is read. Each line follows the outline's sides,
+         * blended from one side to the opposite one, as the server starts the grid.
+         */
+        function cornerPreviewGrid({ points, extras }, rows, columns) {
+            const ordered = cornersInOrder(points);
+            if (ordered.length !== 4) return null;
+            const aspect = pageAspect();
+            const [top, right, bottomBack, leftBack] = outlineSides(ordered, extras);
+            const bottom = [...bottomBack].reverse();
+            const left = [...leftBack].reverse();
+            const [topLeft, topRight, bottomRight, bottomLeft] = ordered;
+            const at = (u, v) => {
+                const [tx, ty] = alongPolyline(top, u, aspect);
+                const [bx, by] = alongPolyline(bottom, u, aspect);
+                const [lx, ly] = alongPolyline(left, v, aspect);
+                const [rx, ry] = alongPolyline(right, v, aspect);
+                const corner = (k) => (1 - u) * (1 - v) * topLeft[k] + u * (1 - v) * topRight[k]
+                    + u * v * bottomRight[k] + (1 - u) * v * bottomLeft[k];
+                return {
+                    x: (1 - v) * tx + v * bx + (1 - u) * lx + u * rx - corner(0),
+                    y: (1 - v) * ty + v * by + (1 - u) * ly + u * ry - corner(1),
+                };
+            };
+            const count = Number.isInteger(rows) ? rows : previewRowCount(ordered);
+            // Column edges: the layout's own, as shares of its width; or as many even ones as typed.
+            const layoutColumns = ledgerColumns(marker.toJSON());
+            let edges;
+            if (layoutColumns.length > 0) {
+                const xs = [...new Set(layoutColumns.flatMap((box) => [box.x, box.x + box.w]))].sort((a, b) => a - b);
+                const span = xs[xs.length - 1] - xs[0];
+                edges = span > 0 ? xs.map((x) => (x - xs[0]) / span) : [0, 1];
+            } else {
+                const typed = Number.isInteger(columns) && columns > 0 ? columns : 1;
+                edges = Array.from({ length: typed + 1 }, (_, k) => k / typed);
+            }
+            const samples = Array.from({ length: 25 }, (_, k) => k / 24);
+            const lines = [
+                ...Array.from({ length: count + 1 }, (_, k) => samples.map((u) => at(u, k / count))),
+                ...edges.map((u) => samples.map((v) => at(u, v))),
+            ];
+            return { lines, boxes: [] };
+        }
+
         /** The dots and the lit-up area between them, as the corners now stand. */
         function drawCorners() {
             if (!cornerPicking) return;
-            const { points, picker } = cornerPicking;
+            const { points, extras, picker } = cornerPicking;
             picker.querySelectorAll('.corner-picker__dot').forEach((dot) => dot.remove());
-            points.forEach(([x, y], index) => {
+            const addDot = ([x, y], kind, index) => {
                 const dot = document.createElement('span');
-                dot.className = 'corner-picker__dot';
+                dot.className = kind === 'extra' ? 'corner-picker__dot corner-picker__dot--extra' : 'corner-picker__dot';
+                dot.dataset.kind = kind;
                 dot.dataset.index = String(index);
                 dot.style.left = `${x * 100}%`;
                 dot.style.top = `${y * 100}%`;
-                dot.title = 'Drag to move this corner';
-                dot.append(Object.assign(document.createElement('span'), { textContent: String(index + 1) }));
+                dot.title = kind === 'extra'
+                    ? 'Drag onto the table’s edge where the page curves · double-click to remove'
+                    : 'Drag to move this corner';
+                if (kind === 'corner') {
+                    dot.append(Object.assign(document.createElement('span'), { textContent: String(index + 1) }));
+                }
                 picker.appendChild(dot);
-            });
+            };
+            points.forEach((point, index) => addDot(point, 'corner', index));
+            extras.forEach((point, index) => addDot(point, 'extra', index));
             picker.querySelector('polygon').setAttribute('points',
-                cornersInOrder(points).map(([x, y]) => `${x * 100},${y * 100}`).join(' '));
+                cornerOutline(points, points.length === 4 ? extras : [])
+                    .map(([x, y]) => `${x * 100},${y * 100}`).join(' '));
             picker.classList.toggle('is-closed', points.length === 4);
+            // A new grid: the columns the page's printed rules suggest, until one is typed.
+            if (cornerPicking.fresh && points.length === 4 && el('cornersColumns').value === '') {
+                const suggested = suggestedColumns(points);
+                if (suggested !== null) el('cornersColumns').value = String(suggested);
+            }
             el('cornersFitBtn').disabled = points.length < 4 || cornersFitting;
             showCornerStep();
         }
@@ -11121,22 +11282,47 @@
         }
 
         // A click puts the next corner (until there are four); a dot is dragged to move it.
+        // With all four down, a double-click on the page adds a dot to the outline
+        // there, and a double-click on an added dot takes it away. (Counted here from
+        // the presses: the drag's pointer capture keeps the browser's dblclick away.)
         function cornerPointerDown(event) {
             if (!cornerPicking || event.button !== 0 || cornersFitting) return;
             // Ctrl/⌘ + drag still moves the page.
             if (event.ctrlKey || event.metaKey) return;
             // Enter then fits the grid, not the button clicked last (4 corners, Start over).
             if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
+            const last = cornerPicking.lastPress;
+            const double = last !== null && event.timeStamp - last.time < DOUBLE_PRESS_MS
+                && Math.hypot(event.clientX - last.x, event.clientY - last.y) < DOUBLE_PRESS_PX;
+            cornerPicking.lastPress = double ? null : { time: event.timeStamp, x: event.clientX, y: event.clientY };
             const dot = event.target.closest('.corner-picker__dot');
-            let index;
-            if (dot) index = Number(dot.dataset.index);
+
+            // A corner double-clicked is only dragged: the four always stay.
+            if (double && cornerPicking.points.length === 4 && dot?.dataset.kind !== 'corner') {
+                if (dot) {
+                    cornerPicking.extras.splice(Number(dot.dataset.index), 1);
+                } else {
+                    if (cornerPicking.extras.length >= MAX_EDGE_POINTS) {
+                        showOcrError(`That is the most dots the outline takes (${MAX_EDGE_POINTS}). Drag the ones there instead.`);
+                        return;
+                    }
+                    cornerPicking.extras.push(cornerAt(event));
+                }
+                event.preventDefault();
+                event.stopPropagation();
+                drawCorners();
+                return;
+            }
+
+            let drag;
+            if (dot) drag = { kind: dot.dataset.kind, index: Number(dot.dataset.index) };
             else if (cornerPicking.points.length < 4) {
                 cornerPicking.points.push(cornerAt(event));
-                index = cornerPicking.points.length - 1;
+                drag = { kind: 'corner', index: cornerPicking.points.length - 1 };
             } else return;
             event.preventDefault();
             event.stopPropagation();
-            cornerPicking.drag = index;
+            cornerPicking.drag = drag;
             cornerPicking.picker.setPointerCapture(event.pointerId);
             cornerPicking.picker.classList.add('is-dragging');
             drawCorners();
@@ -11144,7 +11330,8 @@
 
         function cornerPointerMove(event) {
             if (!cornerPicking || cornerPicking.drag === null) return;
-            cornerPicking.points[cornerPicking.drag] = cornerAt(event);
+            const { kind, index } = cornerPicking.drag;
+            (kind === 'extra' ? cornerPicking.extras : cornerPicking.points)[index] = cornerAt(event);
             drawCorners();
         }
 
@@ -11154,12 +11341,28 @@
             cornerPicking.picker.classList.remove('is-dragging');
         }
 
+        /**
+         * A page with no columns: how many the printed rules between the left and
+         * right corners suggest (the page's vertical lines found as it opened), or null.
+         */
+        function suggestedColumns(points) {
+            const vertical = marker.snapLines?.vertical;
+            if (points.length !== 4 || !Array.isArray(vertical) || vertical.length === 0) return null;
+            const [topLeft, topRight, bottomRight, bottomLeft] = cornersInOrder(points);
+            const left = (topLeft[0] + bottomLeft[0]) / 2;
+            const right = (topRight[0] + bottomRight[0]) / 2;
+            const reach = Math.max(0.005, (right - left) * 0.02);
+            const inside = vertical.map(Number).filter((x) => x > left + reach && x < right - reach).sort((a, b) => a - b);
+            // Two lines found for one thick rule count once.
+            const rules = inside.filter((x, index) => index === 0 || x - inside[index - 1] > reach);
+            const columns = rules.length + 1;
+            return columns >= 2 && columns <= 60 ? columns : null;
+        }
+
         function startCornerPicking() {
             if (cornerPicking || scanInProgress || !isLedger) return;
-            if (ledgerColumns(marker.toJSON()).length === 0) {
-                showOcrError('There are no columns on this page to place. Press Reset first, then try 4 corners again.');
-                return;
-            }
+            // Every column deleted: the corners place a new grid, of the rows and columns typed.
+            const fresh = ledgerColumns(marker.toJSON()).length === 0;
             clearOcrError();
             showGridMessage(null);
             // Both pages side by side: zoom onto the page being aligned first, so the clicks land on it.
@@ -11172,13 +11375,18 @@
             picker.innerHTML = '<svg class="corner-picker__area" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">'
                 + '<polygon vector-effect="non-scaling-stroke"></polygon></svg>';
             markerOverlay.appendChild(picker);
-            cornerPicking = { points: [], picker, drag: null };
+            // points: the four corners; extras: dots double-clicked onto the outline.
+            cornerPicking = { points: [], extras: [], picker, drag: null, lastPress: null, fresh };
             picker.addEventListener('pointerdown', cornerPointerDown);
             picker.addEventListener('pointermove', cornerPointerMove);
             picker.addEventListener('pointerup', cornerPointerUp);
             picker.addEventListener('pointercancel', cornerPointerUp);
 
-            el('cornersRows').value = String(Math.max(1, gridRows.length - 1));
+            // Auto: the rows are counted on the page when the grid is fitted.
+            el('cornersRows').value = '';
+            el('cornersColumns').value = '';
+            el('cornersColumns').classList.toggle('d-none', !fresh);
+            el('cornersColumnsLabel').classList.toggle('d-none', !fresh);
             el('cornersBar').classList.remove('d-none');
             el('cornersSnapBtn').classList.add('active');
             el('cornersSnapBtn').setAttribute('aria-pressed', 'true');
@@ -11199,8 +11407,10 @@
             button.classList.toggle('is-loading', busy);
             button.setAttribute('aria-busy', busy ? 'true' : 'false');
             el('cornersFitLabel').textContent = busy ? 'Fitting…' : 'Fit grid';
+            cornerPicking?.picker.classList.toggle('is-fitting', busy);
             el('cornersClearBtn').disabled = busy;
             el('cornersRows').disabled = busy;
+            el('cornersColumns').disabled = busy;
             el('snapTableBtn').disabled = busy;
             el('cornersSnapBtn').disabled = busy;
             drawCorners();
@@ -11209,14 +11419,24 @@
         /** Fit grid: the layout's columns and row lines bent onto the page from the four corners. */
         async function fitGridFromCorners() {
             if (!cornerPicking || cornerPicking.points.length < 4 || cornersFitting || scanInProgress) return;
-            const rows = Math.round(Number(el('cornersRows').value));
-            if (!(rows >= 1 && rows <= MAX_ROWS)) {
-                showOcrError(`Type how many rows the table has (1 to ${MAX_ROWS}), then press Fit grid.`);
+            // Empty: counted on the page (null). Typed: that many.
+            const typedRows = el('cornersRows').value.trim();
+            const rows = typedRows === '' ? null : Math.round(Number(typedRows));
+            if (rows !== null && !(rows >= 1 && rows <= MAX_ROWS)) {
+                showOcrError(`Type how many rows the table has (1 to ${MAX_ROWS}), or clear the box to count them, then press Fit grid.`);
                 el('cornersRows').focus();
+                return;
+            }
+            // A page with no columns left: the new grid's columns, typed.
+            const columns = cornerPicking.fresh ? Math.round(Number(el('cornersColumns').value)) : null;
+            if (cornerPicking.fresh && !(columns >= 1 && columns <= 60)) {
+                showOcrError('Type how many columns the table has (1 to 60), then press Fit grid.');
+                el('cornersColumns').focus();
                 return;
             }
             const picking = cornerPicking;
             const corners = cornersInOrder(picking.points).map(([x, y]) => [x, y]);
+            const edgePoints = picking.extras.map(([x, y]) => [x, y]);
             const token = ++snapToken;
             const controller = new AbortController();
             const timeoutId = window.setTimeout(() => controller.abort(), 60 * 1000);
@@ -11226,13 +11446,15 @@
             clearOcrError();
             showGridMessage(null);
             setCornersBusy(true);
+            // As Snap to table: the light runs over the grid being placed, here inside the outline.
+            cornerPreview = cornerPreviewGrid(picking, rows, columns);
             snapWave.start();
             el('detectBtn').disabled = true;
             el('scanNowBtn').disabled = true;
             let fitted = false;
 
             try {
-                const payload = await requestSnap(controller.signal, { corners, rows });
+                const payload = await requestSnap(controller.signal, { corners, rows, columns, edgePoints });
                 if (token !== snapToken || cornerPicking !== picking) return;
                 if (!payload.fitted) {
                     showOcrError(payload.reason || 'The grid could not be placed inside those corners.');
@@ -11243,8 +11465,15 @@
                 fitted = true;
                 stopCornerPicking();
                 const faint = Array.isArray(payload.rows?.estimated) ? payload.rows.estimated.length : 0;
-                if (faint > 0 && el('fieldAddMessage').classList.contains('d-none')) {
-                    showGridMessage(`${faint} row line${faint === 1 ? ' has' : 's have'} hardly any printed line under ${faint === 1 ? 'it' : 'them'} (amber): check ${faint === 1 ? 'it' : 'them'} before scanning.`);
+                const count = Number(payload.rows?.count);
+                // Counted on the page: say how many, so a wrong count is caught at once.
+                const found = payload.rows?.counted && count > 0
+                    ? `Found ${count} row${count === 1 ? '' : 's'} between the corners. `
+                    : '';
+                if ((found || faint > 0) && el('fieldAddMessage').classList.contains('d-none')) {
+                    showGridMessage(found + (faint > 0
+                        ? `${faint} row line${faint === 1 ? ' has' : 's have'} hardly any printed line under ${faint === 1 ? 'it' : 'them'} (amber): check ${faint === 1 ? 'it' : 'them'} before scanning.`
+                        : 'Not right? Use 4 corners again and type the rows.'));
                 }
             } catch (error) {
                 showOcrError(error.name === 'AbortError'
@@ -11255,6 +11484,8 @@
                 scanInProgress = false;
                 cornersFitting = false;
                 setCornersBusy(false);
+                // The grid placed lights up once, as after Snap to table (or the waves just fade).
+                cornerPreview = null;
                 snapWave.stop({ snapped: fitted });
                 const boxes = marker.toJSON();
                 el('scanNowBtn').disabled = boxes.length === 0 || markerSetValidationMessage(boxes) !== null;
@@ -11270,6 +11501,8 @@
         el('cornersClearBtn').addEventListener('click', () => {
             if (!cornerPicking || cornersFitting) return;
             cornerPicking.points = [];
+            cornerPicking.extras = [];
+            cornerPicking.lastPress = null;
             drawCorners();
         });
         el('cornersFitBtn').addEventListener('click', fitGridFromCorners);

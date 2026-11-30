@@ -156,23 +156,37 @@ class LineMarkers
      * table on. The markers' own columns and fields are kept and bent onto the
      * page from there; $rows, when another number than the markers have,
      * spreads that many rows evenly between the first and last row line.
+     * Markers with no columns (all deleted) get a new grid of $rows by
+     * $columns inside the corners instead. $edgePoints: extra dots clicked on
+     * the outline where the page curls; the grid starts bent through them.
      *
      * @param  array<string, mixed>  $geometry
      * @param  list<array{0: float, 1: float}>  $corners
+     * @param  list<array{0: float, 1: float}>  $edgePoints
      * @return array{fit: array<string, mixed>, geometry: array<string, mixed>, lines: array{vertical: list<float>, horizontal: list<float>}, size: list<int>}
      */
-    public function snapFromCorners(string $imagePath, array $geometry, array $corners, ?int $rows = null): array
+    public function snapFromCorners(string $imagePath, array $geometry, array $corners, ?int $rows = null, ?int $columns = null, array $edgePoints = []): array
     {
         $geometryPath = tempnam(sys_get_temp_dir(), 'crms-snap-');
         $cornersPath = tempnam(sys_get_temp_dir(), 'crms-corners-');
         File::put($geometryPath, json_encode($geometry, JSON_THROW_ON_ERROR));
         File::put($cornersPath, json_encode($corners, JSON_THROW_ON_ERROR));
+        $edgePath = null;
+        if ($edgePoints !== []) {
+            $edgePath = tempnam(sys_get_temp_dir(), 'crms-edge-points-');
+            File::put($edgePath, json_encode($edgePoints, JSON_THROW_ON_ERROR));
+        }
         try {
             return $this->run(['snap', '--page', $imagePath, '--geometry', $geometryPath, '--corners', $cornersPath,
-                ...($rows !== null ? ['--rows', (string) $rows] : [])]);
+                ...($rows !== null ? ['--rows', (string) $rows] : []),
+                ...($columns !== null ? ['--columns', (string) $columns] : []),
+                ...($edgePath !== null ? ['--edge-points', $edgePath] : [])]);
         } finally {
             File::delete($geometryPath);
             File::delete($cornersPath);
+            if ($edgePath !== null) {
+                File::delete($edgePath);
+            }
         }
     }
 

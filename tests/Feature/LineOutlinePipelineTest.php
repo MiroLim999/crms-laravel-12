@@ -574,9 +574,10 @@ class LineOutlinePipelineTest extends TestCase
                     'lines' => ['vertical' => [], 'horizontal' => []]];
             }
 
-            public function snapFromCorners(string $imagePath, array $geometry, array $corners, ?int $rows = null): array
+            public function snapFromCorners(string $imagePath, array $geometry, array $corners, ?int $rows = null, ?int $columns = null, array $edgePoints = []): array
             {
-                $this->calls[] = ['corners' => $corners, 'rows' => $rows];
+                $this->calls[] = ['corners' => $corners, 'rows' => $rows, ...($columns !== null ? ['columns' => $columns] : []),
+                    ...($edgePoints !== [] ? ['edge_points' => $edgePoints] : [])];
                 if ($corners[0] === [0.5, 0.5]) {
                     throw new LineMarkersException('Line detection failed: ValueError: The four corners are too close together: click the corners of the whole table.');
                 }
@@ -609,6 +610,15 @@ class LineOutlinePipelineTest extends TestCase
         // Without rows the markers' own are kept.
         $post(['corners' => $corners])->assertOk();
         $this->assertNull($markers->calls[1]['rows']);
+
+        // A page whose columns were all deleted: the columns typed for its new grid reach the script too.
+        $post(['corners' => $corners, 'rows' => 20, 'columns' => 11])->assertOk();
+        $this->assertSame(['corners' => $corners, 'rows' => 20, 'columns' => 11], array_pop($markers->calls));
+
+        // Extra dots double-clicked onto a curled outline reach the script too.
+        $edgePoints = [[0.4, 0.12], [0.81, 0.25]];
+        $post(['corners' => $corners, 'rows' => 3, 'edge_points' => $edgePoints])->assertOk();
+        $this->assertSame(['corners' => $corners, 'rows' => 3, 'edge_points' => $edgePoints], array_pop($markers->calls));
 
         // Corners too close together: the reason in plain words, without the script's prefix.
         $post(['corners' => [[0.5, 0.5], [0.51, 0.5], [0.51, 0.51], [0.5, 0.51]]])

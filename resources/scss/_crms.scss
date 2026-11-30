@@ -6460,10 +6460,11 @@ html.layout-menu-collapsed .global-sidebar-toggle .bx-chevron-left {
       }
     }
 
+    // Gives way first, but never so far that the row count or the tilt disappears.
     .document-grid-card__count {
       flex: 1 1 0;
       inline-size: auto;
-      min-inline-size: 0;
+      min-inline-size: 2.75rem;
     }
 
     > .document-grid-card__source {
@@ -11656,9 +11657,34 @@ $dashboard-reveal-step: 40ms;
   }
 }
 
+// A dot double-clicked onto the outline where the page curls: smaller than a
+// corner, with no number, solid so it reads as a bend point.
+.corner-picker--movable .corner-picker__dot--extra {
+  inline-size: 12px;
+  block-size: 12px;
+  margin: -6px 0 0 -6px;
+  background: var(--bs-primary);
+}
+
 .corner-picker.is-dragging,
 .corner-picker.is-dragging .corner-picker__dot {
   cursor: grabbing;
+}
+
+// Fit grid at work: the light sweeps over the grid inside the outline (as for
+// Snap to table), so the outline steps back: no fill, the dots faded.
+.corner-picker.is-fitting {
+  cursor: progress;
+
+  .corner-picker__area polygon {
+    fill: none;
+    stroke-opacity: .5;
+  }
+
+  .corner-picker__dot {
+    opacity: .45;
+    pointer-events: none;
+  }
 }
 
 // The panel is the only thing that scrolls: the field lists grow with it. (As
@@ -12046,7 +12072,9 @@ $dashboard-reveal-step: 40ms;
 
 // The side panel never gets too narrow for its controls: at least 20rem, a
 // quarter of the page on a large monitor, at most 26rem. The page takes the rest.
-@media (min-width: 1200px) {
+// From 992px, where the two sit side by side (a third, col-lg-4, was too narrow
+// for Rows and Tilt on a laptop with the menu open).
+@media (min-width: 992px) {
   .template-builder-grid {
     flex-wrap: nowrap;
 
@@ -12575,12 +12603,14 @@ $dashboard-reveal-step: 40ms;
 // enough to show them side by side. Each starts where its layout always put it
 // (set again by attachSplit in workspace.blade.php): Align's page 3 parts of 4
 // (2 of 3 below 1200px), Verify's 1.04 : .96 (two pages 1.4 : .9). The right
-// pane keeps room for its controls however far the bar is dragged.
+// pane keeps room for its controls however far the bar is dragged: Align's at
+// least 20rem, as wide as the Template Builder's panel, so on a laptop (or a
+// window with the menu open) Rows and Tilt keep their numbers.
 @media (min-width: 992px) {
   .field-marker-comparison-grid {
     --align-page-width: 75%;
 
-    grid-template-columns: minmax(0, min(var(--align-page-width), 100% - 14rem - .875rem)) .875rem minmax(0, 1fr);
+    grid-template-columns: minmax(0, min(var(--align-page-width), 100% - 20rem - .875rem)) .875rem minmax(0, 1fr);
     gap: 0;
   }
 

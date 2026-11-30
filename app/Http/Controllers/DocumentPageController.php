@@ -270,6 +270,12 @@ class DocumentPageController extends Controller
             'corners.*' => ['required', 'array', 'size:2'],
             'corners.*.*' => ['required', 'numeric', 'min:0', 'max:1'],
             'rows' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:200'],
+            // ... and, for a page with no columns left, how many columns its new grid has.
+            'columns' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:60'],
+            // ... and extra dots double-clicked onto the outline where the page curls.
+            'edge_points' => ['sometimes', 'array', 'max:40'],
+            'edge_points.*' => ['required', 'array', 'size:2'],
+            'edge_points.*.*' => ['required', 'numeric', 'min:0', 'max:1'],
             ...GeometryInput::rules(),
         ]);
 
@@ -288,7 +294,10 @@ class DocumentPageController extends Controller
             $result = match (true) {
                 $linesOnly => $this->printedLines($image, $geometry),
                 $corners !== null => $this->markers->snapFromCorners($image->getRealPath(), $geometry, $corners,
-                    isset($validated['rows']) ? (int) $validated['rows'] : null),
+                    isset($validated['rows']) ? (int) $validated['rows'] : null,
+                    isset($validated['columns']) ? (int) $validated['columns'] : null,
+                    array_map(fn (array $point) => [(float) $point[0], (float) $point[1]],
+                        array_values($validated['edge_points'] ?? []))),
                 default => $this->markers->snap($image->getRealPath(), $geometry),
             };
         } catch (LineMarkersException $e) {
