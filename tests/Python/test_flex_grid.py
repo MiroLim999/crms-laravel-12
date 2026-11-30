@@ -435,6 +435,92 @@ class GridFromCornersTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAS_STACK, "needs scipy, scikit-image, shapely and torch (ml/.venv-kraken)")
+class CornersSnapTest(unittest.TestCase):
+    """Align step, "4 corners": the table's corners clicked by hand when Snap cannot find it."""
+
+    def corners(self, page, rows=ROWS, wobble=3):
+        """The four corners as a person clicks them: a few pixels off, in any order (page fractions)."""
+        bottom = TOP + rows * PITCH
+        clicked = [(EDGES[-1] + wobble, page.y_at(bottom, EDGES[-1]) - wobble), (EDGES[0] - wobble, TOP + wobble),
+                   (EDGES[0] + wobble, bottom - wobble), (EDGES[-1] - wobble, page.y_at(TOP, EDGES[-1]) + wobble)]
+        return [[x / WIDTH, y / HEIGHT] for x, y in clicked]
+
+    def assertOnRules(self, page, snapped, rows=ROWS):
+        self.assertEqual(rows + 1, len(snapped["geometry"]["ruled_ys"]))
+        for k, y in enumerate(page.true_rows()):
+            for x in (EDGES[0] + 30, (EDGES[0] + EDGES[-1]) / 2, EDGES[-1] - 30):
+                self.assertAlmostEqual(page.y_at(y, x), drawn_row_line(snapped, k, x), delta=4,
+                                       msg=f"row line {k} at x={x}")
+
+    def test_a_faint_curled_table_far_from_its_markers_is_placed_from_the_corners(self):
+        page = Register(shade=35, curl=18.0)
+        # The markers sit three rows too low, as on a page Snap could not fit.
+        layout = page.geometry(dy=3 * PITCH)
+
+        snapped = lm.corners_snap(page.save(), layout, self.corners(page))
+
+        self.assertTrue(snapped["fit"]["fitted"])
+        self.assertOnRules(page, snapped)
+        # The layout's own columns, by name, on the printed ones.
+        columns = sorted(snapped["geometry"]["columns"], key=lambda c: c["box"][0])
+        self.assertEqual([f"C{c + 1}" for c in range(len(EDGES) - 1)], [c["name"] for c in columns])
+        for column, (a, b) in zip(columns, zip(EDGES, EDGES[1:])):
+            self.assertAlmostEqual(a, column["box"][0] * WIDTH, delta=5)
+            self.assertAlmostEqual(b, (column["box"][0] + column["box"][2]) * WIDTH, delta=5)
+
+    def test_a_field_above_the_table_moves_with_it(self):
+        page = Register()
+        layout = page.geometry(dy=2 * PITCH)
+        # A header field half a row above the first row line, as the layout has it.
+        above = layout["ruled_ys"][0] - 0.5 * PITCH / HEIGHT
+        layout["fields"] = [{"name": "Book", "box": [300 / WIDTH, above - 10 / HEIGHT, 200 / WIDTH, 20 / HEIGHT]}]
+
+        snapped = lm.corners_snap(page.save(), layout, self.corners(page))
+
+        field = snapped["geometry"]["fields"][0]
+        self.assertEqual("Book", field["name"])
+        middle = (field["box"][1] + field["box"][3] / 2) * HEIGHT
+        self.assertAlmostEqual(TOP - 0.5 * PITCH, middle, delta=6)
+
+    def test_another_number_of_rows_is_spread_between_the_corners(self):
+        # The page is ruled for 15 rows; the layout has 12.
+        page = Register(rows=15, curl=10.0)
+        layout = Register().geometry()
+
+        snapped = lm.corners_snap(page.save(), layout, self.corners(page, rows=15), rows=15)
+
+        self.assertOnRules(page, snapped, rows=15)
+        self.assertEqual(15, snapped["fit"]["rows"]["count"])
+
+    def test_corners_too_close_together_are_refused(self):
+        page = Register()
+        with self.assertRaisesRegex(ValueError, "too close together"):
+            lm.corners_snap(page.save(), page.geometry(), [[0.5, 0.5], [0.51, 0.5], [0.51, 0.51], [0.5, 0.51]])
+
+    def test_markers_without_a_table_are_refused(self):
+        page = Register()
+        with self.assertRaisesRegex(ValueError, "no table"):
+            lm.corners_snap(page.save(), {"columns": [], "ruled_ys": [], "fields": []}, self.corners(page))
+
+    def test_the_script_takes_the_corners(self):
+        page = Register(shade=40, curl=12.0)
+        folder = tempfile.mkdtemp()
+        geometry_path = os.path.join(folder, "geometry.json")
+        corners_path = os.path.join(folder, "corners.json")
+        with open(geometry_path, "w", encoding="utf-8") as handle:
+            json.dump(page.geometry(dy=2 * PITCH), handle)
+        with open(corners_path, "w", encoding="utf-8") as handle:
+            json.dump(self.corners(page), handle)
+
+        code, summary = lm.run_command(["snap", "--page", page.save(), "--geometry", geometry_path,
+                                        "--corners", corners_path, "--rows", str(ROWS)])
+
+        self.assertEqual(0, code, summary)
+        self.assertTrue(summary["fit"]["fitted"])
+        self.assertOnRules(page, summary)
+
+
+@unittest.skipUnless(HAS_STACK, "needs scipy, scikit-image, shapely and torch (ml/.venv-kraken)")
 class BentRowsScanTest(unittest.TestCase):
     """Scan with OCR reads each row along its line as Align drew it (ruled_paths)."""
 

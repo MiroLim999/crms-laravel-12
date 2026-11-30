@@ -230,6 +230,14 @@
                                 <i class="icon-base bx bx-grid-alt icon-sm me-1" aria-hidden="true"></i>
                                 <span id="snapTableLabel">Snap to table</span>
                             </button>
+                            {{-- When Snap to table cannot find the table: its four corners clicked by hand,
+                                 then Fit grid bends the columns and row lines onto the page from there. --}}
+                            <button type="button" class="btn btn-sm btn-outline-primary marker-corners-button d-none"
+                                id="cornersSnapBtn"
+                                title="Snap not working? Click the table's 4 corners yourself, then Fit grid">
+                                <i class="icon-base bx bx-border-outer icon-sm me-1" aria-hidden="true"></i>
+                                <span>4 corners</span>
+                            </button>
 
                             <button type="button" class="btn btn-sm btn-outline-secondary marker-reset-button"
                                 id="resetFieldsBtn" title="Restore the original template fields and document view" disabled>
@@ -237,6 +245,26 @@
                                 <span>Reset</span>
                             </button>
                             {{-- Selecting and deleting fields: Select all and Delete in the Fields card. --}}
+                        </div>
+                    </div>
+
+                    {{-- "4 corners": the table's corners clicked one by one on the page; then Fit grid. --}}
+                    <div class="template-corners-bar align-corners-bar d-none" id="cornersBar" role="group"
+                        aria-label="Place the grid from four corners">
+                        <i class="icon-base bx bx-border-outer" aria-hidden="true"></i>
+                        <label for="cornersRows">Rows</label>
+                        <input type="number" class="form-control form-control-sm" id="cornersRows" min="1" max="200"
+                            step="1" inputmode="numeric" title="How many rows the table has (header not counted)">
+                        <span class="template-corners-bar__step" id="cornersStep" aria-live="polite"></span>
+                        <div class="align-corners-bar__actions ms-auto">
+                            <button type="button" class="btn btn-sm btn-outline-secondary" id="cornersClearBtn"
+                                title="Take the dots away and click the corners again">Start over</button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" id="cornersCancelBtn">Cancel</button>
+                            <button type="button" class="btn btn-sm btn-primary" id="cornersFitBtn" disabled
+                                title="Place every column and row line inside the 4 corners, on the page's printed lines">
+                                <i class="icon-base bx bx-grid-alt icon-sm me-1" aria-hidden="true"></i>
+                                <span id="cornersFitLabel">Fit grid</span>
+                            </button>
                         </div>
                     </div>
 
@@ -1770,6 +1798,9 @@
         };
         // The step shown now (see showStep).
         let activeStep = 'upload';
+        // "4 corners" in Align: the corners being clicked (null: not picking), and Fit grid at work.
+        let cornerPicking = null;
+        let cornersFitting = false;
         const scanFileInput = requiredInput(document, '#scanFile');
         const selectAllFieldsInput = requiredInput(document, '#selectAllFields');
 
@@ -3195,6 +3226,8 @@
          * there is something to check (amber lines, or Snap kept the template's rows).
          */
         function updateGridCard(boxes = marker.toJSON()) {
+            // "4 corners" places a table grid: only for layouts that have one.
+            el('cornersSnapBtn').classList.toggle('d-none', !isLedger);
             if (!isLedger) return;
             const columns = ledgerColumns(boxes).length;
             const rowCountInput = el('gridRowCount');
@@ -4395,6 +4428,8 @@
         }
 
         function showStep(name) {
+            // Corners being clicked belong to the Align step's page.
+            if (name !== 'mark') stopCornerPicking();
             activeStep = name;
             // The re-align baseline belongs to a page open in Align.
             if (name !== 'mark') realignBase = null;
@@ -4805,7 +4840,8 @@
             const viewport = el('docViewport');
             if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;
             if (!viewport.classList.contains('is-spread') || Math.abs(marker.zoom - 1) > 0.01) return;
-            if (detection || pageTurning || scanInProgress || event.target.closest('.doc-spread__label')) return;
+            // A corner being clicked ("4 corners") is never taken for that first click.
+            if (detection || pageTurning || scanInProgress || cornerPicking || event.target.closest('.doc-spread__label')) return;
 
             event.preventDefault();
             event.stopPropagation();
@@ -5078,6 +5114,7 @@
             }
 
             pageTurning = true;
+            stopCornerPicking();
             updatePageBar();
             try {
                 const left = scanPageNumber;
@@ -7007,6 +7044,7 @@
         async function openBatchQueueItem(index) {
             const item = batchState.items[index];
             if (!item) return;
+            stopCornerPicking();
 
             // The page beside the one being aligned is already drawn: the two trade
             // places on the spot, and the view slides to the page now being aligned.
@@ -10872,11 +10910,21 @@
         let snapToken = 0;
 
         /** The page's printed lines and the markers fitted to them (this page, or another drawn off-screen). */
-        async function requestSnap(signal = null, { canvas = marker.canvas, geometry = currentGeometry(), linesOnly = false } = {}) {
+        async function requestSnap(signal = null, {
+            canvas = marker.canvas, geometry = currentGeometry(), linesOnly = false, corners = null, rows = null,
+        } = {}) {
             const form = new FormData();
             form.set('geometry_json', JSON.stringify(geometry));
             // Only the printed lines (for magnetic edges): nothing is fitted.
             if (linesOnly) form.set('lines_only', '1');
+            // "4 corners": the table's corners clicked by hand (page fractions), and its rows.
+            if (Array.isArray(corners)) {
+                corners.forEach(([x, y], index) => {
+                    form.set(`corners[${index}][0]`, String(x));
+                    form.set(`corners[${index}][1]`, String(y));
+                });
+                if (Number.isInteger(rows)) form.set('rows', String(rows));
+            }
             form.set('page', await canvasBlob(canvas), 'page.png');
             const response = await fetch(config.snapUrl, {
                 method: 'POST',
@@ -10928,6 +10976,7 @@
         function applySnapFit(payload) {
             const rows = payload.geometry?.ruled_ys ?? gridRows;
             rowsSource = payload.rows ?? null;
+            const historyMark = fieldHistory.length;
             const before = marker.toJSON();
             const kept = handPlacedFields(before);
             const keptBoxes = new Map(before.filter((box) => kept.has(nameKey(box.name)) && box.kind !== 'column')
@@ -10944,6 +10993,8 @@
             // The columns' tops and bottoms on the page's first and last row lines, as they
             // slope, and side by side (no overlap).
             keepColumnsOnLines({ tidy: true });
+            // One undo step: the grid in between (set, then its columns lined up on its lines) is not kept.
+            if (fieldHistory.length > historyMark + 1) fieldHistory.splice(historyMark + 1);
             // The fields Snap placed are the new starting point; the ones kept stay as placed by hand.
             rememberAutoFields(snapped, kept);
             if (keptBoxes.size > 0) {
@@ -10989,6 +11040,253 @@
                 el('detectBtn').disabled = el('scanNowBtn').disabled;
             }
         });
+
+        // ------------------------------------------------------- 4 corners
+        // When Snap to table cannot find the table by itself (worn, faded or
+        // curled rules), its four corners are clicked by hand: the area inside
+        // lights up, a dot can be dragged to fine-tune it, and Fit grid bends the
+        // layout's own columns and row lines onto the page's printed lines from
+        // there, as Snap does (one undo step, Ctrl+Z).
+
+        // Each corner: which one, where on the table, and of which column.
+        const CORNER_STEPS = [
+            ['top-left', 'top of the first row (just under the header)', 'first'],
+            ['top-right', 'top of the first row', 'last'],
+            ['bottom-right', 'bottom of the last row', 'last'],
+            ['bottom-left', 'bottom of the last row', 'first'],
+        ];
+
+        /** Four corners in table order (top-left, top-right, bottom-right, bottom-left), whatever order they were clicked in. */
+        function cornersInOrder(points) {
+            if (points.length !== 4) return points;
+            const byHeight = [...points].sort((a, b) => a[1] - b[1]);
+            const top = byHeight.slice(0, 2).sort((a, b) => a[0] - b[0]);
+            const bottom = byHeight.slice(2).sort((a, b) => b[0] - a[0]);
+            return [...top, ...bottom];
+        }
+
+        function showCornerStep() {
+            if (!cornerPicking) return;
+            const step = el('cornersStep');
+            const strong = (text) => Object.assign(document.createElement('strong'), { textContent: text });
+            const key = (text) => Object.assign(document.createElement('kbd'), { textContent: text });
+            const done = cornerPicking.points.length;
+            if (cornersFitting) {
+                step.textContent = 'Fitting the grid onto the page…';
+                return;
+            }
+            if (done >= 4) {
+                step.replaceChildren('Drag a dot to fine-tune, then press ', strong('Fit grid'), ' (or ', key('Enter'), ').');
+                return;
+            }
+            // Built from nodes: a column's name is typed by people.
+            const [corner, where, end] = CORNER_STEPS[done];
+            const columns = ledgerColumns(marker.toJSON()).sort((a, b) => a.x - b.x);
+            const column = end === 'first' ? columns[0] : columns[columns.length - 1];
+            const name = String(column?.name ?? '').trim();
+            step.replaceChildren(`${done + 1} of 4: Click the `, strong(corner), ' corner of ',
+                ...(name ? ['the ', strong(`“${name}”`), ' column'] : [`the table’s ${end} column`]),
+                `, at the ${where}. `, key('Esc'), ' cancels.');
+        }
+
+        /** The dots and the lit-up area between them, as the corners now stand. */
+        function drawCorners() {
+            if (!cornerPicking) return;
+            const { points, picker } = cornerPicking;
+            picker.querySelectorAll('.corner-picker__dot').forEach((dot) => dot.remove());
+            points.forEach(([x, y], index) => {
+                const dot = document.createElement('span');
+                dot.className = 'corner-picker__dot';
+                dot.dataset.index = String(index);
+                dot.style.left = `${x * 100}%`;
+                dot.style.top = `${y * 100}%`;
+                dot.title = 'Drag to move this corner';
+                dot.append(Object.assign(document.createElement('span'), { textContent: String(index + 1) }));
+                picker.appendChild(dot);
+            });
+            picker.querySelector('polygon').setAttribute('points',
+                cornersInOrder(points).map(([x, y]) => `${x * 100},${y * 100}`).join(' '));
+            picker.classList.toggle('is-closed', points.length === 4);
+            el('cornersFitBtn').disabled = points.length < 4 || cornersFitting;
+            showCornerStep();
+        }
+
+        /** Where the pointer is on the page, as page fractions (kept on the page). */
+        function cornerAt(event) {
+            const box = markerOverlay.getBoundingClientRect();
+            return [
+                Math.min(1, Math.max(0, (event.clientX - box.left) / Math.max(1, box.width))),
+                Math.min(1, Math.max(0, (event.clientY - box.top) / Math.max(1, box.height))),
+            ];
+        }
+
+        // A click puts the next corner (until there are four); a dot is dragged to move it.
+        function cornerPointerDown(event) {
+            if (!cornerPicking || event.button !== 0 || cornersFitting) return;
+            // Ctrl/⌘ + drag still moves the page.
+            if (event.ctrlKey || event.metaKey) return;
+            // Enter then fits the grid, not the button clicked last (4 corners, Start over).
+            if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
+            const dot = event.target.closest('.corner-picker__dot');
+            let index;
+            if (dot) index = Number(dot.dataset.index);
+            else if (cornerPicking.points.length < 4) {
+                cornerPicking.points.push(cornerAt(event));
+                index = cornerPicking.points.length - 1;
+            } else return;
+            event.preventDefault();
+            event.stopPropagation();
+            cornerPicking.drag = index;
+            cornerPicking.picker.setPointerCapture(event.pointerId);
+            cornerPicking.picker.classList.add('is-dragging');
+            drawCorners();
+        }
+
+        function cornerPointerMove(event) {
+            if (!cornerPicking || cornerPicking.drag === null) return;
+            cornerPicking.points[cornerPicking.drag] = cornerAt(event);
+            drawCorners();
+        }
+
+        function cornerPointerUp() {
+            if (!cornerPicking) return;
+            cornerPicking.drag = null;
+            cornerPicking.picker.classList.remove('is-dragging');
+        }
+
+        function startCornerPicking() {
+            if (cornerPicking || scanInProgress || !isLedger) return;
+            if (ledgerColumns(marker.toJSON()).length === 0) {
+                showOcrError('There are no columns on this page to place. Press Reset first, then try 4 corners again.');
+                return;
+            }
+            clearOcrError();
+            showGridMessage(null);
+            // Both pages side by side: zoom onto the page being aligned first, so the clicks land on it.
+            if (el('docViewport').classList.contains('is-spread') && Math.abs(marker.zoom - 1) <= 0.01) focusMainPage();
+            marker.clearSelection();
+            if (selectedRow !== null || allRowsSelected) selectRow(null);
+
+            const picker = document.createElement('div');
+            picker.className = 'corner-picker corner-picker--movable';
+            picker.innerHTML = '<svg class="corner-picker__area" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">'
+                + '<polygon vector-effect="non-scaling-stroke"></polygon></svg>';
+            markerOverlay.appendChild(picker);
+            cornerPicking = { points: [], picker, drag: null };
+            picker.addEventListener('pointerdown', cornerPointerDown);
+            picker.addEventListener('pointermove', cornerPointerMove);
+            picker.addEventListener('pointerup', cornerPointerUp);
+            picker.addEventListener('pointercancel', cornerPointerUp);
+
+            el('cornersRows').value = String(Math.max(1, gridRows.length - 1));
+            el('cornersBar').classList.remove('d-none');
+            el('cornersSnapBtn').classList.add('active');
+            el('cornersSnapBtn').setAttribute('aria-pressed', 'true');
+            drawCorners();
+        }
+
+        function stopCornerPicking() {
+            if (!cornerPicking) return;
+            cornerPicking.picker.remove();
+            cornerPicking = null;
+            el('cornersBar').classList.add('d-none');
+            el('cornersSnapBtn').classList.remove('active');
+            el('cornersSnapBtn').setAttribute('aria-pressed', 'false');
+        }
+
+        function setCornersBusy(busy) {
+            const button = el('cornersFitBtn');
+            button.classList.toggle('is-loading', busy);
+            button.setAttribute('aria-busy', busy ? 'true' : 'false');
+            el('cornersFitLabel').textContent = busy ? 'Fitting…' : 'Fit grid';
+            el('cornersClearBtn').disabled = busy;
+            el('cornersRows').disabled = busy;
+            el('snapTableBtn').disabled = busy;
+            el('cornersSnapBtn').disabled = busy;
+            drawCorners();
+        }
+
+        /** Fit grid: the layout's columns and row lines bent onto the page from the four corners. */
+        async function fitGridFromCorners() {
+            if (!cornerPicking || cornerPicking.points.length < 4 || cornersFitting || scanInProgress) return;
+            const rows = Math.round(Number(el('cornersRows').value));
+            if (!(rows >= 1 && rows <= MAX_ROWS)) {
+                showOcrError(`Type how many rows the table has (1 to ${MAX_ROWS}), then press Fit grid.`);
+                el('cornersRows').focus();
+                return;
+            }
+            const picking = cornerPicking;
+            const corners = cornersInOrder(picking.points).map(([x, y]) => [x, y]);
+            const token = ++snapToken;
+            const controller = new AbortController();
+            const timeoutId = window.setTimeout(() => controller.abort(), 60 * 1000);
+
+            scanInProgress = true;
+            cornersFitting = true;
+            clearOcrError();
+            showGridMessage(null);
+            setCornersBusy(true);
+            snapWave.start();
+            el('detectBtn').disabled = true;
+            el('scanNowBtn').disabled = true;
+            let fitted = false;
+
+            try {
+                const payload = await requestSnap(controller.signal, { corners, rows });
+                if (token !== snapToken || cornerPicking !== picking) return;
+                if (!payload.fitted) {
+                    showOcrError(payload.reason || 'The grid could not be placed inside those corners.');
+                    return;
+                }
+                if (!marker.snapLines) marker.setSnapLines(payload.lines);
+                applySnapFit(payload);
+                fitted = true;
+                stopCornerPicking();
+                const faint = Array.isArray(payload.rows?.estimated) ? payload.rows.estimated.length : 0;
+                if (faint > 0 && el('fieldAddMessage').classList.contains('d-none')) {
+                    showGridMessage(`${faint} row line${faint === 1 ? ' has' : 's have'} hardly any printed line under ${faint === 1 ? 'it' : 'them'} (amber): check ${faint === 1 ? 'it' : 'them'} before scanning.`);
+                }
+            } catch (error) {
+                showOcrError(error.name === 'AbortError'
+                    ? 'Fit grid timed out. Check that the web app is running, then try again.'
+                    : (error.message || 'The grid could not be placed inside those corners.'));
+            } finally {
+                window.clearTimeout(timeoutId);
+                scanInProgress = false;
+                cornersFitting = false;
+                setCornersBusy(false);
+                snapWave.stop({ snapped: fitted });
+                const boxes = marker.toJSON();
+                el('scanNowBtn').disabled = boxes.length === 0 || markerSetValidationMessage(boxes) !== null;
+                el('detectBtn').disabled = el('scanNowBtn').disabled;
+            }
+        }
+
+        el('cornersSnapBtn').addEventListener('click', () => {
+            if (cornerPicking) stopCornerPicking();
+            else startCornerPicking();
+        });
+        el('cornersCancelBtn').addEventListener('click', stopCornerPicking);
+        el('cornersClearBtn').addEventListener('click', () => {
+            if (!cornerPicking || cornersFitting) return;
+            cornerPicking.points = [];
+            drawCorners();
+        });
+        el('cornersFitBtn').addEventListener('click', fitGridFromCorners);
+        // Esc lets go of the corners (and Enter fits the grid) before anything else hears it.
+        window.addEventListener('keydown', (event) => {
+            if (!cornerPicking) return;
+            if (event.key === 'Escape' && !cornersFitting) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                stopCornerPicking();
+            } else if (event.key === 'Enter' && cornerPicking.points.length === 4
+                && !(event.target instanceof HTMLButtonElement)) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                fitGridFromCorners();
+            }
+        }, true);
 
         /**
          * Send the page exactly as rendered here, with the markers as they stand,

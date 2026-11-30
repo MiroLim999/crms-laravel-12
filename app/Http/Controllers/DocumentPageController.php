@@ -264,6 +264,12 @@ class DocumentPageController extends Controller
             'page' => ['required', 'file', 'mimes:png', 'max:'.\App\Support\Limits::MAX_PAGE_IMAGE_KB],
             // Only the printed lines, for magnetic edges as the page opens: nothing is fitted.
             'lines_only' => ['sometimes', 'boolean'],
+            // "4 corners": the table's corners clicked on the page (page fractions), for a
+            // page Snap cannot find the table on; and how many rows it has.
+            'corners' => ['sometimes', 'array', 'size:4'],
+            'corners.*' => ['required', 'array', 'size:2'],
+            'corners.*.*' => ['required', 'numeric', 'min:0', 'max:1'],
+            'rows' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:200'],
             ...GeometryInput::rules(),
         ]);
 
@@ -276,11 +282,22 @@ class DocumentPageController extends Controller
 
         try {
             $linesOnly = (bool) ($validated['lines_only'] ?? false);
-            $result = $linesOnly
-                ? $this->printedLines($image, $geometry)
-                : $this->markers->snap($image->getRealPath(), $geometry);
+            $corners = isset($validated['corners'])
+                ? array_map(fn (array $point) => [(float) $point[0], (float) $point[1]], array_values($validated['corners']))
+                : null;
+            $result = match (true) {
+                $linesOnly => $this->printedLines($image, $geometry),
+                $corners !== null => $this->markers->snapFromCorners($image->getRealPath(), $geometry, $corners,
+                    isset($validated['rows']) ? (int) $validated['rows'] : null),
+                default => $this->markers->snap($image->getRealPath(), $geometry),
+            };
         } catch (LineMarkersException $e) {
-            return response()->json(['message' => $e->getMessage()], 422);
+            // A reason meant for people ("The four corners are too close together ..."), without the script's prefix.
+            $message = $corners !== null && preg_match('/ValueError: (.+)$/s', $e->getMessage(), $match)
+                ? $match[1]
+                : $e->getMessage();
+
+            return response()->json(['message' => $message], 422);
         }
 
         return response()->json([

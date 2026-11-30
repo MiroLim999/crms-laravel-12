@@ -557,6 +557,76 @@ class LineOutlinePipelineTest extends TestCase
         $post([[null, [[0.5, 0.1], [1.4, 0.4]]], [null, null]])->assertUnprocessable();
     }
 
+    public function test_four_corners_clicked_in_align_snap_the_grid_from_there(): void
+    {
+        $markers = new class extends LineMarkers
+        {
+            /** @var list<array<string, mixed>> */
+            public array $calls = [];
+
+            public function __construct() {}
+
+            public function snap(string $imagePath, array $geometry, bool $linesOnly = false): array
+            {
+                $this->calls[] = ['snap' => true];
+
+                return ['fit' => ['fitted' => false], 'geometry' => $geometry, 'size' => [800, 600],
+                    'lines' => ['vertical' => [], 'horizontal' => []]];
+            }
+
+            public function snapFromCorners(string $imagePath, array $geometry, array $corners, ?int $rows = null): array
+            {
+                $this->calls[] = ['corners' => $corners, 'rows' => $rows];
+                if ($corners[0] === [0.5, 0.5]) {
+                    throw new LineMarkersException('Line detection failed: ValueError: The four corners are too close together: click the corners of the whole table.');
+                }
+
+                return ['fit' => ['fitted' => true, 'flexible' => true, 'corners' => true,
+                    'rows' => ['from_page' => true, 'count' => 3, 'template' => 3, 'estimated' => [2]],
+                    'ruled_tilts' => [0.0, 0.0, 0.0, 0.0], 'ruled_bends' => [null, null, null, null]],
+                    'geometry' => $geometry, 'size' => [800, 600],
+                    'lines' => ['vertical' => [0.05, 0.8], 'horizontal' => [0.1, 0.4]]];
+            }
+        };
+        $this->app->instance(LineMarkers::class, $markers);
+        $user = User::factory()->create();
+        $post = fn (array $extra) => $this->actingAs($user)->withHeader('Accept', 'application/json')
+            ->post(route('documents.pages.snap'), [
+                'page' => UploadedFile::fake()->image('page.png', 800, 600),
+                'geometry_json' => json_encode($this->geometry(), JSON_THROW_ON_ERROR),
+                ...$extra,
+            ]);
+        $corners = [[0.05, 0.1], [0.8, 0.1], [0.8, 0.4], [0.05, 0.4]];
+
+        $post(['corners' => $corners, 'rows' => 3])
+            ->assertOk()
+            ->assertJsonPath('fitted', true)
+            ->assertJsonPath('rows.estimated', [2])
+            ->assertJsonPath('lines.vertical', [0.05, 0.8]);
+        // The corners reach line_markers.py as clicked, with the rows; Snap's own search is not run.
+        $this->assertSame([['corners' => $corners, 'rows' => 3]], $markers->calls);
+
+        // Without rows the markers' own are kept.
+        $post(['corners' => $corners])->assertOk();
+        $this->assertNull($markers->calls[1]['rows']);
+
+        // Corners too close together: the reason in plain words, without the script's prefix.
+        $post(['corners' => [[0.5, 0.5], [0.51, 0.5], [0.51, 0.51], [0.5, 0.51]]])
+            ->assertUnprocessable()
+            ->assertJsonPath('message', 'The four corners are too close together: click the corners of the whole table.');
+
+        // Three corners, or one off the page, are refused before anything runs.
+        $post(['corners' => array_slice($corners, 0, 3)])->assertUnprocessable()->assertJsonValidationErrors('corners');
+        $post(['corners' => [[0.05, 0.1], [1.3, 0.1], [0.8, 0.4], [0.05, 0.4]]])
+            ->assertUnprocessable()->assertJsonValidationErrors('corners.1.0');
+        $post(['corners' => $corners, 'rows' => 0])->assertUnprocessable()->assertJsonValidationErrors('rows');
+        $this->assertCount(3, $markers->calls);
+
+        // No corners: Snap to table as before.
+        $post([])->assertOk()->assertJsonPath('fitted', false);
+        $this->assertSame(['snap' => true], $markers->calls[3]);
+    }
+
     public function test_snap_to_table_sends_bent_row_lines_and_returns_the_grid_bent_onto_the_page(): void
     {
         $markers = new class extends LineMarkers

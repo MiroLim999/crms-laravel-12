@@ -151,6 +151,32 @@ class LineMarkers
     }
 
     /**
+     * Align step, "4 corners": Snap to table from the table's four corners
+     * clicked on the page (page fractions), for a page Snap cannot find the
+     * table on. The markers' own columns and fields are kept and bent onto the
+     * page from there; $rows, when another number than the markers have,
+     * spreads that many rows evenly between the first and last row line.
+     *
+     * @param  array<string, mixed>  $geometry
+     * @param  list<array{0: float, 1: float}>  $corners
+     * @return array{fit: array<string, mixed>, geometry: array<string, mixed>, lines: array{vertical: list<float>, horizontal: list<float>}, size: list<int>}
+     */
+    public function snapFromCorners(string $imagePath, array $geometry, array $corners, ?int $rows = null): array
+    {
+        $geometryPath = tempnam(sys_get_temp_dir(), 'crms-snap-');
+        $cornersPath = tempnam(sys_get_temp_dir(), 'crms-corners-');
+        File::put($geometryPath, json_encode($geometry, JSON_THROW_ON_ERROR));
+        File::put($cornersPath, json_encode($corners, JSON_THROW_ON_ERROR));
+        try {
+            return $this->run(['snap', '--page', $imagePath, '--geometry', $geometryPath, '--corners', $cornersPath,
+                ...($rows !== null ? ['--rows', (string) $rows] : [])]);
+        } finally {
+            File::delete($geometryPath);
+            File::delete($cornersPath);
+        }
+    }
+
+    /**
      * A grid of $rows rows and $columns columns inside four corners clicked on a
      * template sample (page fractions), bent onto its printed rules.
      *

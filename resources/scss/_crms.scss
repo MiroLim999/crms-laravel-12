@@ -11610,6 +11610,57 @@ $dashboard-reveal-step: 40ms;
   }
 }
 
+// Align's "4 corners": the dots can be dragged, and the table between them lights up.
+.align-corners-bar {
+  border: 1px solid rgba(var(--bs-primary-rgb), .18);
+  border-radius: .5rem;
+  margin-block-end: .5rem;
+}
+
+.align-corners-bar__actions {
+  display: flex;
+  gap: .4rem;
+}
+
+.corner-picker__area {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  overflow: visible;
+  pointer-events: none;
+
+  polygon {
+    fill: none;
+    stroke: var(--bs-primary);
+    stroke-width: 2;
+    stroke-dasharray: 6 4;
+  }
+}
+
+.corner-picker.is-closed .corner-picker__area polygon {
+  fill: rgba(var(--bs-primary-rgb), .14);
+  stroke-dasharray: none;
+}
+
+.corner-picker--movable .corner-picker__dot {
+  inline-size: 18px;
+  block-size: 18px;
+  margin: -9px 0 0 -9px;
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
+
+  &:hover {
+    background: rgba(var(--bs-primary-rgb), .45);
+  }
+}
+
+.corner-picker.is-dragging,
+.corner-picker.is-dragging .corner-picker__dot {
+  cursor: grabbing;
+}
+
 // The panel is the only thing that scrolls: the field lists grow with it. (As
 // small scroll boxes that kept the wheel to themselves, a wheel turn over a
 // list did nothing at all, even with nothing left to scroll in it.)

@@ -4940,6 +4940,69 @@ def snap_page(page_path, geometry, lines_only=False):
     }
 
 
+def _ordered_corners(corners, size):
+    """Four clicked corners (page fractions) as page pixels, in order whatever
+    order they were clicked in: the top two left to right, then the bottom two
+    right to left. Raises ValueError for corners too close together."""
+    width, height = size
+    points = np.array([[float(x) * width, float(y) * height] for x, y in corners], float)
+    if points.shape != (4, 2):
+        raise ValueError("Four corners are needed.")
+    by_height = points[np.argsort(points[:, 1], kind="stable")]
+    top = by_height[:2][np.argsort(by_height[:2, 0])]
+    bottom = by_height[2:][np.argsort(-by_height[2:, 0])]
+    points = np.vstack([top, bottom])
+    area = 0.5 * abs(sum(points[k, 0] * points[(k + 1) % 4, 1] - points[(k + 1) % 4, 0] * points[k, 1]
+                         for k in range(4)))
+    if area < 0.01 * width * height or min(np.hypot(*(points[1] - points[0])), np.hypot(*(points[3] - points[0]))) < 20:
+        raise ValueError("The four corners are too close together: click the corners of the whole table.")
+    return points
+
+
+def corners_snap(page_path, geometry, corners, rows=None):
+    """Align step, "4 corners": Snap to table from the table's four corners,
+    clicked by a person, for a page Snap cannot find the table on by itself.
+
+    `corners`: page fractions of the first row line's left and right ends and
+    the last row line's right and left ends (any order). The layout's own
+    columns (names, gaps) and fields are kept and bent onto the page from
+    there (flex_grid.fit_grid with corners: no search is made). `rows`: how
+    many rows the table has; another number than the markers' spreads that
+    many rows evenly between the first and last row line.
+
+    Returns what snap_page returns; "fitted" is always true (the person put
+    the corners), and lines with hardly a printed rule under them are listed
+    in fit["rows"]["estimated"] (drawn amber, to check).
+    """
+    import flex_grid
+
+    image = Image.open(page_path).convert("RGB")
+    layout = _flex_layout(geometry, image.size)
+    if layout is None:
+        raise ValueError("These markers have no table (columns and row lines) to place. Press Reset, then try again.")
+    xs, ys, edge_of, ruled = layout
+    template_rows = max(0, len(geometry.get("ruled_ys") or []) - 1)
+    points = _ordered_corners(corners, image.size)
+    rows = int(rows) if rows else len(ruled) - 1
+    if rows < 1:
+        raise ValueError("A table needs at least one row.")
+    geometry = {**geometry, "ruled_ys": ruled}
+    if rows != len(ruled) - 1:
+        # Another number of rows: as many, evenly between the first and last line.
+        ruled = [ruled[0] + (ruled[-1] - ruled[0]) * k / rows for k in range(rows + 1)]
+        geometry = _geometry_with_rows(geometry, ruled)
+        ys = [y * image.size[1] for y in ruled]
+    found = flex_grid.fit_grid(image, xs, ys, corners=points)
+    fitted, fit = _flex_answer((geometry, found, found["rows"], []), image.size, edge_of, template_rows)
+    fit = {**fit, "fitted": True, "corners": True}
+    return {
+        "size": list(image.size),
+        "fit": fit,
+        "geometry": fitted,
+        "lines": _grid_lines(fitted),
+    }
+
+
 def corners_grid(page, corners, rows, columns, layout=None):
     """Template Builder: a grid of `rows` rows and `columns` columns inside the
     four corners a person clicked on the sample (page fractions: the first row
@@ -4962,19 +5025,7 @@ def corners_grid(page, corners, rows, columns, layout=None):
     rows, columns = int(rows), int(columns)
     if rows < 1 or columns < 1:
         raise ValueError("A grid needs at least one row and one column.")
-    points = np.array([[float(x) * width, float(y) * height] for x, y in corners], float)
-    if points.shape != (4, 2):
-        raise ValueError("Four corners are needed.")
-    # In order whatever order they were clicked in: the top two left to right,
-    # then the bottom two right to left.
-    by_height = points[np.argsort(points[:, 1], kind="stable")]
-    top = by_height[:2][np.argsort(by_height[:2, 0])]
-    bottom = by_height[2:][np.argsort(-by_height[2:, 0])]
-    points = np.vstack([top, bottom])
-    area = 0.5 * abs(sum(points[k, 0] * points[(k + 1) % 4, 1] - points[(k + 1) % 4, 0] * points[k, 1]
-                         for k in range(4)))
-    if area < 0.01 * width * height or min(np.hypot(*(points[1] - points[0])), np.hypot(*(points[3] - points[0]))) < 20:
-        raise ValueError("The four corners are too close together: click the corners of the whole table.")
+    points = _ordered_corners(corners, image.size)
 
     pairs = [(c, c + 1) for c in range(columns)]
     edges = None
@@ -5073,6 +5124,8 @@ def run_command(argv=None):
     snap.add_argument("--page", required=True)
     snap.add_argument("--geometry", required=True, help="JSON file or string, page fractions.")
     snap.add_argument("--lines-only", action="store_true", help="Only the printed lines, no fit.")
+    snap.add_argument("--corners", help="JSON file or string: the table's four corners clicked (page fractions).")
+    snap.add_argument("--rows", type=int, help="With --corners: how many rows the table has.")
 
     corners = commands.add_parser("corners", help="A grid inside four clicked corners, bent onto the page.")
     corners.add_argument("--page", required=True)
@@ -5117,7 +5170,11 @@ def run_command(argv=None):
             summary = {"ok": True, **corners_grid(args.page, _read_json_arg(args.corners), args.rows, args.columns,
                                                   layout=_read_json_arg(args.layout) if args.layout else None)}
         elif args.command == "snap":
-            summary = {"ok": True, **snap_page(args.page, _read_json_arg(args.geometry), lines_only=args.lines_only)}
+            if args.corners:
+                summary = {"ok": True, **corners_snap(args.page, _read_json_arg(args.geometry),
+                                                      _read_json_arg(args.corners), rows=args.rows)}
+            else:
+                summary = {"ok": True, **snap_page(args.page, _read_json_arg(args.geometry), lines_only=args.lines_only)}
         else:
             summary = {"ok": True, **detect_grid(args.page)}
     except Exception as error:  # reported to Laravel as a message, not a traceback
