@@ -967,32 +967,6 @@
                                 <span>Check all</span>
                             </label>
                             @include('records.partials.review-shortcuts')
-                            @if ($registry)
-                                {{-- Which scanned column fills each register field (kept for the layout). --}}
-                                <div class="dropdown" id="reviewFieldMap">
-                                    <button type="button" class="btn btn-sm btn-outline-primary" id="reviewFieldMapBtn"
-                                            data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false"
-                                            data-bs-popper-config='{"strategy":"fixed"}'>
-                                        <i class="icon-base bx bx-list-check icon-sm me-1" aria-hidden="true"></i>Columns → fields
-                                    </button>
-                                    <div class="dropdown-menu dropdown-menu-end p-3 review-field-map" aria-labelledby="reviewFieldMapBtn">
-                                        <p class="small text-muted mb-2">
-                                            Which scanned column fills each field of <strong>{{ $registry['type'] }}_records</strong>.
-                                            Kept for this layout as soon as you choose: the next page starts the same way.
-                                            A column named like a field fills it by itself ("Name of Mother",
-                                            "Mother's Name" → name_of_mother): name the columns in Template Builder.
-                                        </p>
-                                        {{-- What the last choice did (a column moved, typed values hidden), with Undo. --}}
-                                        <div class="review-field-map__notice d-none" id="reviewFieldMapNotice" role="status" aria-live="polite">
-                                            <i class="icon-base bx bx-info-circle" aria-hidden="true"></i>
-                                            <span id="reviewFieldMapNoticeText"></span>
-                                            <button type="button" class="btn btn-sm btn-link p-0 ms-auto" id="reviewFieldMapUndo">Undo</button>
-                                        </div>
-                                        <div class="review-field-map__rows" id="reviewFieldMapRows"></div>
-                                        <p class="small text-muted mt-2 mb-0" id="reviewFieldMapManual"></p>
-                                    </div>
-                                </div>
-                            @endif
                             @include('records.partials.review-add-column')
                         </div>
                     </header>
@@ -1618,8 +1592,6 @@
         import { RowLineLayer, rowKey } from '{{ Vite::asset('resources/js/row-lines.js') }}';
         import { valueProblem } from '{{ Vite::asset('resources/js/value-types.js') }}';
         import {
-            LINE_TWO,
-            NOT_A_FIELD,
             applyRegistry,
             attachAddColumn,
             attachSplit,
@@ -1680,7 +1652,6 @@
             // one), and which layout column fills which field (by layout id; a changed
             // choice is kept on the layout when the record is saved).
             registry: @json($registry ?? null),
-            fieldMaps: @json((object) ($fieldMaps ?? [])),
             groupingMode: @json(
                 $template->grouping_mode instanceof \BackedEnum
                 ? $template->grouping_mode->value
@@ -1692,7 +1663,6 @@
             maxFields: @json(App\Support\Limits::MAX_FIELDS),
             maxFieldNameLength: 500,
             pagesUrl: @json(route('documents.pages.store')),
-            fieldMapsUrl: @json(route('documents.field-maps')),
             pageGeometryUrl: @json(route('documents.pages.reoutline', ['page' => '__PAGE__'])),
             ocrStatusUrl: @json(route('documents.ocr-status')),
             snapUrl: @json(route('documents.pages.snap')),
@@ -14742,30 +14712,16 @@
 
         // ------------------------------------------------ step 4: the register's columns
         // For a type with a register table (birth_records, …), step 4 shows the
-        // register's own columns in its order (see applyRegistry). A scanned
-        // column fills a field as chosen in "Columns → fields" (kept per layout);
-        // any other field is typed in. Save sends each row for that table.
+        // register's own columns in its order (see applyRegistry). A scanned column
+        // fills the field it was named for when aligning (Template Builder); any
+        // other field is typed in. Save sends each row for that table.
         const registry = config.registry;
-        const fieldMaps = { ...(config.fieldMaps ?? {}) };
-        // What each layout keeps now: a choice made here is kept with the record (fieldMapsToSend).
-        const keptFieldMaps = JSON.parse(JSON.stringify(config.fieldMaps ?? {}));
-        // The choices before the last change, for its Undo (null: nothing to undo).
-        let fieldMapUndo = null;
         // The table as read (scanned columns), before it is laid out as the register's.
         let reviewBaseModel = null;
 
-        /** The layout a column is on (page 2 of a spread may have its own). */
-        const templateOfSide = (side) => docEntries()[side]?.layout?.templateId ?? config.templateId;
-
-        /** That layout's saved { column name: field }, or null when it has none yet. */
-        function savedFieldMap(column) {
-            const map = fieldMaps[templateOfSide(column.side)];
-            return map && Object.keys(map).length > 0 ? map : null;
-        }
-
         /** The scanned table laid out as the register's (or as it is, for a type with none). */
         function reviewModelFrom(base) {
-            return registry ? applyRegistry(base, registry.fields, savedFieldMap, registry.pairs ?? []) : base;
+            return registry ? applyRegistry(base, registry.fields, () => null, registry.pairs ?? []) : base;
         }
 
         /**
@@ -14782,203 +14738,6 @@
             if (column.field === 'book_no') return String(enteredOn('bookNo') || getBookNumber() || '');
             if (column.field === 'page_no') return String(enteredOn('pageNoRef') || getPageNumber() || '');
             return registry.fields.find((field) => field.key === column.field)?.default ?? '';
-        }
-
-        /** "Columns → fields": which scanned column fills each field (manual fields are listed apart). */
-        function paintFieldMap() {
-            const rows = el('reviewFieldMapRows');
-            if (!rows || !registry || !reviewBaseModel) return;
-            const scanned = reviewBaseModel.columns;
-            rows.replaceChildren(...registry.fields.filter((field) => !field.manual).map((field) => {
-                const current = reviewModel?.columns.find((column) => column.field === field.key && !column.manual);
-                const id = `reviewFieldMap-${field.key}`;
-                const row = document.createElement('div');
-                row.className = 'review-field-map__row';
-                const label = document.createElement('label');
-                label.className = 'form-label small mb-0 text-truncate';
-                label.htmlFor = id;
-                label.textContent = field.key;
-                if (field.required) {
-                    const star = document.createElement('span');
-                    star.className = 'text-danger ms-1';
-                    star.textContent = '*';
-                    star.title = 'Required in every row';
-                    label.append(star);
-                }
-                const select = document.createElement('select');
-                select.className = 'form-select form-select-sm';
-                select.id = id;
-                const automatic = { book_no: 'Automatic (from step 1)', page_no: 'Automatic (from step 1)' }[field.key];
-                select.append(new Option(automatic ?? 'Type by hand', ''));
-                scanned.forEach((column) => {
-                    // A column fills one field: one another field uses is not offered here
-                    // (set that field to Type by hand first to free it).
-                    const usedBy = reviewModel?.columns.find((other) => other.key === column.key && other.field && !other.manual)?.field;
-                    if (usedBy && usedBy !== field.key) return;
-                    select.append(new Option(column.header, column.key, false, column.key === current?.key));
-                });
-                // The second field of a pair (wife_name): the second line of the first one's column.
-                const first = (registry.pairs ?? []).find(([, second]) => second === field.key)?.[0];
-                const firstSource = first ? reviewModel?.columns.find((column) => column.field === first && !column.manual) : null;
-                if (firstSource && firstSource.line !== 2) {
-                    const key = firstSource.key + LINE_TWO;
-                    select.append(new Option(`${firstSource.sourceHeader} · line 2`, key, false, key === current?.key));
-                }
-                select.addEventListener('change', () => setFieldSource(field.key, select.value));
-                row.append(label, select);
-                return row;
-            }));
-            const manual = registry.fields.filter((field) => field.manual).map((field) => field.key);
-            el('reviewFieldMapManual').textContent = manual.length > 0 ? `Always typed by hand: ${manual.join(', ')}.` : '';
-        }
-
-        /**
-         * `field` is now filled from the scanned column `columnKey` ('' : typed by hand),
-         * for each layout involved, and the table is drawn again. Kept on the layout
-         * when the record is saved (fieldMapsToSend). Says what else changed with it
-         * (a column taken from another field, typed values hidden), with Undo.
-         */
-        function setFieldSource(field, columnKey) {
-            if (!registry || !reviewBaseModel || !reviewTable) return;
-            reviewTable.commit();
-            const snapshot = JSON.parse(JSON.stringify(fieldMaps));
-            // The field the chosen column fills now, if another one.
-            const takenFrom = columnKey
-                ? reviewModel.columns.find((column) => column.key === columnKey && column.field && column.field !== field && !column.manual)?.field ?? null
-                : null;
-            const wasTyped = reviewModel.columns.some((column) => column.field === field && column.manual);
-            const typed = wasTyped && columnKey ? typedValuesOf(`m|${field}`) : 0;
-            // Each layout's saved choices (a column named like a field fills it without one),
-            // changed for this field: the chosen column fills it; "Type by hand" keeps the
-            // column that filled it apart, so its name does not fill the field again.
-            const sides = new Set(reviewBaseModel.columns.map((column) => column.side));
-            const maps = new Map([...sides].map((side) => [templateOfSide(side), { ...(fieldMaps[templateOfSide(side)] ?? {}) }]));
-            const before = reviewModel.columns.find((column) => column.field === field && !column.manual);
-            maps.forEach((map) => Object.keys(map).forEach((name) => {
-                if (map[name] === field) delete map[name];
-            }));
-            const source = reviewBaseModel.columns.find((column) => column.key === columnKey);
-            const lineTwoOf = reviewBaseModel.columns.find((column) => column.key + LINE_TWO === columnKey);
-            if (lineTwoOf) {
-                // Back to the second line of the pair's column: nothing turns it off.
-                delete maps.get(templateOfSide(lineTwoOf.side))[nameKey(lineTwoOf.name) + LINE_TWO];
-            } else {
-                // Away from a second line: that line no longer fills the field.
-                if (before?.line === 2) maps.get(templateOfSide(before.side))[nameKey(before.name) + LINE_TWO] = NOT_A_FIELD;
-                if (source) {
-                    maps.get(templateOfSide(source.side))[nameKey(source.name)] = field;
-                } else if (before && before.line !== 2) {
-                    maps.get(templateOfSide(before.side))[nameKey(before.name)] = NOT_A_FIELD;
-                }
-            }
-            maps.forEach((map, templateId) => { fieldMaps[templateId] = map; });
-
-            reviewModel = reviewModelFrom(reviewBaseModel);
-            reviewTable.render(reviewModel);
-            paintFieldMap();
-            updateVerificationSummary();
-
-            const header = reviewModel.columns.find((column) => column.field === field && !column.manual)?.sourceHeader;
-            const lost = takenFrom && !reviewModel.columns.some((column) => column.field === takenFrom && !column.manual);
-            const parts = [header ? `${field} now reads from “${header}”.` : `${field} is now typed by hand.`];
-            if (lost) parts.push(`${takenFrom} lost that column and is typed by hand now.`);
-            if (typed > 0) parts.push(`${typed} ${typed === 1 ? 'value' : 'values'} you typed in ${field} ${typed === 1 ? 'is' : 'are'} hidden (Undo brings ${typed === 1 ? 'it' : 'them'} back).`);
-            showFieldMapNotice(parts.join(' '), snapshot, Boolean(lost || typed > 0));
-            keepFieldMapsNow();
-        }
-
-        // A choice is kept on the layout at once (not only when a record is saved), so
-        // the next page, a reload or a resumed batch starts with it and asks nothing again.
-        let fieldMapSaveTimer = 0;
-        function keepFieldMapsNow() {
-            if (!config.fieldMapsUrl) return;
-            window.clearTimeout(fieldMapSaveTimer);
-            fieldMapSaveTimer = window.setTimeout(async () => {
-                const sent = fieldMapsToSend();
-                if (!sent) return;
-                try {
-                    const response = await fetch(config.fieldMapsUrl, {
-                        method: 'PUT',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            'X-CSRF-TOKEN': config.csrf,
-                            'X-Requested-With': 'XMLHttpRequest',
-                            Accept: 'application/json',
-                        },
-                        credentials: 'same-origin',
-                        body: JSON.stringify({ doc_type: config.docType, field_maps_json: JSON.stringify(sent) }),
-                    });
-                    if (!response.ok) throw new Error(`The server answered ${response.status}.`);
-                    // The layouts keep these now (the notice and its Undo stay).
-                    Object.entries(sent).forEach(([id, map]) => { keptFieldMaps[id] = { ...map }; });
-                } catch (error) {
-                    // Still sent with the record when it is saved.
-                    console.warn('The column choices could not be kept yet:', error);
-                }
-            }, 500);
-        }
-
-        /** How many cells of the typed-in column `columnKey` ("m|place_of_birth") hold something. */
-        function typedValuesOf(columnKey) {
-            return [...reviewExtras].filter(([key, value]) => key.endsWith(`|${columnKey}`) && String(value ?? '').trim() !== '').length;
-        }
-
-        /** What the last choice did, with Undo back to `snapshot` (`warn`: something else changed too). */
-        function showFieldMapNotice(text, snapshot, warn) {
-            fieldMapUndo = snapshot;
-            const notice = el('reviewFieldMapNotice');
-            if (!notice) return;
-            el('reviewFieldMapNoticeText').textContent = text;
-            notice.classList.toggle('is-warning', warn);
-            notice.classList.remove('d-none');
-        }
-
-        function hideFieldMapNotice() {
-            fieldMapUndo = null;
-            el('reviewFieldMapNotice')?.classList.add('d-none');
-        }
-
-        /** Undo: the choices as they were before the last change. */
-        function undoFieldSource() {
-            if (!fieldMapUndo || !reviewBaseModel || !reviewTable) return;
-            reviewTable.commit();
-            Object.keys(fieldMaps).forEach((id) => { delete fieldMaps[id]; });
-            Object.assign(fieldMaps, fieldMapUndo);
-            hideFieldMapNotice();
-            reviewModel = reviewModelFrom(reviewBaseModel);
-            reviewTable.render(reviewModel);
-            paintFieldMap();
-            updateVerificationSummary();
-            keepFieldMapsNow();
-        }
-
-        /**
-         * The choices to keep with the record being saved: those of the layouts it
-         * was read with that changed here, { template id: map }, or null for none.
-         */
-        function fieldMapsToSend() {
-            if (!registry || !reviewBaseModel) return null;
-            const same = (a = {}, b = {}) => {
-                const keys = Object.keys(a);
-                return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
-            };
-            const ids = new Set([config.templateId, ...reviewBaseModel.columns.map((column) => templateOfSide(column.side))].map(String));
-            const changed = Object.fromEntries([...ids]
-                .filter((id) => fieldMaps[id] && !same(fieldMaps[id], keptFieldMaps[id] ?? {}))
-                .map((id) => [id, fieldMaps[id]]));
-            return Object.keys(changed).length > 0 ? changed : null;
-        }
-
-        /** The record was saved with `sent` (fieldMapsToSend): the layouts keep those now. */
-        function fieldMapsKept(sent) {
-            if (!sent) return;
-            Object.entries(sent).forEach(([id, map]) => { keptFieldMaps[id] = { ...map }; });
-            hideFieldMapNotice();
-        }
-
-        if (registry) {
-            el('reviewFieldMap')?.addEventListener('show.bs.dropdown', () => paintFieldMap());
-            el('reviewFieldMapUndo')?.addEventListener('click', () => undoFieldSource());
         }
 
         /** Put a value in a Verify field and tick it (an empty value is left unticked). */
@@ -16046,9 +15805,6 @@
             if (registry && reviewing && reviewTable) {
                 data.set('registry_rows_json', JSON.stringify(reviewTable.fieldRows()));
             }
-            // "Columns → fields" choices changed here: kept on the layout with this record.
-            const sentFieldMaps = registry && reviewing ? fieldMapsToSend() : null;
-            if (sentFieldMaps) data.set('field_maps_json', JSON.stringify(sentFieldMaps));
 
             const personGroups = validationGroups.filter((candidate) => candidate.kind === 'person');
             const submittedFields = verifiedIndexes.map((sourceIndex) => {
@@ -16176,8 +15932,6 @@
                     throw new Error(submissionErrorMessage(response, payload));
                 }
 
-                // Saved: the layouts keep the column choices sent with it.
-                fieldMapsKept(sentFieldMaps);
                 if (!payload?.redirect) {
                     throw new Error('The record was saved, but its page was not returned. Open Saved Records to confirm it.');
                 }

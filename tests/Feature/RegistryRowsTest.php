@@ -292,7 +292,7 @@ class RegistryRowsTest extends TestCase
         $this->actingAs($user)
             ->get(route('documents.workspace', ['type' => 'birth']))
             ->assertOk()
-            ->assertSee('id="reviewFieldMap"', escape: false)
+            ->assertDontSee('id="reviewFieldMap"', escape: false)
             ->assertViewHas('registry', fn ($registry) => $registry['type'] === 'birth'
                 && array_column($registry['fields'], 'key') === RegistryFields::keys('birth'));
     }

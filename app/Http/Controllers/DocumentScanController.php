@@ -171,13 +171,9 @@ class DocumentScanController extends Controller
             // Batches left open, to resume (Batch File Upload).
             'openBatches' => ScanBatchController::openBatchesFor((int) $request->user()->getKey()),
             'existingBooks' => $this->existingBooksForType($type->key),
-            // Step 4: the register's columns (null: a type with no register table), and
-            // which layout column fills which of them, by layout id.
+            // Step 4: the register's columns (null: a type with no register table). A
+            // column fills the field it was named for in Template Builder.
             'registry' => RegistryFields::forWorkspace($type->key),
-            'fieldMaps' => DocumentTemplate::whereKey(array_filter([$template->getKey(), $template->page_two_template_id]))
-                ->pluck('field_map', 'id')
-                ->map(fn ($map) => is_array($map) ? $map : (object) [])
-                ->all(),
         ]);
     }
 
