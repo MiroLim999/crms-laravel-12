@@ -136,6 +136,9 @@ class PasswordRecoveryController extends Controller
             'password' => $validated['password'],
             'must_change_password' => false,
             'password_changed_at' => now(),
+            // The recovery code replaced the password, not the phone: the next
+            // sign-in needs the authenticator app's code (TwoFactorChallengeController).
+            'password_recovered_at' => now(),
         ])->save();
 
         $left = $user->recoveryCodesLeft();

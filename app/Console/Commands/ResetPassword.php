@@ -40,6 +40,7 @@ class ResetPassword extends Command
         // Whoever runs this is at the CRMS computer; the phone may be the thing
         // that was lost. The authenticator is set up again after the new password.
         $hadTwoFactor = $user->hasTwoFactor();
+        // Also clears password_recovered_at: the new authenticator is set up next.
         $user->forgetTwoFactor();
 
         $audit->log(

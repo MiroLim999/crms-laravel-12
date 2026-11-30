@@ -64,6 +64,8 @@ class User extends Authenticatable
             'two_factor_secret' => 'encrypted',
             'two_factor_confirmed_at' => 'datetime',
             'two_factor_last_step' => 'integer',
+            // Password set with a recovery code: the next sign-in needs the app's code.
+            'password_recovered_at' => 'datetime',
             // Name and username changed once from settings: locked since then (null: still editable).
             'details_locked_at' => 'datetime',
             'must_change_password' => 'boolean',
@@ -79,7 +81,6 @@ class User extends Authenticatable
         return $this->hasMany(AuditLog::class);
     }
 
-
     // -------------------------------------------------------- two-factor sign-in
     //
     // Required: an account without a confirmed authenticator is sent to set one
@@ -91,6 +92,16 @@ class User extends Authenticatable
         return $this->two_factor_confirmed_at !== null && filled($this->two_factor_secret);
     }
 
+    /**
+     * Whether the code step takes only the authenticator app's code: the
+     * password was set with a recovery code, and the app has not been used
+     * since. A recovery code must not replace both the password and the phone.
+     */
+    public function needsAppCode(): bool
+    {
+        return $this->password_recovered_at !== null;
+    }
+
     /** Forget the authenticator: the account must set one up again at its next page. */
     public function forgetTwoFactor(): void
     {
@@ -98,6 +109,7 @@ class User extends Authenticatable
             'two_factor_secret' => null,
             'two_factor_confirmed_at' => null,
             'two_factor_last_step' => null,
+            'password_recovered_at' => null,
         ])->save();
     }
 

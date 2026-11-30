@@ -24,6 +24,8 @@
             @endif
         </div>
 
+        {{-- Not offered right after a password reset with a recovery code (User::needsAppCode). --}}
+        @unless ($appOnly ?? false)
         <details class="mb-6" @if ($errors->has('recovery_code')) open @endif>
             <summary class="mb-2">Phone not at hand? Use a recovery code</summary>
             <label for="recovery_code" class="form-label">Recovery code</label>
@@ -35,6 +37,7 @@
             @enderror
             <div class="form-text">One of the codes you made in Account Settings. It works once.</div>
         </details>
+        @endunless
 
         <button class="btn btn-primary d-grid w-100" type="submit">Sign In</button>
     </form>

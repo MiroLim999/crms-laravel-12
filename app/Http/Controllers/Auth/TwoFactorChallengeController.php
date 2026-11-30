@@ -16,7 +16,10 @@ use Illuminate\View\View;
 /**
  * Step 2 of signing in: the 6-digit code from the authenticator app, after a
  * right password (LoginController). A recovery code works instead when the
- * phone is not at hand; it is crossed off as for "Forgot password?".
+ * phone is not at hand; it is crossed off as for "Forgot password?". Not after
+ * the password was set with a recovery code (User::needsAppCode): then only the
+ * app's code is taken, until it has been used once, so recovery codes alone can
+ * never replace both the password and the phone.
  *
  * Nobody is signed in until this step passes. A few wrong codes pause it.
  */
@@ -26,6 +29,9 @@ class TwoFactorChallengeController extends Controller
 
     private const DECAY_SECONDS = 900;
 
+    public const APP_ONLY_MESSAGE = 'Your password was just reset with a recovery code, so this sign-in needs the code from your authenticator app. '
+        .'Lost the phone too? Run php artisan crms:reset-password on the CRMS computer.';
+
     public function __construct(
         private readonly AuditLogger $audit,
         private readonly SignIn $signIn,
@@ -34,11 +40,12 @@ class TwoFactorChallengeController extends Controller
 
     public function create(Request $request): View|RedirectResponse
     {
-        if (SignIn::pending($request) === null) {
+        $pending = SignIn::pending($request);
+        if ($pending === null) {
             return $this->startOver();
         }
 
-        return view('auth.two-factor-challenge');
+        return view('auth.two-factor-challenge', ['appOnly' => $pending['user']->needsAppCode()]);
     }
 
     public function store(Request $request): RedirectResponse
@@ -68,6 +75,13 @@ class TwoFactorChallengeController extends Controller
 
         // A recovery code: for a phone that is lost, broken or not at hand.
         if (filled($validated['recovery_code'] ?? null)) {
+            if ($user->needsAppCode()) {
+                // Not a wrong guess, so nothing is counted, and the code is not used up.
+                throw ValidationException::withMessages([
+                    'recovery_code' => self::APP_ONLY_MESSAGE,
+                ]);
+            }
+
             if ($user->useRecoveryCode((string) $validated['recovery_code'])) {
                 RateLimiter::clear($key);
                 $left = $user->recoveryCodesLeft();
@@ -87,7 +101,8 @@ class TwoFactorChallengeController extends Controller
 
         RateLimiter::clear($key);
         // Each code works once: a code seen on the screen cannot be used again.
-        $user->forceFill(['two_factor_last_step' => $step])->save();
+        // The app's code was right: recovery codes work at this step again.
+        $user->forceFill(['two_factor_last_step' => $step, 'password_recovered_at' => null])->save();
 
         return $this->signIn->complete($request, $user, $pending['remember']);
     }

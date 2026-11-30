@@ -1089,6 +1089,11 @@ their audit entries (`change_request.*`, `record.corrected`) are kept.
  chooses a new password (within
  10 minutes)                  --> saves it, crosses the code off, audit entry
                                    user.password_recovered; "N codes left"
+ signs in: password, then the     --> the authenticator is NOT reset; this sign-in
+ code from the authenticator app      takes only the app's code (no recovery code),
+                                       so recovery codes alone never replace both
+                                       the password and the phone. Lost both?
+                                       Way 2.
 
  FORGOTTEN PASSWORD, WAY 2: the command line (on the CRMS computer)
 
@@ -1504,7 +1509,10 @@ Measured during development (not a formal benchmark):
   HTTPS with an office certificate.
 - **Recovery codes**: 10 one-time codes of 10 characters (about 50 bits each; old 6-digit sets work until replaced); only a keyed hash of each (HMAC-SHA256 with the app's secret key) is
   stored; at most 5 wrong codes per username an hour; a wrong username and a wrong code get the same answer; a wrong code
-  for the account's own username is logged (`user.recovery_failed`).
+  for the account's own username is logged (`user.recovery_failed`). A password set with a recovery code does not reset
+  the authenticator, and the next sign-in takes only the app's code (`users.password_recovered_at`, cleared by that
+  sign-in): a stolen set of recovery codes cannot replace both factors. Losing both needs `crms:reset-password` on the
+  CRMS computer.
 - The account's name and username can be changed once from the screen; a second change needs the command line.
 - There are no roles or permission checks: every page needs a signed-in account (password and authenticator code).
 
@@ -1907,7 +1915,7 @@ In order of value for the defense and for real use:
 
 | Area | Actions |
 | :--- | :--- |
-| Sign-in | `auth.login`, `auth.logout`, `auth.login_failed` (without the password), `auth.locked_out` (after 5 wrong tries), `auth.two_factor_failed` (a wrong authenticator or recovery code) |
+| Sign-in | `auth.login`, `auth.logout`, `auth.login_failed` (without the password), `auth.locked_out` (after 5 wrong tries), `auth.two_factor_failed` (a wrong authenticator or recovery code), `auth.password_check_failed` (a wrong current password entered while signed in) |
 | The account | `user.created` (at Set up CRMS), `user.updated` (name or username), `user.password_changed`, `user.password_reset` (command line), `user.password_recovered` (recovery code), `user.recovery_failed`, `user.recovery_codes_generated`, `user.details_unlocked`, `user.two_factor_enabled`, `user.two_factor_reset` |
 | Records | `record.submitted`, `record.viewed` (a record opened), `record.edited` (a save in Review & Export, with every old and new value), `record.exported` (one record, several records, or one book) |
 | Batches | `scan.discarded` (a batch discarded before all its records were saved) |
