@@ -742,11 +742,20 @@ export function ledgerGridProblems(columns, ys, { minGap = MIN_ROW_GAP, aspect =
  * entry, [[t, dy], ...], each t how far across the column (0 to 1, left to
  * right) and dy how far that point is moved, as the ends are. At most
  * MAX_BEND_POINTS per column; a column without any keeps its plain [left, right].
+ *
+ * A column's edge on a line may also be moved sideways, inside its column (a
+ * rule that leans or curls where the column's box is straight): a fourth entry,
+ * [left, right], page fractions. A square where two columns meet moves both
+ * edges, so they stay joined. A column with none keeps its shorter entry.
  */
 export const MAX_BEND_POINTS = 4;
 
+/** How far a column's edge may be moved sideways on one line (page fraction): the scan keeps it inside its column. */
+export const MAX_EDGE_SHIFT = 0.5;
+
 export function fitBends(list, count, columns) {
     const fit = (dy) => Math.max(-0.2, Math.min(0.2, Math.round((Number(dy) || 0) * 100000) / 100000));
+    const fitEdge = (dx) => Math.max(-MAX_EDGE_SHIFT, Math.min(MAX_EDGE_SHIFT, Math.round((Number(dx) || 0) * 100000) / 100000));
     const fitPoints = (points) => (Array.isArray(points) ? points : [])
         .filter((point) => Array.isArray(point) && Number(point[0]) > 0 && Number(point[0]) < 1)
         .map((point) => [Math.round(Number(point[0]) * 100000) / 100000, fit(point[1])])
@@ -760,9 +769,11 @@ export function fitBends(list, count, columns) {
         const shifts = raw.map((ends) => {
             if (!Array.isArray(ends)) return [fit(ends), 0];
             const points = fitPoints(ends[2]);
+            const edge = Array.isArray(ends[3]) ? [fitEdge(ends[3][0]), fitEdge(ends[3][1])] : [0, 0];
+            if (edge[0] !== 0 || edge[1] !== 0) return [fit(ends[0]), fit(ends[1]), points, edge];
             return points.length ? [fit(ends[0]), fit(ends[1]), points] : [fit(ends[0]), fit(ends[1])];
         });
-        return shifts.some(([l, r, points]) => l !== 0 || r !== 0 || points?.length) ? shifts : null;
+        return shifts.some(([l, r, points, edge]) => l !== 0 || r !== 0 || points?.length || edge) ? shifts : null;
     });
 }
 
@@ -812,17 +823,79 @@ export function rowLinePaths(rows, columns, { tilts = [], spans = [], bends = nu
             // square (row-lines.js); an end part way across a column does not.
             const dl = bend && column.l > l - 0.002 ? bend[c][0] : 0;
             const dr = bend && column.r < r + 0.002 ? bend[c][1] : 0;
-            points.push(at(xa, dl));
+            // The edges moved sideways (inside the column) go where their squares put them.
+            // (Not the table's own outer edges: those go with the columns and the line's grips.)
+            const sl = bend && column.l > l + 0.002 ? bend[c][3]?.[0] ?? 0 : 0;
+            const sr = bend && column.r < r - 0.002 ? bend[c][3]?.[1] ?? 0 : 0;
+            points.push(at(xa + sl, dl));
             // Points added inside the column (a curve round a capital), where the line reaches them.
             (bend?.[c]?.[2] ?? []).forEach(([t, dy]) => {
                 const x = column.l + t * (column.r - column.l);
-                if (x > xa + 0.0005 && x < xb - 0.0005) points.push(at(x, dy));
+                if (x > xa + sl + 0.0005 && x < xb + sr - 0.0005) points.push(at(x, dy));
             });
-            points.push(at(xb, dr));
+            points.push(at(xb + sr, dr));
         });
         // The line's own ends, where no column's piece already starts or finishes it.
         if (!points.length || points[0][0] > round(l)) points.unshift(at(l));
         if (points[points.length - 1][0] < round(r)) points.push(at(r));
         return points;
     });
+}
+
+/**
+ * Where each column's edges run when a row line's square moved them sideways
+ * (see fitBends): one entry per column, in the order given, [left, right], each
+ * null (the edge is straight, the scan finds it on the page) or the points the
+ * edge runs through, [[x, y], ...] top to bottom in page fractions - one per row
+ * line that reaches it, at the line's own height there. The scan cuts the cells
+ * along these, so a page whose ruled columns lean or curl is cropped as drawn.
+ * Returns null when no edge was moved.
+ *
+ * @param {number[]} rows
+ * @param {object[]} columns   The column markers ({x, w, angle}), in any order.
+ * @param {object}   options   {tilts, spans, bends, aspect}, as rowLinePaths
+ * @returns {Array<[number[][]|null, number[][]|null]>|null}
+ */
+export function columnEdgePaths(rows, columns, { tilts = [], spans = [], bends = null, aspect = 1 } = {}) {
+    if (!Array.isArray(rows) || rows.length < 2 || !columns?.length) return null;
+    const order = columns.map((box, original) => ({ l: box.x, r: box.x + box.w, original }))
+        .sort((a, b) => a.l - b.l);
+    const tilt = gridTilt(columns);
+    const left = Math.min(...order.map((column) => column.l));
+    const right = Math.max(...order.map((column) => column.r));
+    const fitted = fitBends(bends, rows.length, order.length);
+    const round = (value) => Math.round(value * 100000) / 100000;
+
+    const result = columns.map(() => [null, null]);
+    let any = false;
+    order.forEach((column, c) => {
+        [0, 1].forEach((side) => {
+            const path = [];
+            let moved = false;
+            rows.forEach((y, index) => {
+                const bend = fitted[index];
+                const span = spans?.[index];
+                const l = Number.isFinite(span?.l) ? span.l : left;
+                const r = Number.isFinite(span?.r) ? span.r : right;
+                const edge = side ? column.r : column.l;
+                // A line that stops short of this edge does not reach it; the table's own
+                // outer edges are not moved sideways.
+                if (side ? edge > r + 0.002 : edge < l - 0.002) return;
+                const inside = side ? edge < r - 0.002 : edge > l + 0.002;
+                const shift = bend && inside ? Number(bend[c][3]?.[side]) || 0 : 0;
+                if (shift !== 0) moved = true;
+                const angle = tilt + (Number(tilts?.[index]) || 0);
+                const x = edge + shift;
+                const dy = bend ? Number(bend[c][side]) || 0 : 0;
+                path.push([round(x), round(rowLineY(y + dy, x, angle, aspect))]);
+            });
+            if (!moved) return;
+            path.sort((a, b) => a[1] - b[1]);
+            if (path.length >= 2) {
+                result[column.original][side] = path;
+                any = true;
+            }
+        });
+    });
+    return any ? result : null;
 }

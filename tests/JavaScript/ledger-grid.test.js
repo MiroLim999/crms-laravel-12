@@ -7,6 +7,7 @@ import {
     addColumnWhereRoom,
     clampRuledY,
     columnBand,
+    columnEdgePaths,
     columnsOnLines,
     distributeRuledYs,
     fieldsOverLedger,
@@ -531,4 +532,42 @@ test('a row line is read through the points added inside a column, and one point
     // Line 2: its left end, the point half across column 1, both columns' ends at x = 0.5 at one height, its right end.
     assert.deepEqual(paths[1], [[0.1, 0.6], [0.3, 0.63], [0.5, 0.61], [0.5, 0.61], [0.9, 0.6]]);
     assert.deepEqual(paths[0], [[0.1, 0.3], [0.5, 0.3], [0.5, 0.3], [0.9, 0.3]]);
+});
+
+test('a column edge moved sideways is kept with the bends, within MAX_EDGE_SHIFT, and a line is read through it', () => {
+    const columns = [{ x: 0.1, y: 0.1, w: 0.4, h: 0.8 }, { x: 0.5, y: 0.1, w: 0.4, h: 0.8 }];
+    // Line 2: the square where the columns meet is 0.05 to the right of the boxes' edge (and 0.01 lower).
+    const bends = [null, [[0, 0.01, [], [0, 0.05]], [0.01, 0, [], [0.05, 0]]]];
+
+    const [straight, moved] = fitBends(bends, 2, 2);
+    assert.equal(straight, null);
+    assert.deepEqual(moved[0], [0, 0.01, [], [0, 0.05]]);
+    // Absurd shifts are held to the limit; a column with none keeps its plain entry.
+    assert.deepEqual(fitBends([[[0, 0, [], [9, -9]], [0, 0]]], 1, 2)[0], [[0, 0, [], [0.5, -0.5]], [0, 0]]);
+
+    const paths = rowLinePaths([0.3, 0.6], columns, { bends });
+    // Both columns' ends are at x = 0.55 now, at one height.
+    assert.deepEqual(paths[1], [[0.1, 0.6], [0.55, 0.61], [0.55, 0.61], [0.9, 0.6]]);
+    assert.deepEqual(paths[0], [[0.1, 0.3], [0.5, 0.3], [0.5, 0.3], [0.9, 0.3]]);
+});
+
+test('columnEdgePaths gives the edges a square moved as points top to bottom, and null when none moved', () => {
+    const columns = [{ x: 0.1, y: 0.1, w: 0.4, h: 0.8 }, { x: 0.5, y: 0.1, w: 0.4, h: 0.8 }];
+    assert.equal(columnEdgePaths([0.3, 0.6], columns, { bends: null }), null);
+
+    const bends = [null, [[0, 0.01, [], [0, 0.05]], [0.01, 0, [], [0.05, 0]]]];
+    const edges = columnEdgePaths([0.3, 0.6], columns, { bends });
+    // Column 1's right edge and column 2's left edge are the same points: one per row line.
+    assert.deepEqual(edges[0][1], [[0.5, 0.3], [0.55, 0.61]]);
+    assert.deepEqual(edges[1][0], edges[0][1]);
+    // Nothing else moved: the server finds those on the page.
+    assert.equal(edges[0][0], null);
+    assert.equal(edges[1][1], null);
+    // Columns given in another order get theirs back in that order.
+    const swapped = columnEdgePaths([0.3, 0.6], [columns[1], columns[0]], { bends });
+    assert.deepEqual(swapped[1][1], edges[0][1]);
+    assert.deepEqual(swapped[0][0], edges[1][0]);
+    // The table's own outer edges are not moved sideways, whatever the data says.
+    const outer = [[[0, 0, [], [0.05, 0]], [0, 0]], null];
+    assert.equal(columnEdgePaths([0.3, 0.6], columns, { bends: outer }), null);
 });

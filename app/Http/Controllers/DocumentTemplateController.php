@@ -1132,7 +1132,8 @@ class DocumentTemplateController extends Controller
 
         // One bend per row line: per column [left, right] shifts within ±0.2 of the page, or null (straight).
         // A column may also hold points added inside it (ledger-grid.js fitBends): a third entry,
-        // [[t, dy], ...], t across the column (0 to 1), at most MAX_BEND_POINTS.
+        // [[t, dy], ...], t across the column (0 to 1), at most MAX_BEND_POINTS. And a fourth entry
+        // [left, right]: how far the column's edges are moved sideways on this line (within ±0.5).
         // Read from the request itself, as the spans are.
         $bends = array_values((array) $request->input('ruled_bends', []));
         $validated['ruled_bends'] = $validated['columns'] === null
@@ -1156,19 +1157,24 @@ class DocumentTemplateController extends Controller
 
                     return array_slice($kept, 0, self::MAX_BEND_POINTS);
                 };
-                $ends = array_map(function ($pair) use ($fit, $points) {
+                $across = fn ($value) => round(max(-0.5, min(0.5, is_numeric($value) ? (float) $value : 0.0)), 5);
+                $ends = array_map(function ($pair) use ($fit, $points, $across) {
                     if (! is_array($pair)) {
                         return [$fit($pair), 0.0];
                     }
                     $pair = array_values($pair);
                     $inside = $points($pair[2] ?? null);
+                    $edge = is_array($pair[3] ?? null) ? [$across($pair[3][0] ?? 0), $across($pair[3][1] ?? 0)] : [0.0, 0.0];
+                    if ($edge[0] != 0 || $edge[1] != 0) {
+                        return [$fit($pair[0] ?? 0), $fit($pair[1] ?? 0), $inside, $edge];
+                    }
 
                     return $inside === []
                         ? [$fit($pair[0] ?? 0), $fit($pair[1] ?? 0)]
                         : [$fit($pair[0] ?? 0), $fit($pair[1] ?? 0), $inside];
                 }, array_values($bend));
 
-                return collect($ends)->contains(fn ($ends) => $ends[0] != 0 || $ends[1] != 0 || isset($ends[2]))
+                return collect($ends)->contains(fn ($ends) => $ends[0] != 0 || $ends[1] != 0 || isset($ends[2]) || isset($ends[3]))
                     ? $ends : null;
             }, array_keys(array_values($validated['ruled_ys'] ?? [])));
 

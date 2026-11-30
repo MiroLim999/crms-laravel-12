@@ -13,7 +13,7 @@
  *   Verify step renders, with one person group per ledger row.
  */
 
-import { rowLinePaths } from './ledger-grid.js';
+import { columnEdgePaths, rowLinePaths } from './ledger-grid.js';
 
 export const FLAG_NO_ROW = 'no_row';
 export const FLAG_SHARED_CELL = 'shared_cell';
@@ -54,6 +54,7 @@ export function alignedGeometry(aligned, ruledYs, {
 
     let ruled = [];
     let paths = null;
+    let edges = null;
     if (columns.length > 0 && ruledYs.length >= 2) {
         // On the page and strictly increasing, as the server requires.
         const sorted = ruledYs.map((y) => clamp01(Number(y))).sort((a, b) => a - b);
@@ -61,6 +62,8 @@ export function alignedGeometry(aligned, ruledYs, {
         // Only lines already in order keep their own turns and bends: one per line.
         if (ruled.length === ruledYs.length && ruledYs.every((y, index) => clamp01(Number(y)) === ruled[index])) {
             paths = rowLinePaths(ruled, columns, { tilts: tilts ?? [], spans: spans ?? [], bends, aspect });
+            // Column edges a square moved sideways: the cells are cut along them.
+            edges = columnEdgePaths(ruled, columns, { tilts: tilts ?? [], spans: spans ?? [], bends, aspect });
         }
     }
 
@@ -85,6 +88,11 @@ export function alignedGeometry(aligned, ruledYs, {
         })),
         ...(keepRows && ruled.length >= 2 ? { keep_rows: true } : {}),
         ...(paths ? { ruled_paths: paths.map((path) => path.map(([x, y]) => [clamp01(x), clamp01(y)])) } : {}),
+        // One [left, right] per column, in the order of `columns`: null, or the points the edge runs through.
+        ...(edges ? {
+            column_edges: edges.map((sides) => sides.map((path) => (path
+                ? path.map(([x, y]) => [clamp01(x), clamp01(y)]) : null))),
+        } : {}),
     };
 }
 

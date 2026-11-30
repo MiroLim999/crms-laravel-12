@@ -115,7 +115,9 @@ class LedgerTemplateAndExportTest extends TestCase
                 [[0, 0], [-0.01, 0.02]],
                 [0.5, 0],
                 [[0, 0, [[0.7, 0.01], [0.3, -0.005], [1.2, 0.01]]], [0, 0]],
-                [[0, 0], [0, 0]],
+                // Line 4 straight up and down, but the square where the columns meet slid sideways
+                // (a fourth entry [left, right]); a slide past ±0.5 is held there.
+                [[0, 0, [], [0, 9]], [0, 0, [], [-0.03, 0]]],
             ], JSON_THROW_ON_ERROR),
             'publish' => 1,
         ])->assertRedirect()->assertSessionHasNoErrors();
@@ -125,7 +127,7 @@ class LedgerTemplateAndExportTest extends TestCase
             [[0, 0], [-0.01, 0.02]],
             [[0.2, 0], [0, 0]],
             [[0, 0, [[0.3, -0.005], [0.7, 0.01]]], [0, 0]],
-            null,
+            [[0, 0, [], [0, 0.5]], [0, 0, [], [-0.03, 0]]],
         ], $template->ruled_bends);
 
         $this->actingAs($admin)->get(route('templates.edit', $template))

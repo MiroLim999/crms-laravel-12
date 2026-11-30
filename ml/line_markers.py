@@ -716,6 +716,9 @@ def crop_turned_box(image, polygon, out_path=None, fill=CROP_FILL, padding=CROP_
 def _page_geometry(geometry, width, height):
     """Convert the template geometry (page fractions) into page pixels."""
     columns = []
+    edges = geometry.get("column_edges")
+    if not isinstance(edges, list) or len(edges) != len(geometry.get("columns") or []):
+        edges = None
     for index, column in enumerate(geometry.get("columns") or []):
         x, y, w, h = [float(v) for v in column["box"]]
         columns.append({
@@ -725,6 +728,8 @@ def _page_geometry(geometry, width, height):
             "right": (x + w) * width,
             "top": y * height,
             "bottom": (y + h) * height,
+            # Edges a square moved sideways in Align: the points each runs through (page pixels).
+            **({"drawn_edges": _drawn_edges(edges[index], width, height)} if edges else {}),
         })
 
     ruled = sorted(float(v) * height for v in (geometry.get("ruled_ys") or []))
@@ -748,6 +753,20 @@ def _page_geometry(geometry, width, height):
         })
 
     return columns, ruled, fields
+
+
+def _drawn_edges(pair, width, height):
+    """One column's [left, right] drawn edges (geometry["column_edges"]) in page pixels:
+    each (xs, ys) top to bottom, or None when the edge was not moved."""
+    sides = (list(pair) + [None, None])[:2] if isinstance(pair, (list, tuple)) else [None, None]
+    out = []
+    for path in sides:
+        try:
+            points = np.asarray(path, float).reshape(-1, 2) if path else None
+        except (TypeError, ValueError):
+            points = None
+        out.append(None if points is None or len(points) < 2 else (points[:, 0] * width, points[:, 1] * height))
+    return out
 
 
 def _page_paths(geometry, width, height):
@@ -1455,6 +1474,24 @@ def _snap_columns(columns, v_rules, probe, row_height):
             column[f"{side}_rule"] = rule
 
 
+def _use_drawn_edges(columns):
+    """Column edges a square moved sideways in Align are read as drawn, not snapped to a printed rule.
+
+    A rule that leans or curls (a curled page) is followed row by row: the edge is a
+    PathRule through the points the user placed (x as a function of y). Edges that were
+    not moved keep the printed rule they were snapped to. Neighbouring columns that
+    share an edge were given the same points, so they stay joined.
+    """
+    for column in columns:
+        for side, path in zip(("left", "right"), column.get("drawn_edges") or (None, None)):
+            if path is None:
+                continue
+            xs, ys = path
+            rule = PathRule(ys, xs, True)
+            column[f"{side}_rule"] = rule
+            column[f"drawn_{side}"] = rule
+
+
 # ============================================================ line helpers
 
 class Line:
@@ -1555,7 +1592,60 @@ def _clip_to_cell(shape, left, right, top, bottom, steps=24):
     return [[round(float(x), 1), round(float(y), 1)] for x, y in piece.exterior.coords[:-1]]
 
 
-def _keep_to_drawn_cells(lines, columns, rows):
+def _edge_at(edge, y):
+    """x of a column edge at height y: a Rule (x from y), or a plain x."""
+    return float(edge.at(y)) if isinstance(edge, Rule) else float(edge)
+
+
+def _clip_to_drawn_cell(shape, left, right, top, bottom, steps=24):
+    """The outline cut to a cell between two row lines and two column edges, any of which may be
+    a Rule (bent or slanted) or a plain number, as a point list, or None.
+
+    Row lines give y from x, column edges x from y, so each corner is found by letting the
+    row line and the column edge settle on each other, and the cell is walked round: along
+    the top row line, down the right edge, back along the bottom row line, up the left edge.
+    """
+    from shapely.geometry import Polygon
+
+    def row_y(line, x):
+        return float(line.at(x)) if isinstance(line, Rule) else float(line)
+
+    def corner(row, edge, start):
+        x = start
+        for _ in range(4):
+            x = _edge_at(edge, row_y(row, x))
+        return x
+
+    start = _edge_at(left, row_y(top, _edge_at(left, 0.0)))
+    xl_top, xr_top = corner(top, left, start), corner(top, right, start)
+    xl_bottom, xr_bottom = corner(bottom, left, xl_top), corner(bottom, right, xr_top)
+    if xr_top <= xl_top or xr_bottom <= xl_bottom:
+        return None
+    top_xs = np.linspace(xl_top, xr_top, steps)
+    bottom_xs = np.linspace(xr_bottom, xl_bottom, steps)
+    right_ys = np.linspace(row_y(top, xr_top), row_y(bottom, xr_bottom), steps)
+    left_ys = np.linspace(row_y(bottom, xl_bottom), row_y(top, xl_top), steps)
+    ring = ([(float(x), row_y(top, x)) for x in top_xs]
+            + [(_edge_at(right, y), float(y)) for y in right_ys]
+            + [(float(x), row_y(bottom, x)) for x in bottom_xs]
+            + [(_edge_at(left, y), float(y)) for y in left_ys])
+    cell = Polygon(ring)
+    if not cell.is_valid:
+        cell = cell.buffer(0)
+    piece = shape.intersection(cell)
+    if piece.is_empty:
+        return None
+    if piece.geom_type != "Polygon":
+        polygons = [g for g in getattr(piece, "geoms", []) if g.geom_type == "Polygon"]
+        if not polygons:
+            return None
+        piece = max(polygons, key=lambda g: g.area)
+    if piece.area < 1.0:
+        return None
+    return [[round(float(x), 1), round(float(y), 1)] for x, y in piece.exterior.coords[:-1]]
+
+
+def _keep_to_drawn_cells(lines, columns, rows, edges=None):
     """Cut every table line's outline to its cell as drawn.
 
     `columns` maps a column index to its drawn (left, top, right, bottom) and
@@ -1564,6 +1654,9 @@ def _keep_to_drawn_cells(lines, columns, rows):
     line's cell is its column and the row it was given. Lines without a row
     (flagged no_row), and lines that nothing of would be left of (a grid placed
     far off the writing), are left as they were: an empty crop reads nothing.
+
+    `edges` maps a column index to its (left, right) edge Rules where a square moved
+    that edge sideways in Align (None for one that was not): the cell then runs along them.
     """
     if len(rows) < 2:
         return
@@ -1576,7 +1669,11 @@ def _keep_to_drawn_cells(lines, columns, rows):
             continue
         left, _, right, _ = columns[line.column]
         top, bottom = rows[line.row], rows[line.row + 1]
-        if isinstance(top, Rule):
+        drawn_left, drawn_right = (edges or {}).get(line.column) or (None, None)
+        if drawn_left is not None or drawn_right is not None:
+            clipped = _clip_to_drawn_cell(shape, drawn_left if drawn_left is not None else left,
+                                          drawn_right if drawn_right is not None else right, top, bottom)
+        elif isinstance(top, Rule):
             clipped = _clip_to_cell(shape, left, right, top, bottom)
         else:
             clipped = _clip_to_box(shape, left, top, right, bottom)
@@ -2408,6 +2505,7 @@ def process_page(page_path, geometry, out_dir, detector=kraken_lines, debug=None
                 rules = _snap(ruled, h_rules, centre_x, 0.45 * row_height, 0.0,
                               reach=row_reach * row_height, stretch=ROW_STRETCH, pivot="first")
             _snap_columns(columns, v_rules, centre_y, row_height)
+            _use_drawn_edges(columns)
             # From here on the page's own rules define the table, not the template
             # boxes, which are only as exact as the alignment step left them.
             table_left = min(c["left_rule"].at(centre_y) for c in columns)
@@ -2699,7 +2797,8 @@ def process_page(page_path, geometry, out_dir, detector=kraken_lines, debug=None
 
     # Read inside the gridlines: each table crop keeps to its drawn cell.
     if CLIP_TO_DRAWN_GRID and has_table:
-        _keep_to_drawn_cells(lines, drawn_columns, drawn_rows)
+        _keep_to_drawn_cells(lines, drawn_columns, drawn_rows,
+                             {c["index"]: (c.get("drawn_left"), c.get("drawn_right")) for c in columns})
 
     # Order: fields first (each one's lines top to bottom), then the table row
     # by row, then anything flagged without a row.
@@ -2970,8 +3069,8 @@ def place_outline(polygon, lines_json):
         return None, None, []
     rules = [_rule_from_json(r) for r in grid["rules"]]
     columns = [
-        {"left_rule": Rule(c["left"]["a"], c["left"]["b"], True),
-         "right_rule": Rule(c["right"]["a"], c["right"]["b"], True)}
+        {"left_rule": _rule_from_json(c["left"]),
+         "right_rule": _rule_from_json(c["right"])}
         for c in grid["columns"]
     ]
     xs = [p[0] for p in polygon]
@@ -3605,9 +3704,19 @@ def _straighten_geometry(geometry, degrees, old_size, new_size, grid_frame):
                   for x, y in path)]
                 for path in geometry["ruled_paths"]
             ]
+        if geometry.get("column_edges"):
+            # And every point of an edge a square moved sideways.
+            moved["column_edges"] = [
+                [None if not path else [[px / new_width, py / new_height] for px, py in
+                                        (_straightened_point(float(x) * width, float(y) * height, degrees, old_size, new_size)
+                                         for x, y in path)]
+                 for path in (list(pair) + [None, None])[:2]]
+                for pair in geometry["column_edges"]
+            ]
     else:
         # The rows are refitted (Detect): bends drawn for the page as it was do not fit them.
         moved.pop("ruled_paths", None)
+        moved.pop("column_edges", None)
 
     fields = []
     for field in geometry.get("fields") or []:
@@ -3892,6 +4001,10 @@ def _drawn_geometry(moved):
         **({"ruled_paths": [[[round(float(x), 5), round(float(y), 5)] for x, y in path]
                             for path in moved["ruled_paths"]]}
            if moved.get("ruled_paths") and len(moved["ruled_paths"]) == len(moved.get("ruled_ys") or []) else {}),
+        **({"column_edges": [[None if not path else [[round(float(x), 5), round(float(y), 5)] for x, y in path]
+                              for path in (list(pair) + [None, None])[:2]]
+                             for pair in moved["column_edges"]]}
+           if moved.get("column_edges") and len(moved["column_edges"]) == len(moved.get("columns") or []) else {}),
     }
 
 
@@ -4395,7 +4508,7 @@ def _flex_geometry(geometry, fit, size, edge_of):
                        "box": [round(fx, 5), round(fy, 5), round(fw, 5), round(fh, 5)]})
 
     fitted = {
-        **{k: v for k, v in geometry.items() if k not in ("columns", "ruled_ys", "fields", "ruled_paths")},
+        **{k: v for k, v in geometry.items() if k not in ("columns", "ruled_ys", "fields", "ruled_paths", "column_edges")},
         "columns": columns,
         "ruled_ys": [round(min(1.0, max(0.0, y)), 5) for y in ruled_ys],
         "fields": fields,

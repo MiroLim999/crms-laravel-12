@@ -516,6 +516,47 @@ class LineOutlinePipelineTest extends TestCase
             ->assertJsonValidationErrors('page');
     }
 
+    public function test_column_edges_a_square_moved_sideways_reach_the_scan_as_points_top_to_bottom(): void
+    {
+        $markers = new class extends LineMarkers
+        {
+            /** @var list<array<string, mixed>> */
+            public array $calls = [];
+
+            public function __construct() {}
+
+            public function snap(string $imagePath, array $geometry, bool $linesOnly = false): array
+            {
+                $this->calls[] = $geometry;
+
+                return ['fit' => ['fitted' => false], 'geometry' => $geometry, 'size' => [800, 600],
+                    'lines' => ['vertical' => [], 'horizontal' => []]];
+            }
+        };
+        $this->app->instance(LineMarkers::class, $markers);
+        $user = User::factory()->create();
+        // Column 1's right edge and column 2's left edge are one square: both get the same points (given
+        // here bottom to top: they are sent top to bottom). Nothing else moved.
+        $edge = [[0.55, 0.4], [0.5, 0.1]];
+        $post = fn (array $edges) => $this->actingAs($user)->withHeader('Accept', 'application/json')
+            ->post(route('documents.pages.snap'), [
+                'page' => UploadedFile::fake()->image('page.png', 800, 600),
+                'geometry_json' => json_encode($this->geometry() + ['column_edges' => $edges], JSON_THROW_ON_ERROR),
+            ]);
+
+        $post([[null, $edge], [$edge, null]])->assertOk();
+        $this->assertSame([[null, [[0.5, 0.1], [0.55, 0.4]]], [[[0.5, 0.1], [0.55, 0.4]], null]],
+            $markers->calls[0]['column_edges']);
+
+        // One pair per column or they are left out (the edges are found on the page), and so are empty ones.
+        $post([[null, $edge]])->assertOk();
+        $this->assertArrayNotHasKey('column_edges', $markers->calls[1]);
+        $post([[null, null], [null, null]])->assertOk();
+        $this->assertArrayNotHasKey('column_edges', $markers->calls[2]);
+        // A point off the page is refused.
+        $post([[null, [[0.5, 0.1], [1.4, 0.4]]], [null, null]])->assertUnprocessable();
+    }
+
     public function test_snap_to_table_sends_bent_row_lines_and_returns_the_grid_bent_onto_the_page(): void
     {
         $markers = new class extends LineMarkers

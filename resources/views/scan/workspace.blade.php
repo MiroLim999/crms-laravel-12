@@ -10404,6 +10404,13 @@
                     rowLines.nudgePicked((event.key === 'ArrowUp' ? -1 : 1) * (event.shiftKey ? 10 : 1));
                     return;
                 }
+                if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+                    // A square that can slide sideways does; one that cannot leaves the key to the page.
+                    if (rowLines.nudgePickedSideways((event.key === 'ArrowLeft' ? -1 : 1) * (event.shiftKey ? 10 : 1))) {
+                        event.preventDefault();
+                        return;
+                    }
+                }
                 if (event.key === 'Delete' || event.key === 'Backspace') {
                     event.preventDefault();
                     rowLines.removePicked();

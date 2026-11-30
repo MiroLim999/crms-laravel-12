@@ -42,6 +42,7 @@ final class GeometryInput
                 'fields' => $geometry['fields'] ?? [],
                 ...(array_key_exists('keep_rows', $geometry) ? ['keep_rows' => $geometry['keep_rows']] : []),
                 ...(array_key_exists('ruled_paths', $geometry) ? ['ruled_paths' => $geometry['ruled_paths']] : []),
+                ...(array_key_exists('column_edges', $geometry) ? ['column_edges' => $geometry['column_edges']] : []),
             ]]);
         }
     }
@@ -67,6 +68,13 @@ final class GeometryInput
             'geometry.ruled_paths.*' => ['required', 'array', 'min:2', 'max:'.self::MAX_PATH_POINTS],
             'geometry.ruled_paths.*.*' => ['required', 'array', 'size:2'],
             'geometry.ruled_paths.*.*.*' => ['required', 'numeric', 'min:0', 'max:1'],
+            // Column edges a square moved sideways in Align: one [left, right] per column, each null
+            // (the edge is found on the page) or the points it runs through, [x, y] top to bottom.
+            'geometry.column_edges' => ['sometimes', 'nullable', 'array', 'max:60'],
+            'geometry.column_edges.*' => ['nullable', 'array', 'max:2'],
+            'geometry.column_edges.*.*' => ['nullable', 'array', 'min:2', 'max:400'],
+            'geometry.column_edges.*.*.*' => ['required', 'array', 'size:2'],
+            'geometry.column_edges.*.*.*.*' => ['required', 'numeric', 'min:0', 'max:1'],
             'geometry.fields' => ['present', 'array', 'max:'.Limits::MAX_FIELDS],
             'geometry.fields.*.name' => ['required', 'string', 'max:500'],
             'geometry.fields.*.box' => ['required', 'array', 'size:4'],
@@ -129,6 +137,32 @@ final class GeometryInput
             }, array_values($geometry['ruled_paths']));
         }
 
+        // Edges moved sideways go as their points, top to bottom, one pair per column; a set that
+        // does not match the columns is left out (the edges are found on the page).
+        $edges = null;
+        if (is_array($geometry['column_edges'] ?? null) && count($geometry['column_edges']) === count($columns)) {
+            $side = function (mixed $path): ?array {
+                if (! is_array($path) || count($path) < 2) {
+                    return null;
+                }
+                $points = array_map(fn (array $point) => [(float) $point[0], (float) $point[1]], array_values($path));
+                usort($points, fn (array $a, array $b) => $a[1] <=> $b[1]);
+
+                return $points;
+            };
+            // By key, not by order: validation hands the pair back with its null side first.
+            $columnEdges = $geometry['column_edges'];
+            ksort($columnEdges);
+            $edges = array_map(function (mixed $pair) use ($side) {
+                $pair = is_array($pair) ? $pair : [];
+
+                return [$side($pair[0] ?? null), $side($pair[1] ?? null)];
+            }, array_values($columnEdges));
+            if (collect($edges)->flatten(1)->filter()->isEmpty()) {
+                $edges = null;
+            }
+        }
+
         // Every marker has its own tilt; only a turned one carries an angle.
         $angle = fn (array $marker) => round((float) ($marker['angle'] ?? 0), 1);
 
@@ -148,6 +182,7 @@ final class GeometryInput
             ], $fields),
             ...(filter_var($geometry['keep_rows'] ?? false, FILTER_VALIDATE_BOOLEAN) ? ['keep_rows' => true] : []),
             ...($paths !== null ? ['ruled_paths' => $paths] : []),
+            ...($edges !== null ? ['column_edges' => $edges] : []),
         ];
     }
 }

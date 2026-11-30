@@ -482,5 +482,78 @@ class BentRowsScanTest(unittest.TestCase):
         self.assertEqual(0, self.cut_off(self.run_scan(page, page.geometry(curled_paths=True))))
 
 
+@unittest.skipUnless(HAS_STACK, "needs scipy, scikit-image, shapely and torch (ml/.venv-kraken)")
+class DrawnColumnEdgesTest(unittest.TestCase):
+    """A square moved sideways on a row line moves that column edge there (column_edges):
+    the scan reads the edge as drawn and cuts the cells along it."""
+
+    SHIFT_FROM = 6   # row lines 7.. have the C3/C4 edge at 600 instead of 560
+    NEW_EDGE = 600
+
+    def edges_geometry(self, page):
+        geometry = page.geometry()
+        path = [[(560 if k <= self.SHIFT_FROM else self.NEW_EDGE) / WIDTH, (TOP + k * PITCH) / HEIGHT]
+                for k in range(ROWS + 1)]
+        # C3's right edge and C4's left edge are the one square, so they get the same points.
+        geometry["column_edges"] = [[None, path if c == 2 else None] if c != 3 else [path, None]
+                                    for c in range(len(EDGES) - 1)]
+        return geometry
+
+    def test_the_edge_becomes_a_path_rule_and_the_cell_runs_along_it(self):
+        from shapely.geometry import Polygon
+
+        page = Register(words=True)
+        columns, _, _ = lm._page_geometry(self.edges_geometry(page), WIDTH, HEIGHT)
+        lm._use_drawn_edges(columns)
+
+        right_of_c3 = columns[2]["right_rule"]
+        self.assertIsInstance(right_of_c3, lm.PathRule)
+        self.assertAlmostEqual(560, right_of_c3.at(TOP + 2 * PITCH), delta=0.5)
+        self.assertAlmostEqual(self.NEW_EDGE, right_of_c3.at(TOP + 9 * PITCH), delta=0.5)
+        # Edges nobody moved are not drawn ones: the page's printed rules decide those.
+        self.assertNotIn("drawn_right", columns[1])
+
+        # A wide outline across the cell is cut to it: row 9 (1-based), column C4, edge at 600.
+        top, bottom = TOP + 8 * PITCH, TOP + 9 * PITCH
+        shape = Polygon([(500, top), (700, top), (700, bottom), (500, bottom)])
+        cell = lm._clip_to_drawn_cell(shape, columns[3]["drawn_left"], 680.0, float(top), float(bottom))
+        self.assertAlmostEqual(self.NEW_EDGE, min(x for x, _ in cell), delta=1.0)
+        self.assertAlmostEqual(680, max(x for x, _ in cell), delta=1.0)
+
+    def test_a_slanting_edge_cuts_the_cell_on_a_slant(self):
+        from shapely.geometry import Polygon
+
+        left = lm.PathRule([0.0, 100.0], [100.0, 120.0], True)    # leans 20 px right over 100 px down
+        shape = Polygon([(0, 0), (400, 0), (400, 100), (0, 100)])
+        cell = lm._clip_to_drawn_cell(shape, left, 300.0, 0.0, 100.0)
+        self.assertAlmostEqual(100, min(x for x, y in cell if y < 2), delta=1.5)
+        self.assertAlmostEqual(120, min(x for x, y in cell if y > 98), delta=1.5)
+        self.assertAlmostEqual(300, max(x for x, _ in cell), delta=1.0)
+
+    def run_scan(self, page, geometry):
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "page.png")
+        page.image.save(path)
+        return lm.process_page(path, geometry, os.path.join(folder, "out"),
+                               detector=lambda _image: [dict(line) for line in page.detected])
+
+    def test_writing_right_of_a_moved_edge_is_cut_there_and_rows_above_are_untouched(self):
+        page = Register(words=True)
+
+        result = self.run_scan(page, self.edges_geometry(page))
+
+        c4 = [line for line in result["lines"] if line.get("column_index") == 3 and line["polygon"]]
+        below = [line for line in c4 if line["row"] >= self.SHIFT_FROM + 3]
+        above = [line for line in c4 if line["row"] <= self.SHIFT_FROM - 1]
+        self.assertTrue(below and above)
+        for line in below:
+            self.assertGreaterEqual(min(x for x, _ in line["polygon"]), self.NEW_EDGE - 1.5)
+        # Where nothing moved, the writing starts where it always did (its box begins at 560 + 14 - 2).
+        self.assertTrue(all(min(x for x, _ in line["polygon"]) < 585 for line in above))
+        # The grid kept with the page holds the edge as drawn.
+        c4_rule = result["grid"]["columns"][3]["left"]
+        self.assertIn("path", c4_rule)
+
+
 if __name__ == "__main__":
     unittest.main()

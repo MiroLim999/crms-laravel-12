@@ -433,3 +433,18 @@ test('lines that had to be put in order go as heights only', () => {
     assert.equal(geometry.ruled_paths, undefined);
     assert.deepEqual(geometry.ruled_ys, ruledYs);
 });
+
+test('column edges a square moved sideways go to the server, one [left, right] per column', () => {
+    const boxes = [
+        { kind: 'column', name: 'A', x: 0.1, y: 0.1, w: 0.4, h: 0.8 },
+        { kind: 'column', name: 'B', x: 0.5, y: 0.1, w: 0.4, h: 0.8 },
+    ];
+    const bends = [null, [[0, 0, [], [0, 0.05]], [0, 0, [], [0.05, 0]]]];
+
+    const geometry = alignedGeometry(boxes, [0.3, 0.6], { bends });
+    assert.equal(geometry.column_edges.length, 2);
+    assert.deepEqual(geometry.column_edges[0], [null, [[0.5, 0.3], [0.55, 0.6]]]);
+    assert.deepEqual(geometry.column_edges[1], [[[0.5, 0.3], [0.55, 0.6]], null]);
+    // Nothing moved: nothing is sent.
+    assert.equal('column_edges' in alignedGeometry(boxes, [0.3, 0.6], { bends: null }), false);
+});
