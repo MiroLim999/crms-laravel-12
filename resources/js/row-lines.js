@@ -29,7 +29,9 @@
  *
  * A double-click on a line adds a square inside a column (`bends[i][c][2]`,
  * see fitBends), to curve the line round a capital or a tail there; a
- * double-click on such a square takes it away again.
+ * double-click on such a square takes it away again. Such a square is dragged
+ * anywhere in its column (between its neighbours and the column's edges); the
+ * squares on column edges move up or down only, as their place is the column's.
  *
  * The squares show on the line under the pointer and the selected line only,
  * so they do not cover the writing. A square clicked stays picked: the arrow
@@ -593,24 +595,42 @@ export class RowLineLayer {
             return (clientY - box.top) / Math.max(1, box.height);
         };
         const startY = pageY(event.clientY);
+        const startX = (event.clientX - this.overlay.getBoundingClientRect().left)
+            / Math.max(1, this.overlay.getBoundingClientRect().width);
         let current = start;
         let moved = false;
         this.picked = { index, key };
         this.onSelect(index);
         this.updateShown();
+        // A point added inside a column also moves sideways, between its neighbours.
+        const sideways = handle.point ? this.sidewaysOf(index, handle) : null;
 
         const move = (moveEvent) => {
             // A click that wobbles a pixel only picks the square.
-            if (!moved && Math.abs(moveEvent.clientY - event.clientY) < 2) return;
+            if (!moved && Math.hypot(moveEvent.clientX - event.clientX, moveEvent.clientY - event.clientY) < 2
+                && (sideways || Math.abs(moveEvent.clientY - event.clientY) < 2)) return;
             moved = true;
             const dy = pageY(moveEvent.clientY) - startY;
-            current = start.map((own, line) => {
-                const square = from.get(line);
-                if (!square) return own;
-                const next = own.map(([l, r, points]) => [l, r, points.map((point) => [...point])]);
-                setRefs(next, square.refs, clampTo(square.dy + dy, limits.get(line)));
-                return next;
-            });
+            if (sideways) {
+                const box = this.overlay.getBoundingClientRect();
+                const x = Math.min(sideways.high, Math.max(sideways.low,
+                    handle.x + (moveEvent.clientX - box.left) / Math.max(1, box.width) - startX));
+                // Where the pointer has the square on the page, as a height off the line's own at that x.
+                const y = rowLineY(rows[index] + handle.dy, handle.x, this.angleOf(index), this.state.aspect) + dy;
+                const next = start.map((own) => own.map(([l, r, points]) => [l, r, points.map((point) => [...point])]));
+                const point = next[index][sideways.column][2][sideways.k];
+                point[0] = Math.round(((x - sideways.left) / sideways.width) * 100000) / 100000;
+                point[1] = clampTo(y - rowLineY(rows[index], x, this.angleOf(index), this.state.aspect), limits.get(index));
+                current = next;
+            } else {
+                current = start.map((own, line) => {
+                    const square = from.get(line);
+                    if (!square) return own;
+                    const next = own.map(([l, r, points]) => [l, r, points.map((point) => [...point])]);
+                    setRefs(next, square.refs, clampTo(square.dy + dy, limits.get(line)));
+                    return next;
+                });
+            }
             this.render({ bends: current }, moving);
         };
         const finish = () => {
@@ -623,6 +643,29 @@ export class RowLineLayer {
         window.addEventListener('pointermove', move);
         window.addEventListener('pointerup', finish);
         window.addEventListener('pointercancel', finish);
+    }
+
+    /**
+     * How far an added point (`handle`, on line `index`) may slide sideways: within its
+     * column and the line's own span, POINT_EDGE_PIXELS from either edge, and between
+     * the line's other points there, so the points keep their order. Page fractions.
+     */
+    sidewaysOf(index, handle) {
+        const [column, , k] = handle.refs[0];
+        const box = this.overlay.getBoundingClientRect();
+        const edge = POINT_EDGE_PIXELS / Math.max(1, box.width);
+        const { l, r } = this.spanOf(index);
+        const area = this.state.columns?.[column];
+        if (!area) return null;
+        const width = area.r - area.l;
+        const others = this.pointsOf(index, column).map(([t]) => area.l + t * width);
+        const before = others[k - 1];
+        const after = others[k + 1];
+        const low = Math.max(area.l, l, before ?? -Infinity) + edge;
+        const high = Math.min(area.r, r, after ?? Infinity) - edge;
+        // No room between its neighbours: it stays where it is, up and down only.
+        const room = low <= high;
+        return { column, k, left: area.l, width, low: room ? low : handle.x, high: room ? high : handle.x };
     }
 
     /** Line `index`'s left and right ends (page fractions): its own stretch, else the table's edges. */
@@ -789,7 +832,7 @@ function handleTitle(handle) {
     const line = `Row line ${handle.index + 1}`;
     const keys = 'Click it, then ↑/↓ nudges it (Shift: 10 px); Delete puts it back.';
     if (handle.point) {
-        return `${line}, a point you added in column ${handle.refs[0][0] + 1}: drag up or down to curve the line here. `
+        return `${line}, a point you added in column ${handle.refs[0][0] + 1}: drag it anywhere in the column to curve the line there. `
             + 'Double-click it to take it away. Click it, then ↑/↓ nudges it (Shift: 10 px).';
     }
     const [column, side] = handle.refs[0];
