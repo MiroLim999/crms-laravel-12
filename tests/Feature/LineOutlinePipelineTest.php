@@ -591,6 +591,16 @@ class LineOutlinePipelineTest extends TestCase
                 'geometry_json' => json_encode(['ruled_paths' => [[[0.05, 1.4], [0.8, 0.1]], $bent, $bent, $bent]] + $this->geometry(), JSON_THROW_ON_ERROR),
             ])
             ->assertUnprocessable();
+
+        // Every field deleted: Snap still runs, and finds the page's table from scratch.
+        $this->actingAs($user)->withHeader('Accept', 'application/json')
+            ->post(route('documents.pages.snap'), [
+                'page' => UploadedFile::fake()->image('page.png', 800, 600),
+                'geometry_json' => json_encode(['columns' => [], 'ruled_ys' => [], 'fields' => []], JSON_THROW_ON_ERROR),
+            ])
+            ->assertOk();
+        $this->assertSame([], $markers->calls[3]['geometry']['columns']);
+        $this->assertSame([], $markers->calls[3]['geometry']['fields']);
     }
 
     public function test_detect_is_queued_as_detection_only(): void

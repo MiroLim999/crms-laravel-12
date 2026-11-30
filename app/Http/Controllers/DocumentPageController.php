@@ -266,7 +266,8 @@ class DocumentPageController extends Controller
             ...GeometryInput::rules(),
         ]);
 
-        $geometry = GeometryInput::checked($validated['geometry']);
+        // Every field deleted: Snap finds the page's table from scratch.
+        $geometry = GeometryInput::checked($validated['geometry'], allowEmpty: true);
         $image = $request->file('page');
         if (! $image instanceof UploadedFile || @getimagesize($image->getRealPath()) === false) {
             throw ValidationException::withMessages(['page' => 'The page could not be read as an image.']);

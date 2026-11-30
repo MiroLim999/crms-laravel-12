@@ -77,17 +77,20 @@ final class GeometryInput
     /**
      * The validated geometry, checked and in the shape line_markers.py reads.
      *
+     * $allowEmpty: no markers at all is fine (Snap to table then finds the
+     * page's table from scratch).
+     *
      * @param  array<string, mixed>  $geometry
      * @return array<string, mixed>
      */
-    public static function checked(array $geometry): array
+    public static function checked(array $geometry, bool $allowEmpty = false): array
     {
         $columns = array_values($geometry['columns'] ?? []);
         $ruled = array_values(array_map('floatval', $geometry['ruled_ys'] ?? []));
         $fields = array_values($geometry['fields'] ?? []);
 
         $errors = [];
-        if ($columns === [] && $fields === []) {
+        if ($columns === [] && $fields === [] && ! $allowEmpty) {
             $errors['geometry'] = 'There are no markers to read. Reset the layout and try again.';
         }
         if ($columns !== [] && count($ruled) < 2) {

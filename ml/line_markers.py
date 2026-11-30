@@ -4639,6 +4639,36 @@ def flex_snap(image, geometry, evidence=None):
 SNAP_TILT = 0.1
 
 
+def _layout_from_page(found):
+    """A starting layout from the table detect_grid found on a page: its
+    columns (named Column 1, 2, ... left to right) and its row lines, as
+    page fractions; None where it found no table (no column, or fewer than
+    two row lines)."""
+    suggestion = found.get("suggestion") or {}
+    ruled = [float(y) for y in suggestion.get("ruled_ys") or []]
+    spans = sorted((column for column in suggestion.get("columns") or [] if column.get("box")),
+                   key=lambda column: float(column["box"][0]))
+    if not spans or len(ruled) < 2:
+        return None
+    columns = []
+    for column in spans:
+        x, y, w, h = [min(1.0, max(0.0, float(v))) for v in column["box"]]
+        w, h = min(w, 1.0 - x), min(h, 1.0 - y)
+        if w > 0 and h > 0:
+            columns.append({"name": f"Column {len(columns) + 1}", "box": [x, y, w, h]})
+    if not columns:
+        return None
+    ruled = sorted(min(1.0, max(0.0, y)) for y in ruled)
+    # As the Template Builder's Detect (rowsWithinFrame): lines below the
+    # table's frame (a signature line, the margin) are no rows.
+    bottom = float(suggestion.get("frame_bottom") or 0.0)
+    if len(ruled) >= 3 and bottom > 0:
+        row = float(np.median(np.diff(ruled)))
+        kept = [y for y in ruled if y <= bottom + 0.5 * row]
+        ruled = kept if len(kept) >= 2 else ruled[:2]
+    return {"columns": columns, "ruled_ys": ruled, "fields": []}
+
+
 def snap_page(page_path, geometry, lines_only=False):
     """Snap to table: the markers fitted to this page's printed table, fast.
 
@@ -4654,8 +4684,23 @@ def snap_page(page_path, geometry, lines_only=False):
     edges while the user drags them: the bent grid's own, or every printed
     rule found. With `lines_only` nothing is fitted (the Align step asks for
     the lines as a page opens).
+
+    A page with no markers at all (every field deleted in Align) has its
+    table found from scratch (_layout_from_page) and that is fitted instead.
     """
     image = Image.open(page_path).convert("RGB")
+    found = None
+    if not lines_only and not geometry.get("columns") and not geometry.get("fields"):
+        found = detect_grid(image)
+        geometry = _layout_from_page(found)
+        if geometry is None:
+            return {
+                "size": list(image.size),
+                "fit": {"fitted": False,
+                        "reason": "No printed table was found on this page. Add a column or a field, then snap again."},
+                "geometry": {"columns": [], "ruled_ys": [], "fields": []},
+                "lines": {"vertical": found["vertical"], "horizontal": found["horizontal"]},
+            }
     if not lines_only:
         flexible = flex_snap(image, geometry)
         if flexible is not None and flexible[1]["fitted"]:
@@ -4666,7 +4711,7 @@ def snap_page(page_path, geometry, lines_only=False):
                 "geometry": fitted,
                 "lines": _grid_lines(fitted),
             }
-    found = detect_grid(image)
+    found = found or detect_grid(image)
     if lines_only:
         return {
             "size": list(image.size),

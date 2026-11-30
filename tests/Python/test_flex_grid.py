@@ -245,6 +245,26 @@ class FlexibleSnapTest(unittest.TestCase):
         self.assertGreaterEqual(len(snapped["lines"]["horizontal"]), ROWS)
         self.assertGreaterEqual(len(snapped["lines"]["vertical"]), len(EDGES) - 1)
 
+    def test_a_page_with_every_marker_deleted_is_snapped_to_its_own_table(self):
+        page = Register()
+
+        snapped = lm.snap_page(page.save(), {"columns": [], "ruled_ys": [], "fields": []})
+
+        self.assertTrue(snapped["fit"]["fitted"], snapped["fit"].get("reason"))
+        columns = snapped["geometry"]["columns"]
+        self.assertEqual(len(EDGES) - 1, len(columns))
+        self.assertEqual([f"Column {k + 1}" for k in range(len(columns))], [c["name"] for c in columns])
+        self.assertGreaterEqual(len(snapped["geometry"]["ruled_ys"]), ROWS)
+
+    def test_blank_paper_with_every_marker_deleted_says_no_table_was_found(self):
+        path = os.path.join(tempfile.mkdtemp(), "blank.png")
+        Image.new("RGB", (WIDTH, HEIGHT), PAPER).save(path)
+
+        snapped = lm.snap_page(path, {"columns": [], "ruled_ys": [], "fields": []})
+
+        self.assertFalse(snapped["fit"]["fitted"])
+        self.assertIn("No printed table", snapped["fit"]["reason"])
+
 
 @unittest.skipUnless(HAS_STACK, "needs scipy, scikit-image, shapely and torch (ml/.venv-kraken)")
 class GridFromCornersTest(unittest.TestCase):
