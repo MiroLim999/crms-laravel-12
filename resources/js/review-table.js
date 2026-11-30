@@ -1568,7 +1568,8 @@ export class ReviewTable {
 
     /**
      * A row with every value it read checked (and at least one) is marked as done: its
-     * row number gets a green tick, so a checked row is clear even when it is not picked.
+     * row number gets a green bar (the number itself is left as it is), so a checked row
+     * is clear even when it is not picked.
      */
     _paintRowChecks() {
         if (!this.showChecked) return;

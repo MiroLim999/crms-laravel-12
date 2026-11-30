@@ -13388,16 +13388,9 @@ body.review-table-dragging {
 
   // A row with every value it read checked: a green tick after its number (kept
   // when the row is picked, whose blue shows through the number's colour).
+  // Only a bar on the left: the row number itself stays exactly as it was.
   tr.is-row-checked > .review-table__row-head {
     box-shadow: inset 3px 0 0 var(--bs-success);
-
-    &::after {
-      margin-inline-start: .25rem;
-      font-size: .8em;
-      font-weight: 700;
-      color: var(--bs-success);
-      content: "\2713";
-    }
   }
 
   tbody .review-table__row-head,
