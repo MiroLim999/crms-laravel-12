@@ -2,10 +2,13 @@
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\Auth\TwoFactorChallengeController;
 use App\Models\AuditLog;
 use App\Models\User;
+use App\Services\TwoFactor;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
 /**
@@ -17,7 +20,7 @@ class PasswordRecoveryTest extends TestCase
     use RefreshDatabase;
 
     /** Both steps: username + code, then (when the code is accepted) the new password. */
-    private function recover(string $username, string $code, string $password = 'newpass123'): \Illuminate\Testing\TestResponse
+    private function recover(string $username, string $code, string $password = 'newpass123'): TestResponse
     {
         $step1 = $this->post(route('password.recover.store'), ['username' => $username, 'code' => $code]);
         if (! session()->has('password_recovery')) {
@@ -138,6 +141,54 @@ class PasswordRecoveryTest extends TestCase
             ->assertSessionHasErrors('recovery_password');
 
         $this->assertSame(0, $user->refresh()->recoveryCodesLeft());
+    }
+
+    public function test_after_a_recovery_the_next_sign_in_needs_the_authenticator_app(): void
+    {
+        $user = User::factory()->create(['password' => 'password']);
+        $codes = $user->generateRecoveryCodes();
+        $secret = $user->two_factor_secret;
+
+        $this->recover($user->username, $codes[0])->assertRedirect(route('login'));
+
+        // The authenticator was not reset.
+        $user->refresh();
+        $this->assertTrue($user->hasTwoFactor());
+        $this->assertSame($secret, $user->two_factor_secret);
+        $this->assertTrue($user->needsAppCode());
+
+        // The code step offers no recovery code, and refuses one sent anyway, without using it up.
+        $this->post(route('login.store'), ['username' => $user->username, 'password' => 'newpass123'])
+            ->assertRedirect(route('two-factor.challenge'));
+        $this->get(route('two-factor.challenge'))
+            ->assertDontSee('name="recovery_code"', false);
+        $this->post(route('two-factor.challenge.store'), ['recovery_code' => $codes[1]])
+            ->assertSessionHasErrors(['recovery_code' => TwoFactorChallengeController::APP_ONLY_MESSAGE]);
+        $this->assertGuest();
+        $this->assertSame(9, $user->refresh()->recoveryCodesLeft());
+
+        // The app's code signs in, and recovery codes work at this step again.
+        $this->post(route('two-factor.challenge.store'), ['code' => app(TwoFactor::class)->currentCode($secret)])
+            ->assertRedirect(route('dashboard'));
+        $this->assertAuthenticatedAs($user);
+        $this->assertFalse($user->refresh()->needsAppCode());
+
+        $this->post(route('logout'));
+        $this->post(route('login.store'), ['username' => $user->username, 'password' => 'newpass123']);
+        $this->post(route('two-factor.challenge.store'), ['recovery_code' => $codes[1]])
+            ->assertRedirect(route('dashboard'));
+        $this->assertAuthenticatedAs($user);
+    }
+
+    public function test_the_command_line_reset_clears_the_app_only_step(): void
+    {
+        $user = User::factory()->create(['password' => 'password', 'password_recovered_at' => now()]);
+
+        $this->artisan('crms:reset-password')->assertSuccessful();
+
+        $user->refresh();
+        $this->assertFalse($user->needsAppCode());
+        $this->assertFalse($user->hasTwoFactor());
     }
 
     public function test_a_code_sets_a_new_password_and_works_only_once(): void

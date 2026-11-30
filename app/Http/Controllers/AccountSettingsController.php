@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\Rules\CurrentPassword;
 use App\Services\AuditLogger;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -59,10 +60,8 @@ class AccountSettingsController extends Controller
     public function updatePassword(Request $request): RedirectResponse
     {
         $validated = $request->validate([
-            'current_password' => ['required', 'current_password'],
+            'current_password' => ['required', new CurrentPassword],
             'password' => ['required', 'confirmed', Password::min(8)->letters()->numbers()],
-        ], [
-            'current_password.current_password' => 'That is not your current password.',
         ]);
 
         $request->user()->forceFill([
@@ -87,9 +86,7 @@ class AccountSettingsController extends Controller
     public function resetTwoFactor(Request $request): RedirectResponse
     {
         $request->validate([
-            'two_factor_password' => ['required', 'current_password'],
-        ], [
-            'two_factor_password.current_password' => 'That is not your current password.',
+            'two_factor_password' => ['required', new CurrentPassword],
         ]);
 
         $request->user()->forgetTwoFactor();
@@ -112,9 +109,7 @@ class AccountSettingsController extends Controller
     public function generateRecoveryCodes(Request $request): RedirectResponse
     {
         $request->validate([
-            'recovery_password' => ['required', 'current_password'],
-        ], [
-            'recovery_password.current_password' => 'That is not your current password.',
+            'recovery_password' => ['required', new CurrentPassword],
         ]);
 
         $codes = $request->user()->generateRecoveryCodes();

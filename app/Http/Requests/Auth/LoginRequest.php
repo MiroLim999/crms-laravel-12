@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Services\AuditLogger;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -56,6 +57,11 @@ class LoginRequest extends FormRequest
         $user = Auth::getProvider()->retrieveByCredentials(['username' => User::normalizeUsername($this->input('username'))]);
         $known = $user instanceof User;
         $valid = $known && Auth::getProvider()->validateCredentials($user, $this->only('password'));
+        if (! $known) {
+            // As slow as checking a real password, so the time taken does not
+            // tell whether the username exists.
+            Hash::make((string) $this->input('password'));
+        }
 
         if (! $valid) {
             RateLimiter::hit($this->throttleKey());
@@ -77,12 +83,12 @@ class LoginRequest extends FormRequest
                 $audit->log('auth.locked_out', description: 'Too many failed sign-ins from '.$this->ip().' with different usernames; sign-in from there paused for an hour.');
             }
 
-            // Say which one was wrong (CRMS has one account, and the code from
-            // the authenticator app is still needed after a right password).
+            // The same answer whichever one was wrong, so the page cannot be used
+            // to find out the username (the audit log says which it was).
             // The username stays in the form; the password is cleared.
-            throw ValidationException::withMessages($known
-                ? ['password' => 'Wrong password. Check it and try again.']
-                : ['username' => 'No account uses this username. Check it and try again.']);
+            throw ValidationException::withMessages([
+                'password' => 'Wrong username or password. Check them and try again.',
+            ]);
         }
 
         RateLimiter::clear($this->throttleKey());

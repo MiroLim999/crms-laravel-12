@@ -96,7 +96,7 @@ class AuthenticationTest extends TestCase
             'username' => $user->username,
             'password' => 'wrong-password',
         ])->assertRedirect(route('login'))
-            ->assertSessionHasErrors(['password' => 'Wrong password. Check it and try again.'])
+            ->assertSessionHasErrors(['password' => 'Wrong username or password. Check them and try again.'])
             ->assertSessionDoesntHaveErrors('username');
 
         $this->assertGuest();
@@ -104,19 +104,19 @@ class AuthenticationTest extends TestCase
         // Back on the form: the username is still there, the password is not.
         $this->get(route('login'))
             ->assertSee('value="'.$user->username.'"', false)
-            ->assertSee('Wrong password.')
+            ->assertSee('Wrong username or password.')
             ->assertDontSee('wrong-password');
     }
 
-    public function test_an_unknown_username_is_named_as_the_wrong_one(): void
+    public function test_an_unknown_username_gets_the_same_answer_as_a_wrong_password(): void
     {
         User::factory()->create(['username' => 'clerk', 'password' => 'password']);
 
         $this->from(route('login'))->post(route('login.store'), [
             'username' => 'clark',
             'password' => 'password',
-        ])->assertSessionHasErrors(['username' => 'No account uses this username. Check it and try again.'])
-            ->assertSessionDoesntHaveErrors('password');
+        ])->assertSessionHasErrors(['password' => 'Wrong username or password. Check them and try again.'])
+            ->assertSessionDoesntHaveErrors('username');
 
         $this->get(route('login'))->assertSee('value="clark"', false);
         $this->assertGuest();
@@ -164,7 +164,7 @@ class AuthenticationTest extends TestCase
             $this->post(route('login.store'), [
                 'username' => "guess{$i}",
                 'password' => 'wrong-password',
-            ])->assertSessionHasErrors('username');
+            ])->assertSessionHasErrors($i < 30 ? 'password' : 'username');
         }
 
         // 30 failures are logged, then one note that the address is paused; the rest never reach the log.

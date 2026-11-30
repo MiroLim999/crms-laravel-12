@@ -6,7 +6,9 @@ use App\Models\AuditLog;
 use App\Models\User;
 use App\Services\TwoFactor;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
 /**
@@ -22,7 +24,7 @@ class TwoFactorTest extends TestCase
         return app(TwoFactor::class);
     }
 
-    private function password(User $user): \Illuminate\Testing\TestResponse
+    private function password(User $user): TestResponse
     {
         return $this->post(route('login.store'), ['username' => $user->username, 'password' => 'password']);
     }
@@ -43,7 +45,7 @@ class TwoFactorTest extends TestCase
 
         // The key the code must come from is only in the QR code, never shown as text.
         $secret = session()->has('two_factor_setup')
-            ? \Illuminate\Support\Facades\Crypt::decryptString(session('two_factor_setup'))
+            ? Crypt::decryptString(session('two_factor_setup'))
             : null;
         $this->assertNotNull($secret);
         $page->assertDontSee($secret)->assertDontSee('Cannot scan?');
@@ -206,6 +208,38 @@ class TwoFactorTest extends TestCase
         // Required: nothing else opens until the new phone is set up.
         $this->actingAs($user)->get(route('dashboard'))->assertRedirect(route('two-factor.setup'));
         $this->assertNotSame($oldSecret, $user->two_factor_secret);
+    }
+
+    public function test_guessing_the_current_password_while_signed_in_is_paused_across_every_form(): void
+    {
+        $user = User::factory()->create(['password' => 'password']);
+        $this->actingAs($user);
+        $reset = fn (string $password) => $this->post(route('settings.two-factor.reset'), ['two_factor_password' => $password]);
+        $newCodes = fn (string $password) => $this->post(route('settings.recovery-codes.generate'), ['recovery_password' => $password]);
+        $change = fn (string $current) => $this->put(route('settings.password.update'), [
+            'current_password' => $current,
+            'password' => 'Another-pass1',
+            'password_confirmation' => 'Another-pass1',
+        ]);
+
+        // A right one clears the count.
+        $reset('wrong')->assertSessionHasErrors('two_factor_password');
+        $newCodes('password')->assertSessionHasNoErrors();
+
+        foreach ([$reset, $newCodes, $change, $reset, $newCodes] as $try) {
+            $try('wrong');
+        }
+
+        // Paused everywhere, also for the right password.
+        $reset('password')->assertSessionHasErrors(['two_factor_password' => 'Too many wrong passwords. Try again in 15 minutes.']);
+        $newCodes('password')->assertSessionHasErrors('recovery_password');
+        $change('password')->assertSessionHasErrors('current_password');
+        $this->assertTrue($user->refresh()->hasTwoFactor());
+        $this->assertTrue(password_verify('password', $user->password));
+        $this->assertSame(6, AuditLog::where('action', 'auth.password_check_failed')->count());
+
+        $this->travel(16)->minutes();
+        $reset('password')->assertRedirect(route('two-factor.setup'));
     }
 
     public function test_reset_password_from_the_command_line_also_resets_the_authenticator(): void

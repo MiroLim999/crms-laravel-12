@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
+use App\Rules\CurrentPassword;
 use App\Services\AuditLogger;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -34,10 +35,8 @@ class PasswordChangeController extends Controller
     public function update(Request $request): RedirectResponse
     {
         $validated = $request->validate([
-            'current_password' => ['required', 'current_password'],
+            'current_password' => ['required', new CurrentPassword],
             'password' => ['required', 'confirmed', Password::min(8)->letters()->numbers()],
-        ], [
-            'current_password.current_password' => 'That is not your current password.',
         ]);
 
         $user = $request->user();
