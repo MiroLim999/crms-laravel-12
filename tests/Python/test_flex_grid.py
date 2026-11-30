@@ -14,6 +14,7 @@ import importlib.util
 import json
 import math
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -264,6 +265,132 @@ class FlexibleSnapTest(unittest.TestCase):
 
         self.assertFalse(snapped["fit"]["fitted"])
         self.assertIn("No printed table", snapped["fit"]["reason"])
+
+
+@unittest.skipUnless(HAS_STACK, "needs scipy, scikit-image, shapely and torch (ml/.venv-kraken)")
+class FastSnapTest(unittest.TestCase):
+    """Snap starts Python afresh for every page: loading torch took longer than its work."""
+
+    def test_the_script_snaps_a_page_without_loading_torch(self):
+        page = Register()
+        script = os.path.join(os.path.dirname(lm.__file__), "line_markers.py")
+        # -X importtime lists every module loaded, on stderr.
+        run = subprocess.run([sys.executable, "-X", "importtime", script, "snap", "--page", page.save(),
+                              "--geometry", json.dumps(page.geometry(dy=8))],
+                             capture_output=True, text=True, stdin=subprocess.DEVNULL)
+
+        self.assertTrue(json.loads(run.stdout.strip().splitlines()[-1])["fit"]["flexible"])
+        loaded = [line.split("|")[-1].strip() for line in run.stderr.splitlines() if line.startswith("import time:")]
+        self.assertIn("flex_grid", loaded)
+        self.assertNotIn("torch", loaded)
+        # Nor is line_markers read and compiled a second time (flex_grid imports it).
+        self.assertNotIn("line_markers", loaded)
+
+    def test_the_bending_reads_its_control_points_as_torch_does(self):
+        import flex_grid
+        import torch
+        import torch.nn.functional as F
+
+        control = np.random.default_rng(3).normal(size=(2, 5, 6))
+        # Past the frame's ends too (carried-on rows, fields outside the table).
+        points = np.random.default_rng(4).uniform(-1.4, 1.4, (200, 2))
+        theirs = F.grid_sample(torch.tensor(control)[None], torch.tensor(points)[None, None], mode="bicubic",
+                               align_corners=True, padding_mode="border")[0, :, 0].T.numpy()
+        np.testing.assert_allclose(flex_grid._displacement(control, points), theirs, atol=1e-9)
+
+        finer = F.interpolate(torch.tensor(control)[None], size=(7, 8), mode="bicubic", align_corners=True)[0].numpy()
+        ours = flex_grid._cubic_weights(np.linspace(-1, 1, 7), 5) @ control @ flex_grid._cubic_weights(np.linspace(-1, 1, 8), 6).T
+        np.testing.assert_allclose(ours, finer, atol=1e-9)
+
+    def test_the_evidence_is_sampled_as_torch_does_with_its_slopes(self):
+        import flex_grid
+        import torch
+        import torch.nn.functional as F
+
+        evidence = np.random.default_rng(5).random((40, 60)).astype(np.float32)
+        x = np.random.default_rng(6).uniform(-6, 66, 400)
+        y = np.random.default_rng(7).uniform(-6, 46, 400)
+        tx, ty = (torch.tensor(v, requires_grad=True) for v in (x, y))
+        grid = torch.stack([tx / 59 * 2 - 1, ty / 39 * 2 - 1], -1)[None, None]
+        theirs = F.grid_sample(torch.tensor(evidence, dtype=torch.float64)[None, None], grid, align_corners=True)
+        theirs.sum().backward()
+
+        value, dx, dy = flex_grid._bilinear(*flex_grid._padded(evidence), x, y)
+        np.testing.assert_allclose(value, theirs.detach().numpy().ravel(), atol=1e-5)
+        np.testing.assert_allclose(dx, tx.grad.numpy(), atol=1e-5)
+        np.testing.assert_allclose(dy, ty.grad.numpy(), atol=1e-5)
+
+    def test_a_kept_blur_belongs_to_its_own_map(self):
+        import flex_grid
+        from scipy import ndimage
+
+        for seed in range(4):
+            evidence = np.random.default_rng(seed).random((30, 30)).astype(np.float32)
+            np.testing.assert_array_equal(ndimage.gaussian_filter(evidence, (1.2, 0)),
+                                          flex_grid.blurred(evidence, 1.2, 0))
+            self.assertIs(flex_grid.blurred(evidence, 1.2, 0), flex_grid.blurred(evidence, 1.2, 0))
+            del evidence
+        # Nothing is kept once its map is gone (the line finder runs for days).
+        self.assertEqual({}, {k: v for k, v in flex_grid._blurred_maps.items() if v[0]() is None})
+
+    def test_part_of_a_turned_page_is_that_part_of_the_whole(self):
+        import flex_grid
+
+        picture = Image.fromarray(np.random.default_rng(8).random((90, 120)).astype(np.float32))
+        for angle in (-5.0, -0.5, 0.0, 1.7, 5.0):
+            whole = np.asarray(picture.rotate(angle, resample=Image.BILINEAR))
+            np.testing.assert_allclose(flex_grid._turned_back(picture, angle, 18, 81), whole[18:81], atol=1e-4)
+
+
+@unittest.skipUnless(HAS_STACK, "needs scipy, scikit-image, shapely and torch (ml/.venv-kraken)")
+class FastRulesTest(unittest.TestCase):
+    """The rule test's windows (detect_grid: asked as every page opens) give what scipy's filters gave."""
+
+    def test_the_windows_are_scipys(self):
+        from scipy import ndimage
+
+        rng = np.random.default_rng(9)
+        for shape in ((70, 90), (5, 64), (64, 3), (33, 33)):
+            page = rng.integers(0, 256, shape, dtype=np.uint8)
+            mask = rng.random(shape) < 0.5
+            for axis in (0, 1):
+                size = (9, 1) if axis == 0 else (1, 9)
+                np.testing.assert_array_equal(ndimage.grey_dilation(page, size=size),
+                                              lm._sliding(page, 9, axis, np.maximum))
+                np.testing.assert_array_equal(ndimage.grey_erosion(page, size=size),
+                                              lm._sliding(page, 9, axis, np.minimum))
+                for length in (1, 7, 31, 60, 64):
+                    counted = ndimage.uniform_filter1d(mask.astype(np.float64), length, axis=axis) * length
+                    np.testing.assert_array_equal(np.rint(counted).astype(int),
+                                                  lm._sliding(mask.astype(np.uint8), length, axis, np.add))
+            np.testing.assert_array_equal(ndimage.binary_dilation(mask, np.ones((3, 3), bool)), lm._grown(mask))
+
+    def test_the_rule_pixels_are_those_of_the_plain_filters(self):
+        from scipy import ndimage
+
+        def plain(gray, axis, bridge=None):
+            g = gray.astype(np.int16)
+            dark = (ndimage.grey_closing(g, size=(9, 1) if axis == "h" else (1, 9)) - g) > 15
+            if bridge is not None:
+                dark |= ndimage.binary_dilation(bridge, np.ones((3, 3), bool))
+            return dark & (ndimage.uniform_filter1d(dark.astype(np.float32), 60, axis=1 if axis == "h" else 0) >= 0.55)
+
+        for page in (Register(words=True), Register(shade=22, curl=30.0)):
+            gray = np.asarray(page.image.convert("L"), dtype=np.uint8)
+            upright = plain(gray, "v")
+            level = plain(gray, "h", upright)
+            horizontal, vertical = lm._rule_pixels(gray)
+            np.testing.assert_array_equal(level, horizontal)
+            np.testing.assert_array_equal(plain(gray, "v", level), vertical)
+
+    def test_the_second_look_does_not_change_what_the_first_one_found(self):
+        # Both looks start from the same fragments (_merged_fragments): neither may alter them.
+        page = Register(curl=24.0, words=True)
+        evidence = lm._rule_pixels(lm._rule_grey(page.image))
+        merged = tuple(lm._merged_fragments(pixels, axis) for pixels, axis in zip(evidence, "hv"))
+        for bends in (True, False, True):
+            self.assertEqual(lm._detect_grid_level(page.image, bends=bends, evidence=evidence),
+                             lm._detect_grid_level(page.image, bends=bends, evidence=evidence, merged=merged))
 
 
 @unittest.skipUnless(HAS_STACK, "needs scipy, scikit-image, shapely and torch (ml/.venv-kraken)")

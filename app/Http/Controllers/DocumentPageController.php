@@ -252,7 +252,7 @@ class DocumentPageController extends Controller
      * printed table, and return the printed rules for magnetic edges.
      *
      * Nothing is stored: the page image is read from the upload itself and
-     * the result goes straight back to the Align step. Well under a second,
+     * the result goes straight back to the Align step. About two seconds,
      * because no handwriting is detected.
      */
     public function snap(Request $request): JsonResponse

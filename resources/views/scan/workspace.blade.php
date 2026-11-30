@@ -228,8 +228,7 @@
                                 id="snapTableBtn"
                                 title="Fit the column and row markers onto the page's printed table lines">
                                 <i class="icon-base bx bx-grid-alt icon-sm me-1" aria-hidden="true"></i>
-                                <span>Snap to table</span>
-                                <span class="spinner-border marker-snap-spinner" aria-hidden="true"></span>
+                                <span id="snapTableLabel">Snap to table</span>
                             </button>
 
                             <button type="button" class="btn btn-sm btn-outline-secondary marker-reset-button"
@@ -1625,6 +1624,7 @@
             tiltColumns,
         } from '{{ Vite::asset('resources/js/ledger-grid.js') }}';
         import { RowLineLayer, rowKey } from '{{ Vite::asset('resources/js/row-lines.js') }}';
+        import { SnapWave } from '{{ Vite::asset('resources/js/snap-wave.js') }}';
         import { valueProblem } from '{{ Vite::asset('resources/js/value-types.js') }}';
         import {
             LINE_TWO,
@@ -2600,6 +2600,17 @@
             onNotice: (message) => showGridMessage(message),
         });
 
+        // The light that runs over the grid's lines, as drawn, while Snap to table works.
+        const snapWave = new SnapWave({
+            overlay: markerOverlay,
+            grid: () => ({
+                lines: rowLines.state.rows.map((_, index) => rowLines.nodesOf(index).line),
+                boxes: marker.toJSON(),
+                width: marker.canvas.width,
+                height: marker.canvas.height,
+            }),
+        });
+
         const ledgerColumns = (boxes) => boxes.filter((box) => box.kind === 'column');
         // Told after the page's row lines are drawn (set once the spread exists): the
         // page beside this one may be showing a copy of this grid.
@@ -2698,6 +2709,7 @@
             const columns = ledgerColumns(boxes);
             if (!isLedger || columns.length === 0 || rows.length < 2) {
                 rowLines.render({ rows: [] });
+                snapWave.refresh();
                 onGridRendered();
                 return;
             }
@@ -2716,6 +2728,7 @@
                 bends: fitBends(rowBends, rows.length, columns.length),
                 aspect: pageAspect(),
             });
+            snapWave.refresh();
             onGridRendered();
         }
 
@@ -10884,9 +10897,10 @@
             }
         }
 
-        // While it works, the button shows a spinner in place of its icon; its
-        // size is held so nothing around it shifts. Detect and Scan wait meanwhile.
-        function setSnapBusy(busy) {
+        // While it works, light runs over the grid's own lines (snap-wave.js) and the
+        // button says so; its size is held so nothing around it shifts. Detect and
+        // Scan wait meanwhile. `snapped`: it ended with the grid on the table.
+        function setSnapBusy(busy, { snapped = false } = {}) {
             const button = el('snapTableBtn');
             const { width, height } = button.getBoundingClientRect();
             button.style.inlineSize = busy ? `${width}px` : '';
@@ -10894,6 +10908,9 @@
             button.classList.toggle('is-loading', busy);
             button.setAttribute('aria-busy', busy ? 'true' : 'false');
             button.disabled = busy;
+            el('snapTableLabel').textContent = busy ? 'Snapping…' : 'Snap to table';
+            if (busy) snapWave.start();
+            else snapWave.stop({ snapped });
         }
 
         /**
@@ -10938,6 +10955,7 @@
             setSnapBusy(true);
             el('detectBtn').disabled = true;
             el('scanNowBtn').disabled = true;
+            let snapped = false;
 
             try {
                 const payload = await requestSnap(controller.signal);
@@ -10950,6 +10968,7 @@
                     return;
                 }
                 applySnapFit(payload);
+                snapped = true;
             } catch (error) {
                 showOcrError(error.name === 'AbortError'
                     ? 'Snap to table timed out. Check that the web app is running, then try again.'
@@ -10957,7 +10976,7 @@
             } finally {
                 window.clearTimeout(timeoutId);
                 scanInProgress = false;
-                setSnapBusy(false);
+                setSnapBusy(false, { snapped });
                 const boxes = marker.toJSON();
                 el('scanNowBtn').disabled = boxes.length === 0 || markerSetValidationMessage(boxes) !== null;
                 el('detectBtn').disabled = el('scanNowBtn').disabled;

@@ -132,7 +132,7 @@ class LineMarkers
     }
 
     /**
-     * Snap to table: the markers bent onto the page's table (a few seconds, no
+     * Snap to table: the markers bent onto the page's table (about two seconds, no
      * handwriting is detected), plus printed lines for magnetic edges. With
      * $linesOnly only the page's printed lines are found, nothing is fitted.
      *

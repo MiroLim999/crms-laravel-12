@@ -844,7 +844,62 @@ def _fit(u, v):
     return float(a), float(b)
 
 
-def _rule_evidence(gray, axis, length, bridge=None):
+def _sliding(values, size, axis, combine):
+    """`combine` (np.maximum, np.minimum or np.add) over a window of `size` along
+    `axis`, the picture mirrored past its edges: scipy's 1-D filters of that size
+    (size // 2 before each pixel), on small integers and a few times faster.
+    A window is put together from windows half as long, doubled as often as needed."""
+    before = size // 2
+    pad = [(0, 0)] * values.ndim
+    pad[axis] = (before, size - 1 - before)
+    wide = np.pad(values, pad, mode="symmetric")
+
+    def part(array, start, count):
+        return array[start:start + count] if axis == 0 else array[:, start:start + count]
+
+    length = values.shape[axis]
+    if combine is np.add:
+        # Windows that do not overlap: the powers of two that make up `size`.
+        total, at, window, width = None, 0, wide, 1
+        while True:
+            if size & width:
+                piece = part(window, at, length)
+                total = piece.copy() if total is None else combine(total, piece, out=total)
+                at += width
+            if width * 2 > size:
+                return total
+            count = window.shape[axis] - width
+            window = combine(part(window, 0, count), part(window, width, count))
+            width *= 2
+    # Largest or smallest: windows may overlap, so two of the longest doubling do.
+    window, width = wide, 1
+    while width * 2 <= size:
+        count = window.shape[axis] - width
+        window = combine(part(window, 0, count), part(window, width, count))
+        width *= 2
+    return combine(part(window, 0, length), part(window, size - width, length))
+
+
+def _thin_dark(gray, axis):
+    """Pixels darker than what a 9-px closing across the rules' direction leaves (see _rule_evidence)."""
+    across = 0 if axis == "h" else 1
+    background = _sliding(_sliding(gray, 9, across, np.maximum), 9, across, np.minimum)
+    # A closing is never darker than the page, so this cannot wrap round.
+    return (background - gray) > 15
+
+
+def _grown(mask):
+    """binary_dilation of a mask by a 3x3 square."""
+    rows = mask.copy()
+    rows[1:] |= mask[:-1]
+    rows[:-1] |= mask[1:]
+    out = rows.copy()
+    out[:, 1:] |= rows[:, :-1]
+    out[:, :-1] |= rows[:, 1:]
+    return out
+
+
+def _rule_evidence(gray, axis, length, bridge=None, dark=None):
     """Pixels that lie on long, thin, straight dark lines along one axis.
 
     Printed rules in old registers are often faint and one pixel wide, far
@@ -856,31 +911,88 @@ def _rule_evidence(gray, axis, length, bridge=None):
     Where a rule crosses a rule of the other direction the thin-line contrast
     vanishes for a pixel or two, which would cut a rule inside a narrow
     column into pieces too short to count as print. `bridge` (the other
-    direction's rule pixels) fills exactly those crossings.
+    direction's rule pixels) fills exactly those crossings. `dark`: _thin_dark
+    of this page and axis, when the caller has it already.
     """
-    from scipy import ndimage
-
-    g = gray.astype(np.int16)
-    background = ndimage.grey_closing(g, size=(9, 1) if axis == "h" else (1, 9))
-    dark = (background - g) > 15
+    if dark is None:
+        dark = _thin_dark(gray, axis)
     if bridge is not None:
-        dark |= bridge
-    run = ndimage.uniform_filter1d(dark.astype(np.float32), size=length, axis=1 if axis == "h" else 0)
-    return dark & (run >= 0.55)
+        dark = dark | bridge
+    # How many of the window's pixels must be line: the least whose share is 0.55 (in float32, as measured).
+    shares = (np.arange(length + 1) / length).astype(np.float32)
+    need = int(np.argmax(shares >= np.float32(0.55)))
+    run = _sliding(dark.astype(np.uint8 if length < 256 else np.uint16), length, 1 if axis == "h" else 0, np.add)
+    return dark & (run >= need)
 
 
 def _rule_pixels(gray, length=60):
     """Horizontal and vertical rule evidence, each bridged across the other."""
-    from scipy import ndimage
-
-    grow = np.ones((3, 3), bool)
-    vertical = _rule_evidence(gray, "v", length)
-    horizontal = _rule_evidence(gray, "h", length, ndimage.binary_dilation(vertical, structure=grow))
-    vertical = _rule_evidence(gray, "v", length, ndimage.binary_dilation(horizontal, structure=grow))
+    upright = _thin_dark(gray, "v")
+    vertical = _rule_evidence(gray, "v", length, dark=upright)
+    horizontal = _rule_evidence(gray, "h", length, _grown(vertical))
+    vertical = _rule_evidence(gray, "v", length, _grown(horizontal), dark=upright)
     return horizontal, vertical
 
 
-def _find_rules(evidence, axis, min_span, max_thickness=None, writing=None, near=0.0, bends=False):
+def _merged_fragments(evidence, axis, max_thickness=None):
+    """The rule evidence's long fragments, collinear ones merged: what _find_rules
+    (which see) picks the rules from. The straight look at a page and the bending
+    one start from the same, so they are found once for both."""
+    from scipy import ndimage
+
+    labels, _ = ndimage.label(evidence, structure=np.ones((3, 3), bool))
+    extent = evidence.shape[1] if axis == "h" else evidence.shape[0]
+    fragments = []
+    for index, window in enumerate(ndimage.find_objects(labels), start=1):
+        if window is None:
+            continue
+        # The window fits its fragment exactly: too short is seen without looking inside.
+        along = window[1] if axis == "h" else window[0]
+        if along.stop - along.start < 80:
+            continue
+        mask = labels[window] == index
+        ys, xs = np.nonzero(mask)
+        ys = ys + window[0].start
+        xs = xs + window[1].start
+        u, v = (xs, ys) if axis == "h" else (ys, xs)
+        span = u.max() - u.min() + 1
+        across = np.bincount(u - u.min())
+        thickness = float(np.median(across[across > 0]))
+        if max_thickness is not None and span < 0.5 * extent and thickness > max_thickness:
+            continue
+        a, b = _fit(u.astype(float), v.astype(float))
+        fragments.append({"a": a, "b": b, "lo": int(u.min()), "hi": int(u.max()), "u": u, "v": v,
+                          "window": window, "mask": mask, "thickness": thickness})
+
+    # A rule broken by a crossing stroke, faded ink or a fold comes back as
+    # several collinear fragments. Merge them and refit on all their pixels.
+    fragments.sort(key=lambda f: f["a"] + f["b"] * (f["lo"] + f["hi"]) / 2)
+    merged = []
+    for fragment in fragments:
+        if merged:
+            last = merged[-1]
+            probe = (max(last["lo"], fragment["lo"]) + min(last["hi"], fragment["hi"])) / 2
+            if fragment["lo"] > last["hi"] or last["lo"] > fragment["hi"]:
+                # Apart: compare them where the shorter one is. Out in the gap
+                # a short, tilted stroke of writing, carried a few hundred
+                # pixels along its own slope, can land on a rule it is nowhere
+                # near: a "Legitimate" joined the row rule 400 px to its left
+                # and was erased with it.
+                shorter = min(last, fragment, key=lambda f: f["hi"] - f["lo"])
+                probe = (shorter["lo"] + shorter["hi"]) / 2
+            if abs((last["a"] + last["b"] * probe) - (fragment["a"] + fragment["b"] * probe)) <= 4:
+                last["u"] = np.concatenate([last["u"], fragment["u"]])
+                last["v"] = np.concatenate([last["v"], fragment["v"]])
+                last["a"], last["b"] = _fit(last["u"].astype(float), last["v"].astype(float))
+                last["lo"] = min(last["lo"], fragment["lo"])
+                last["hi"] = max(last["hi"], fragment["hi"])
+                last["members"].append(fragment)
+                continue
+        merged.append(dict(fragment, members=[fragment]))
+    return merged
+
+
+def _find_rules(evidence, axis, min_span, max_thickness=None, writing=None, near=0.0, bends=False, merged=None):
     """Straight printed rules along one axis.
 
     Returns (rules, pixels). Rules are {"a", "b", "lo", "hi", "covered",
@@ -915,59 +1027,11 @@ def _find_rules(evidence, axis, min_span, max_thickness=None, writing=None, near
     way across, or a column rule that leans and bends, comes back as one rule
     with its "path" (where it really runs) instead of as several short ones.
     """
-    from scipy import ndimage
-
-    labels, _ = ndimage.label(evidence, structure=np.ones((3, 3), bool))
     pixels = np.zeros(evidence.shape, bool)
-    extent = evidence.shape[1] if axis == "h" else evidence.shape[0]
-    fragments = []
-    for index, window in enumerate(ndimage.find_objects(labels), start=1):
-        if window is None:
-            continue
-        mask = labels[window] == index
-        ys, xs = np.nonzero(mask)
-        ys = ys + window[0].start
-        xs = xs + window[1].start
-        u, v = (xs, ys) if axis == "h" else (ys, xs)
-        span = u.max() - u.min() + 1
-        if span < 80:
-            continue
-        across = np.bincount(u - u.min())
-        thickness = float(np.median(across[across > 0]))
-        if max_thickness is not None and span < 0.5 * extent and thickness > max_thickness:
-            continue
-        a, b = _fit(u.astype(float), v.astype(float))
-        fragments.append({"a": a, "b": b, "lo": int(u.min()), "hi": int(u.max()), "u": u, "v": v,
-                          "window": window, "mask": mask, "thickness": thickness})
-
-    # A rule broken by a crossing stroke, faded ink or a fold comes back as
-    # several collinear fragments. Merge them and refit on all their pixels.
-    fragments.sort(key=lambda f: f["a"] + f["b"] * (f["lo"] + f["hi"]) / 2)
-    merged = []
-    for fragment in fragments:
-        if merged:
-            last = merged[-1]
-            probe = (max(last["lo"], fragment["lo"]) + min(last["hi"], fragment["hi"])) / 2
-            if fragment["lo"] > last["hi"] or last["lo"] > fragment["hi"]:
-                # Apart: compare them where the shorter one is. Out in the gap
-                # a short, tilted stroke of writing, carried a few hundred
-                # pixels along its own slope, can land on a rule it is nowhere
-                # near: a "Legitimate" joined the row rule 400 px to its left
-                # and was erased with it.
-                shorter = min(last, fragment, key=lambda f: f["hi"] - f["lo"])
-                probe = (shorter["lo"] + shorter["hi"]) / 2
-            if abs((last["a"] + last["b"] * probe) - (fragment["a"] + fragment["b"] * probe)) <= 4:
-                last["u"] = np.concatenate([last["u"], fragment["u"]])
-                last["v"] = np.concatenate([last["v"], fragment["v"]])
-                last["a"], last["b"] = _fit(last["u"].astype(float), last["v"].astype(float))
-                last["lo"] = min(last["lo"], fragment["lo"])
-                last["hi"] = max(last["hi"], fragment["hi"])
-                last["members"].append(fragment)
-                continue
-        merged.append(dict(fragment, members=[fragment]))
-
+    if merged is None:
+        merged = _merged_fragments(evidence, axis, max_thickness)
     if bends:
-        merged = _link_bent_rules(merged)
+        merged = _link_bent_rules([dict(rule) for rule in merged])
 
     rules = []
     thicknesses = []
@@ -1039,6 +1103,13 @@ def _end_v(rule, side, reach=BEND_END_REACH):
     return float(np.median(v[picked]))
 
 
+def _middle(values):
+    """np.median of a short list, without its overhead."""
+    values = np.sort(values)
+    half = len(values) // 2
+    return float(values[half]) if len(values) % 2 else float((values[half - 1] + values[half]) / 2)
+
+
 def _link_bent_rules(merged):
     """Rules joined where they bend or step (see _find_rules' `bends`).
 
@@ -1058,29 +1129,33 @@ def _link_bent_rules(merged):
     step = min(BEND_STEP_MAX, max(BEND_STEP_MIN, BEND_STEP * spacing))
     reach = max(BEND_GAP_MIN, BEND_GAP_ROWS * spacing)
 
+    def ends(piece):
+        """A piece's height at its low and high end, measured once."""
+        if "ends" not in piece:
+            piece["ends"] = (_end_v(piece, "lo"), _end_v(piece, "hi"))
+        return piece["ends"]
+
     def runs_on(us, vs, piece):
         """Whether `piece` continues the rule whose points (sorted by u) are us, vs."""
         lo, hi = piece["lo"], piece["hi"]
         # The rule's own points under the piece: they must be the same line there.
-        under = (us >= lo) & (us <= hi)
-        if np.count_nonzero(under) >= 5:
-            mine = np.interp(us[under], piece["path"][0], piece["path"][1])
-            if float(np.median(np.abs(vs[under] - mine))) > step:
+        # (us runs upwards, so what lies in a stretch is a slice of it.)
+        first, past = int(us.searchsorted(lo, "left")), int(us.searchsorted(hi, "right"))
+        overlap = past - first
+        if overlap >= 5:
+            mine = np.interp(us[first:past], piece["path"][0], piece["path"][1])
+            if _middle(np.abs(vs[first:past] - mine)) > step:
                 return False
         # The rule's nearest end beyond each end of the piece, carried on
         # along its own slope there to where the piece starts.
         near = []
-        before = (us < lo) & (us >= lo - reach)
-        if np.any(before):
-            k = np.flatnonzero(before)[-1]
-            near.append(abs(_carried(us, vs, k, -1, lo) - _end_v(piece, "lo")))
-        after = (us > hi) & (us <= hi + reach)
-        if np.any(after):
-            k = np.flatnonzero(after)[0]
-            near.append(abs(_carried(us, vs, k, 1, hi) - _end_v(piece, "hi")))
+        if first > 0 and us[first - 1] >= lo - reach:
+            near.append(abs(_carried(us, vs, first - 1, -1, lo) - ends(piece)[0]))
+        if past < len(us) and us[past] <= hi + reach:
+            near.append(abs(_carried(us, vs, past, 1, hi) - ends(piece)[1]))
         if not near:
             # Overlapping only: joined when the overlap agrees (checked above).
-            return np.count_nonzero(under) >= 5
+            return overlap >= 5
         return min(near) <= step
 
     pieces = sorted(merged, key=lambda r: -(r["hi"] - r["lo"]))
@@ -3236,8 +3311,9 @@ def _detect_grid_both(image):
     """
     gray = _rule_grey(image)
     evidence = _rule_pixels(gray)
-    straight = _detect_grid_level(image, evidence=evidence)
-    bent = _detect_grid_level(image, bends=True, evidence=evidence)
+    merged = tuple(_merged_fragments(pixels, axis) for pixels, axis in zip(evidence, "hv"))
+    straight = _detect_grid_level(image, evidence=evidence, merged=merged)
+    bent = _detect_grid_level(image, bends=True, evidence=evidence, merged=merged)
     rows, columns = _grid_score(straight)
     bent_rows, bent_columns = _grid_score(bent)
     if bent_rows >= MIN_GRID_ROWS and bent_columns > 0 and bent_rows >= rows and bent_columns >= columns \
@@ -3246,7 +3322,7 @@ def _detect_grid_both(image):
     return straight
 
 
-def _detect_grid_level(page, bends=False, evidence=None):
+def _detect_grid_level(page, bends=False, evidence=None, merged=(None, None)):
     """Printed rules on a page: a template sample, or a document being scanned.
 
     Suggests ruled_ys (the longest run of evenly spaced row rules, with rules
@@ -3263,12 +3339,12 @@ def _detect_grid_level(page, bends=False, evidence=None):
     """
     image = Image.open(page) if isinstance(page, str) else page
     width, height = image.size
-    # `evidence`: _rule_pixels of this page, when the caller has it already.
+    # `evidence`: _rule_pixels of this page, when the caller has it already (`merged`: and its fragments).
     h_evidence, v_evidence = evidence if evidence is not None else _rule_pixels(_rule_grey(image))
     # With `bends`, rules that wave, step or lean (an old page) are followed where they run.
-    h_rules, _ = _find_rules(h_evidence, "h", 0.2 * width, bends=bends)
+    h_rules, _ = _find_rules(h_evidence, "h", 0.2 * width, bends=bends, merged=merged[0])
     h_rules = _without_writing(h_rules)
-    v_rules, _ = _find_rules(v_evidence, "v", 0.15 * height, bends=bends)
+    v_rules, _ = _find_rules(v_evidence, "v", 0.15 * height, bends=bends, merged=merged[1])
 
     suggestion = {"ruled_ys": [], "columns": [], "estimated_ys": 0}
     centre = width / 2
@@ -3440,8 +3516,15 @@ def estimate_skew(image, max_degrees=MAX_SKEW_DEGREES):
         profile = rotated.sum(axis=1).astype(np.float64)
         return float(np.sum(np.diff(profile) ** 2))
 
-    best = max(np.arange(-max_degrees, max_degrees + 0.01, 0.5), key=sharpness)
-    best = max(np.arange(best - 0.5, best + 0.51, 0.05), key=sharpness)
+    from concurrent.futures import ThreadPoolExecutor
+
+    # Pillow turns a picture without holding Python's lock: the cores share the turns.
+    with ThreadPoolExecutor(max(1, min(4, os.cpu_count() or 1))) as pool:
+        def sharpest(angles):
+            return angles[int(np.argmax(list(pool.map(sharpness, angles))))]
+
+        best = sharpest(np.arange(-max_degrees, max_degrees + 0.01, 0.5))
+        best = sharpest(np.arange(best - 0.5, best + 0.51, 0.05))
 
     # The printed rules give a more exact residual than the profile.
     levelled = gray.rotate(float(best), resample=Image.BILINEAR, expand=True, fillcolor=int(np.percentile(pixels, 90)))
@@ -4335,11 +4418,12 @@ def _flex_rows_on_page(found, evidence, size):
     strengths are the fit's own (found["rows"]) for the layout's row lines,
     and measured the same way for the lines added.
     """
+    import flex_grid
     from scipy import ndimage
 
     h_map, v_map, scale = evidence
-    row_map = ndimage.gaussian_filter(h_map, (2.2, 0))
-    column_map = ndimage.gaussian_filter(v_map, (0, 2.2))
+    row_map = flex_grid.blurred(h_map, 2.2, 0)
+    column_map = flex_grid.blurred(v_map, 0, 2.2)
     nodes = np.asarray(found["nodes"], float)
     template_rows = len(nodes) - 1
 
@@ -4445,8 +4529,8 @@ def _flex_carry_on(found, evidence, size):
     from scipy import ndimage
 
     h_map, v_map, scale = evidence
-    sharp = ndimage.gaussian_filter(h_map, (1.2, 0))
-    column_map = ndimage.gaussian_filter(v_map, (0, 2.2))
+    sharp = flex_grid.blurred(h_map, 1.2, 0)
+    column_map = flex_grid.blurred(v_map, 0, 2.2)
     nodes = np.asarray(found["nodes"], float)
     strengths = [float(v) for v in found["rows"]]
 
@@ -4930,4 +5014,6 @@ def run_command(argv=None):
 
 
 if __name__ == "__main__":
+    # flex_grid imports line_markers: it gets this very script, not a second copy read and compiled again.
+    sys.modules.setdefault("line_markers", sys.modules["__main__"])
     sys.exit(main())

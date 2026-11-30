@@ -32,7 +32,9 @@ and its neighbours hold the rest in place.
        evidence; it is smooth, so one stain or a word cannot drag one line
        away from its neighbours. The placement with the most evidence wins.
 
-Everything runs locally on the CPU in a few seconds (numpy, scipy, torch).
+Everything runs locally on the CPU in about a second (numpy and scipy). torch
+is left out on purpose: Snap runs as a script of its own, and loading torch
+alone took longer than all the work here.
 
 fit_grid returns where every row line meets every column edge (the nodes),
 and how strongly each line was seen. line_markers.snap_page turns those into
@@ -41,7 +43,9 @@ bends at the column edges.
 """
 
 import math
+import os
 import time
+import weakref
 
 import numpy as np
 
@@ -141,14 +145,18 @@ def line_evidence(image):
     shape = (fft.next_fast_len(height + pad), fft.next_fast_len(width + pad))
     spectrum = fft.rfft2(signal, shape, workers=-1)
 
+    def kernel_spectrum(kernel):
+        """rfft2 of a kernel padded to `shape`, without transforming its empty rows."""
+        return fft.fft(fft.rfft(kernel, shape[1], axis=1), shape[0], axis=0, workers=-1)
+
     maps = []
     for kernels in (kernels_h, kernels_v):
         kh, kw = kernels.shape[1:]
         best = None
         for kernel in kernels:
-            response = fft.irfft2(spectrum * fft.rfft2(kernel, shape, workers=-1), shape, workers=-1)
+            response = fft.irfft2(spectrum * kernel_spectrum(kernel), shape, workers=-1)
             response = response[kh // 2:kh // 2 + height, kw // 2:kw // 2 + width]
-            best = response if best is None else np.maximum(best, response)
+            best = response if best is None else np.maximum(best, response, out=best)
         best = np.maximum(best, 0.0).astype(np.float32)
         # Scaled by the contrast around it (over some 60 px), so faded and crisp
         # parts of the page count alike.
@@ -177,6 +185,165 @@ def _ridge_kernels(vertical):
         kernel /= np.abs(kernel).sum()
         kernels.append(kernel.T if vertical else kernel)
     return np.stack(kernels).astype(np.float32)
+
+
+_blurred_maps = {}
+
+
+def blurred(evidence_map, down=0.0, across=0.0):
+    """`evidence_map` gaussian-blurred by these sigmas. Kept as long as the map
+    itself is: a snap asks for the same few blurs several times over."""
+    from scipy import ndimage
+
+    key = (id(evidence_map), down, across)
+    kept = _blurred_maps.get(key)
+    if kept is not None and kept[0]() is evidence_map:
+        return kept[1]
+    result = ndimage.gaussian_filter(evidence_map, (down, across))
+    result.setflags(write=False)
+    _blurred_maps[key] = (weakref.ref(evidence_map, lambda _: _blurred_maps.pop(key, None)), result)
+    return result
+
+
+def _blur_together(wanted):
+    """Several blurs at once ((map, down, across) each): scipy lets the cores share them."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max(1, min(4, os.cpu_count() or 1))) as pool:
+        return list(pool.map(lambda w: blurred(*w), wanted))
+
+
+def _turned_back(picture, angle, top, bottom):
+    """Rows top..bottom of picture.rotate(angle, BILINEAR), without turning the rest."""
+    from PIL import Image
+
+    width, height = picture.size
+    radians = -math.radians(angle)
+    a, b = round(math.cos(radians), 15), round(math.sin(radians), 15)
+    d, e = round(-math.sin(radians), 15), round(math.cos(radians), 15)
+    cx, cy = width / 2.0, height / 2.0
+    c, f = a * -cx + b * -cy + cx, d * -cx + e * -cy + cy
+    return np.asarray(picture.transform((width, bottom - top), Image.AFFINE,
+                                        (a, b, c + b * top, d, e, f + e * top), resample=Image.BILINEAR))
+
+
+_column_searches = {}
+
+
+def _column_search(v_map, xs, tilt, scales, shifts):
+    """[(angle, scores)]: how well the column edges meet the page's column rules at
+    each turn, stretch and shift. page_rows and _placements both look at these."""
+    from PIL import Image
+
+    key = (id(v_map), xs.tobytes(), float(tilt))
+    kept = _column_searches.get(key)
+    if kept is not None and kept[0]() is v_map:
+        return kept[1]
+    height = v_map.shape[0]
+    top, bottom = int(0.2 * height), int(0.9 * height)
+    picture = Image.fromarray(blurred(v_map, 0, 3))
+    found = []
+    for turn in np.arange(-SEARCH_TILT, SEARCH_TILT + 1e-6, SEARCH_TILT_STEP):
+        angle = tilt + turn
+        profile = _turned_back(picture, angle, top, bottom).mean(0)
+        found.append((float(angle), _profile_scores(profile, xs, scales, shifts)))
+    _column_searches[key] = (weakref.ref(v_map, lambda _: _column_searches.pop(key, None)), found)
+    return found
+
+
+def _bilinear(flat, stride, limits, x, y):
+    """Samples of a zero-padded map (see _padded) at (x, y), with their slopes: (value, d/dx, d/dy)."""
+    x = np.clip(x + 2.0, 0.0, limits[0])
+    y = np.clip(y + 2.0, 0.0, limits[1])
+    x0, y0 = x.astype(np.intp), y.astype(np.intp)
+    fx, fy = x - x0, y - y0
+    at = y0 * stride + x0
+    a, b = flat.take(at), flat.take(at + 1)
+    at += stride
+    c, d = flat.take(at), flat.take(at + 1)
+    top, low = a + (b - a) * fx, c + (d - c) * fx
+    return top + (low - top) * fy, (b - a) * (1 - fy) + (d - c) * fy, low - top
+
+
+def _padded(evidence_map):
+    """A map ready for _bilinear: two empty pixels all round, so off the page is zero and flat."""
+    height, width = evidence_map.shape
+    wide = np.zeros((height + 4, width + 4), np.float32)
+    wide[2:-2, 2:-2] = evidence_map
+    return wide.ravel(), width + 4, (width + 2.0, height + 2.0)
+
+
+def _cubic_weights(at, size):
+    """Matrix (len(at), size): cubic interpolation (a = -0.75, the edge values held
+    beyond the ends) of `size` control points spread over -1..1, at `at`."""
+    position = (np.asarray(at, float) + 1) / 2 * (size - 1)
+    base = np.floor(position)
+    t = position - base
+    a = -0.75
+    far = lambda s: ((a * s - 5 * a) * s + 8 * a) * s - 4 * a  # noqa: E731  (1 <= s < 2)
+    near = lambda s: ((a + 2) * s - (a + 3)) * s * s + 1  # noqa: E731  (0 <= s < 1)
+    weights = np.zeros((len(position), size))
+    rows = np.arange(len(position))
+    for step, part in ((-1, far(t + 1)), (0, near(t)), (1, near(1 - t)), (2, far(2 - t))):
+        np.add.at(weights, (rows, np.clip(base + step, 0, size - 1).astype(int)), part)
+    return weights
+
+
+def _bend(starts, frames, maps):
+    """The displacement fields (candidates, 2, control rows, control columns) that move
+    the grid's lines onto the most evidence, coarse to fine.
+
+    `starts`: (row points, column points) of every candidate, map pixels:
+    (candidates, 2, row lines, SAMPLES) and (candidates, 2, column edges, SAMPLES).
+    `frames`: where they lie in the layout's frame (-1..1): (across, rows' y, down, columns' x).
+    `maps`: per level of LEVELS, the (rows, columns) evidence.
+
+    The field is linear in its control points, and the points lie on a grid, so
+    moving them is two small matrix products (Wy C Wx'); Adam climbs the evidence
+    less SMOOTHNESS times the field's second differences, its slopes worked out by hand.
+    """
+    base_rows, base_columns = starts
+    across, rows_y, down, columns_x = frames
+    count = len(base_rows)
+    control = None
+    for (blur, size), (row_map, column_map) in zip(LEVELS, maps):
+        high, wide = size
+        if control is None:
+            control = np.zeros((count, 2, high, wide))
+        else:
+            # The coarser field, read at the finer control points.
+            control = _cubic_weights(np.linspace(-1, 1, high), control.shape[2]) @ control \
+                @ _cubic_weights(np.linspace(-1, 1, wide), control.shape[3]).T
+        row_y, row_x = _cubic_weights(rows_y, high), _cubic_weights(across, wide)
+        column_y, column_x = _cubic_weights(down, high), _cubic_weights(columns_x, wide)
+        second_y, second_x = np.diff(np.eye(high), 2, axis=0), np.diff(np.eye(wide), 2, axis=0)
+        stiff_y = SMOOTHNESS * 2 / (2 * (high - 2) * wide) * second_y.T @ second_y
+        stiff_x = SMOOTHNESS * 2 / (2 * high * (wide - 2)) * second_x.T @ second_x
+        row_flat, column_flat = _padded(row_map), _padded(column_map)
+        row_share = 1.0 / base_rows[0, 0].size
+        column_share = 1.0 / base_columns[0, 0].size
+        rate = 0.35 * blur ** 0.5 + 0.1
+        mean, square = np.zeros_like(control), np.zeros_like(control)
+        for step in range(1, ITERATIONS + 1):
+            moved = base_rows + row_y @ control @ row_x.T
+            _, gx, gy = _bilinear(*row_flat, moved[:, 0], moved[:, 1])
+            slope = -row_share * (row_y.T @ np.stack([gx, gy], 1) @ row_x)
+            moved = base_columns + np.swapaxes(column_y @ control @ column_x.T, 2, 3)
+            _, gx, gy = _bilinear(*column_flat, moved[:, 0], moved[:, 1])
+            slope -= column_share * (column_y.T @ np.swapaxes(np.stack([gx, gy], 1), 2, 3) @ column_x)
+            slope += stiff_y @ control + control @ stiff_x
+            mean = 0.9 * mean + 0.1 * slope
+            square = 0.999 * square + 0.001 * slope * slope
+            control = control - rate / (1 - 0.9 ** step) * mean \
+                / (np.sqrt(square) / math.sqrt(1 - 0.999 ** step) + 1e-8)
+    return control
+
+
+def _displacement(control, frame_points):
+    """The field of one candidate (2, control rows, control columns) at scattered frame points (n, 2)."""
+    wy = _cubic_weights(frame_points[:, 1], control.shape[1])
+    wx = _cubic_weights(frame_points[:, 0], control.shape[2])
+    return np.einsum("ni,cij,nj->nc", wy, control, wx, optimize=True)
 
 
 def _profile_scores(profile, positions, scales, shifts, outside=None):
@@ -223,26 +390,21 @@ def _placements(h_map, v_map, xs, ys, tilt):
     stretched about its own middle and moved.
     """
     from PIL import Image
-    from scipy import ndimage
 
     height, width = h_map.shape
     cx, cy = width / 2, height / 2
-    blurred_h = ndimage.gaussian_filter(h_map, (3, 0))
-    blurred_v = ndimage.gaussian_filter(v_map, (0, 3))
+    picture_h = Image.fromarray(blurred(h_map, 3, 0))
     shifts = np.arange(-SEARCH_SHIFT * width, SEARCH_SHIFT * width + 1e-6, 2.0 * width / WORK_WIDTH)
     scales = np.arange(1 - SEARCH_SCALE, 1 + SEARCH_SCALE + 1e-6, SEARCH_SCALE_STEP)
     pitch = float(np.median(np.diff(ys)))
     outside = np.array([ys[0] - pitch, ys[-1] + pitch])
     x_middle, y_middle = float(np.mean(xs)), float(np.mean(ys))
     found = []
-    for turn in np.arange(-SEARCH_TILT, SEARCH_TILT + 1e-6, SEARCH_TILT_STEP):
-        angle = tilt + turn
+    for angle, columns in _column_search(v_map, xs, tilt, scales, shifts):
         # Turning the page back by `angle` levels a table turned `angle` clockwise.
-        level_h = np.asarray(Image.fromarray(blurred_h).rotate(angle, resample=Image.BILINEAR))
-        level_v = np.asarray(Image.fromarray(blurred_v).rotate(angle, resample=Image.BILINEAR))
+        level_h = np.asarray(picture_h.rotate(angle, resample=Image.BILINEAR))
         rows = _profile_scores(level_h[:, int(0.1 * width):int(0.9 * width)].mean(1), ys, scales, shifts,
                                outside=outside)
-        columns = _profile_scores(level_v[int(0.2 * height):int(0.9 * height)].mean(0), xs, scales, shifts)
         column_best = columns.max(1)
         for i, sy in enumerate(scales):
             near = [j for j in range(len(scales)) if abs(scales[j] - sy) <= SCALE_AGREEMENT + 1e-9]
@@ -415,17 +577,18 @@ def _row_run(profile, pitch, first=None, first_pitch=None):
     # row before it (an index into gaps), or -1 when it is the first.
     reached = np.full((height, len(gaps)), -np.inf)
     came = np.full((height, len(gaps)), -1)
-    for y in range(height):
-        for g in np.flatnonzero(y - gaps >= 0):
-            above = y - gaps[g]
-            before = reached[above] - uneven[g]
-            k = int(before.argmax())
-            # The first row: nothing to differ from but the row height.
-            alone = start[above] + worth[above] - ROW_UNEVEN * ((gaps[g] - pitch) / pitch) ** 2
-            if before[k] > alone:
-                reached[y, g], came[y, g] = before[k] + worth[y] - drift[g], k
-            else:
-                reached[y, g] = alone + worth[y] - drift[g]
+    # The first row: nothing to differ from but the row height.
+    first_row = ROW_UNEVEN * ((gaps - pitch) / pitch) ** 2
+    for y in range(int(gaps[0]), height):
+        fits = int(np.searchsorted(gaps, y, side="right"))  # gaps are in order: these reach no higher than the top
+        above = y - gaps[:fits]
+        before = reached[above] - uneven[:fits]
+        k = before.argmax(1)
+        carried = before[np.arange(fits), k]
+        alone = start[above] + worth[above] - first_row[:fits]
+        follows = carried > alone
+        reached[y, :fits] = np.where(follows, carried, alone) + worth[y] - drift[:fits]
+        came[y, :fits] = np.where(follows, k, -1)
     y, g = np.unravel_index(int(reached.argmax()), reached.shape)
     if not np.isfinite(reached[y, g]):
         return [], []
@@ -484,11 +647,8 @@ def page_rows(evidence, xs, ys, tilt=0.0):
     # The columns alone, as _placements finds them.
     shifts = np.arange(-SEARCH_SHIFT * width, SEARCH_SHIFT * width + 1e-6, 2.0 * width / WORK_WIDTH)
     scales = np.arange(1 - SEARCH_SCALE, 1 + SEARCH_SCALE + 1e-6, SEARCH_SCALE_STEP)
-    blurred_v = ndimage.gaussian_filter(v_map, (0, 3))
     placed = None
-    for angle in tilt + np.arange(-SEARCH_TILT, SEARCH_TILT + 1e-6, SEARCH_TILT_STEP):
-        level = np.asarray(Image.fromarray(blurred_v).rotate(angle, resample=Image.BILINEAR))
-        scores = _profile_scores(level[int(0.2 * height):int(0.9 * height)].mean(0), xs, scales, shifts)
+    for angle, scores in _column_search(v_map, xs, tilt, scales, shifts):
         i, j = np.unravel_index(int(scores.argmax()), scores.shape)
         if placed is None or scores[i, j] > placed[0]:
             placed = (float(scores[i, j]), float(angle), float(scales[i]), float(shifts[j]))
@@ -554,10 +714,6 @@ def fit_grid(image, xs, ys, tilt=0.0, corners=None, evidence=None, start=None):
     "map": a function taking layout points (page pixels) to the page,
     "placement", "seconds"}.
     """
-    import torch
-    import torch.nn.functional as F
-    from scipy import ndimage
-
     started = time.time()
     h_map, v_map, scale = evidence if evidence is not None else line_evidence(image)
     height, width = h_map.shape
@@ -565,7 +721,7 @@ def fit_grid(image, xs, ys, tilt=0.0, corners=None, evidence=None, start=None):
     ys = np.asarray(sorted(float(y) for y in ys)) * scale
     if len(xs) < 2 or len(ys) < 2:
         raise ValueError("A grid needs at least two column edges and two row lines.")
-    rows, cols = len(ys), len(xs)
+    cols = len(xs)
 
     if corners is not None:
         corners = np.asarray(corners, float) * scale
@@ -584,83 +740,64 @@ def fit_grid(image, xs, ys, tilt=0.0, corners=None, evidence=None, start=None):
     # and where they lie in the layout's frame (-1..1) for the displacement field.
     across = np.linspace(xs[0], xs[-1], SAMPLES)
     down = np.linspace(ys[0], ys[-1], SAMPLES)
-    row_points = np.stack(np.meshgrid(across, ys), -1).reshape(-1, 2)
-    column_points = np.stack(np.meshgrid(down, xs), -1).reshape(-1, 2)[:, ::-1]
-    nodes = np.stack(np.meshgrid(xs, ys), -1).reshape(-1, 2)
-
-    def frame(points):
-        return torch.tensor(np.stack([(points[:, 0] - xs[0]) / (xs[-1] - xs[0]) * 2 - 1,
-                                      (points[:, 1] - ys[0]) / (ys[-1] - ys[0]) * 2 - 1], -1), dtype=torch.float32)
-
-    row_frame, column_frame, node_frame = frame(row_points), frame(column_points), frame(nodes)
     # A row's height above the first row line and below the last (see OUTSIDE_WEIGHT).
     pitch = float(np.median(np.diff(ys)))
-    beyond_points = np.stack(np.meshgrid(across, [ys[0] - pitch, ys[-1] + pitch]), -1).reshape(-1, 2)
-    beyond_frame = frame(beyond_points)
+    beyond = np.array([ys[0] - pitch, ys[-1] + pitch])
 
+    def frame_x(x):
+        return (np.asarray(x, float) - xs[0]) / (xs[-1] - xs[0]) * 2 - 1
 
-    def sample(evidence_map, x, y):
-        grid = torch.stack([x / (width - 1) * 2 - 1, y / (height - 1) * 2 - 1], -1)[None, None]
-        return F.grid_sample(evidence_map, grid, align_corners=True, padding_mode="zeros")[0, 0, 0]
+    def frame_y(y):
+        return (np.asarray(y, float) - ys[0]) / (ys[-1] - ys[0]) * 2 - 1
 
-    def displacement(control, at):
-        return F.grid_sample(control, at[None, None], mode="bicubic", align_corners=True,
-                             padding_mode="border")[0, :, 0].T
+    def on_page(to_page, x, y):
+        """Layout points where a candidate puts them: (2, ...) like x and y."""
+        px, py = to_page(x.ravel(), y.ravel())
+        return np.stack([np.asarray(px, float).reshape(x.shape), np.asarray(py, float).reshape(x.shape)])
 
-    maps = [(torch.from_numpy((ndimage.gaussian_filter(h_map, (blur, 0)) * blur ** 0.5).astype(np.float32))[None, None],
-             torch.from_numpy((ndimage.gaussian_filter(v_map, (0, blur)) * blur ** 0.5).astype(np.float32))[None, None])
-            for blur, _ in LEVELS]
+    wanted = [(h_map, blur, 0) for blur, _ in LEVELS] + [(v_map, 0, blur) for blur, _ in LEVELS]
+    soft = _blur_together(wanted + [(h_map, 1.2, 0), (v_map, 0, 1.2)])
+    maps = [(soft[k] * np.float32(blur ** 0.5), soft[len(LEVELS) + k] * np.float32(blur ** 0.5))
+            for k, (blur, _) in enumerate(LEVELS)]
 
+    row_at = np.meshgrid(across, ys)  # (rows, SAMPLES)
+    column_at = np.meshgrid(down, xs)[::-1]  # (edges, SAMPLES): x, then y
+    beyond_at = np.meshgrid(across, beyond)
+    node_at = np.meshgrid(xs, ys)
+    base_rows = np.stack([on_page(to_page, *row_at) for _, to_page, _ in placements])
+    base_columns = np.stack([on_page(to_page, *column_at) for _, to_page, _ in placements])
+    controls = _bend((base_rows, base_columns), (frame_x(across), frame_y(ys), frame_y(down), frame_x(xs)), maps)
+
+    row_flat, column_flat = _padded(maps[2][0]), _padded(maps[2][1])
     best = None
-    for _, to_page, placement in placements:
-        base_rows = torch.tensor(np.stack(to_page(row_points[:, 0], row_points[:, 1]), -1), dtype=torch.float32)
-        base_columns = torch.tensor(np.stack(to_page(column_points[:, 0], column_points[:, 1]), -1), dtype=torch.float32)
-        base_beyond = torch.tensor(np.stack(to_page(beyond_points[:, 0], beyond_points[:, 1]), -1), dtype=torch.float32)
+    for c, (_, to_page, placement) in enumerate(placements):
+        control = controls[c]
 
-        control = None
-        for (blur, size), (row_map, column_map) in zip(LEVELS, maps):
-            if control is None:
-                control = torch.zeros(1, 2, *size)
-            else:
-                control = F.interpolate(control.detach(), size=size, mode="bicubic", align_corners=True)
-            control = control.clone().requires_grad_(True)
-            optimiser = torch.optim.Adam([control], lr=0.35 * blur ** 0.5 + 0.1)
-            for _ in range(ITERATIONS):
-                moved_rows = base_rows + displacement(control, row_frame)
-                moved_columns = base_columns + displacement(control, column_frame)
-                seen = sample(row_map, moved_rows[:, 0], moved_rows[:, 1]).mean() \
-                    + sample(column_map, moved_columns[:, 0], moved_columns[:, 1]).mean()
-                bending = ((control[:, :, 2:] - 2 * control[:, :, 1:-1] + control[:, :, :-2]) ** 2).mean() \
-                    + ((control[:, :, :, 2:] - 2 * control[:, :, :, 1:-1] + control[:, :, :, :-2]) ** 2).mean()
-                loss = -seen + SMOOTHNESS * bending
-                optimiser.zero_grad()
-                loss.backward()
-                optimiser.step()
-        with torch.no_grad():
-            row_map, column_map = maps[2]
-            moved_rows = base_rows + displacement(control, row_frame)
-            moved_columns = base_columns + displacement(control, column_frame)
-            row_seen = sample(row_map, moved_rows[:, 0], moved_rows[:, 1]).reshape(rows, SAMPLES).mean(1)
-            column_seen = sample(column_map, moved_columns[:, 0], moved_columns[:, 1]).reshape(cols, SAMPLES).mean(1)
-            moved_beyond = base_beyond + displacement(control, beyond_frame)
-            beyond_seen = sample(row_map, moved_beyond[:, 0], moved_beyond[:, 1]).reshape(2, SAMPLES).mean(1)
-            base_nodes = np.stack(to_page(nodes[:, 0], nodes[:, 1]), -1)
-            placed = base_nodes + displacement(control, node_frame).numpy()
-            score = float(row_seen.mean() + column_seen.mean()) + FRAME_WEIGHT * float(row_seen[0] + row_seen[-1])                 - OUTSIDE_WEIGHT * float(beyond_seen.sum())
-            # How far the first row line moved, at the table's middle (see PRIOR_WEIGHT).
-            middle = len(xs) // 2
-            if corners is None and start is None:
-                moved = abs(float(placed.reshape(rows, cols, 2)[0, middle, 1]) - ys[0])
-                score -= PRIOR_WEIGHT * max(0.0, moved / pitch - 0.25)
+        def moved_by(x, y):
+            return _cubic_weights(frame_y(y), control.shape[1]) @ control @ _cubic_weights(frame_x(x), control.shape[2]).T
+
+        moved_rows = base_rows[c] + moved_by(across, ys)
+        moved_columns = base_columns[c] + np.swapaxes(moved_by(xs, down), 1, 2)
+        moved_beyond = on_page(to_page, *beyond_at) + moved_by(across, beyond)
+        row_seen = _bilinear(*row_flat, *moved_rows)[0].mean(1)
+        column_seen = _bilinear(*column_flat, *moved_columns)[0].mean(1)
+        beyond_seen = _bilinear(*row_flat, *moved_beyond)[0].mean(1)
+        placed = np.moveaxis(on_page(to_page, *node_at) + moved_by(xs, ys), 0, -1)
+        score = float(row_seen.mean() + column_seen.mean()) + FRAME_WEIGHT * float(row_seen[0] + row_seen[-1]) \
+            - OUTSIDE_WEIGHT * float(beyond_seen.sum())
+        # How far the first row line moved, at the table's middle (see PRIOR_WEIGHT).
+        if corners is None and start is None:
+            moved = abs(float(placed[0, cols // 2, 1]) - ys[0])
+            score -= PRIOR_WEIGHT * max(0.0, moved / pitch - 0.25)
         if best is None or score > best["score"]:
             best = {
                 "score": float(score),
-                "nodes": placed.reshape(rows, cols, 2) / scale,
+                "nodes": placed / scale,
                 # Evidence is scaled ~sqrt(blur): back to 0..1-ish per line.
-                "rows": (row_seen.numpy() / 2.2 ** 0.5).tolist(),
-                "columns": (column_seen.numpy() / 2.2 ** 0.5).tolist(),
+                "rows": (row_seen / 2.2 ** 0.5).tolist(),
+                "columns": (column_seen / 2.2 ** 0.5).tolist(),
                 "placement": placement,
-                "_control": control.detach(),
+                "_control": control,
                 "_to_page": to_page,
             }
 
@@ -670,9 +807,7 @@ def fit_grid(image, xs, ys, tilt=0.0, corners=None, evidence=None, start=None):
         """Layout points (page pixels) where the bent grid puts them (page pixels)."""
         x = np.atleast_1d(np.asarray(x, float)) * scale
         y = np.atleast_1d(np.asarray(y, float)) * scale
-        points = np.stack([x, y], -1)
-        with torch.no_grad():
-            moved = np.stack(to_page(x, y), -1) + displacement(control, frame(points)).numpy()
+        moved = np.stack(to_page(x, y), -1) + _displacement(control, np.stack([frame_x(x), frame_y(y)], -1))
         return moved[:, 0] / scale, moved[:, 1] / scale
 
     best["map"] = to_page_pixels
@@ -715,7 +850,7 @@ def refine_rows(nodes, h_map, scale):
     rows, edges = nodes.shape[:2]
     if edges < 2 or rows < 2:
         return nodes
-    sharp = ndimage.gaussian_filter(h_map, (1.2, 0))
+    sharp = blurred(h_map, 1.2, 0)
     step = 1.0 / scale  # one map pixel, in page pixels
 
     # Per row line: the shifts it may take, and the evidence around each edge at each shift.
@@ -788,19 +923,23 @@ def settle_lines(nodes, h_map, v_map, scale):
     from scipy import ndimage
 
     nodes = np.array(nodes, float)
-    sharp_h = ndimage.gaussian_filter(h_map, (1.2, 0))
-    sharp_v = ndimage.gaussian_filter(v_map, (0, 1.2))
+    sharp_h = blurred(h_map, 1.2, 0)
+    sharp_v = blurred(v_map, 0, 1.2)
 
-    def along(points, evidence_map, steps=16):
+    def along(points, evidence_map, axis, shifts, steps=16):
+        """Mean evidence along the polyline through `points`, moved by each of `shifts` on `axis`."""
         points = np.asarray(points, float) * scale
         t = np.linspace(0, 1, steps)[:, None]
         path = np.concatenate([(1 - t) * a + t * b for a, b in zip(points[:-1], points[1:])])
-        return float(ndimage.map_coordinates(evidence_map, [path[:, 1], path[:, 0]], order=1, mode="constant").mean())
+        at = [np.broadcast_to(path[:, k], (len(shifts), len(path))) for k in (0, 1)]
+        at[axis] = at[axis] + np.asarray(shifts, float)[:, None] * scale
+        values = ndimage.map_coordinates(evidence_map, [at[1].ravel(), at[0].ravel()], order=1, mode="constant")
+        return values.reshape(len(shifts), -1).mean(1)
 
     def settle(lines, axis, evidence_map):
         count = len(lines)
         middles = [float(np.median(line[:, axis])) for line in lines]
-        values = [along(line, evidence_map) for line in lines]
+        values = [float(along(line, evidence_map, axis, [0.0])[0]) for line in lines]
         # Only onto something that looks like a printed line: a line whose rule
         # has faded away stays where its neighbours put it.
         floor = 0.5 * float(np.median(values))
@@ -811,12 +950,10 @@ def settle_lines(nodes, h_map, v_map, scale):
             reach = SETTLE_REACH * min(gaps) if gaps else 0.0
             here = values[k]
             best, best_value = 0.0, here
-            for shift in np.arange(-reach, reach + 1e-6, 0.5 / scale):
-                candidate = line.copy()
-                candidate[:, axis] += shift
-                value = along(candidate, evidence_map)
-                if value > best_value:
-                    best, best_value = float(shift), value
+            shifts = np.arange(-reach, reach + 1e-6, 0.5 / scale)
+            found = along(line, evidence_map, axis, shifts)
+            if found.max() > here:
+                best, best_value = float(shifts[found.argmax()]), float(found.max())
             if best_value >= SETTLE_GAIN * here and best_value >= floor:
                 line = line.copy()
                 line[:, axis] += best
@@ -860,9 +997,6 @@ def grid_from_corners(image, corners, rows, columns, evidence=None, edges=None):
     lines it started from, as shares (0..1) of the straightened table's width
     and height.
     """
-    import torch
-    import torch.nn.functional as F
-
     h_map, v_map, scale = evidence if evidence is not None else line_evidence(image)
     corners = np.asarray(corners, float)
     h = _homography([(0, 0), (1, 0), (1, 1), (0, 1)], corners * scale)
@@ -871,12 +1005,9 @@ def grid_from_corners(image, corners, rows, columns, evidence=None, edges=None):
     across, down = 1000, max(200, rows * 40)
     u, v = np.meshgrid((np.arange(across) + 0.5) / across, (np.arange(down) + 0.5) / down)
     px, py = _apply_homography(h, u.ravel(), v.ravel())
-    height, width = h_map.shape
-    grid = torch.tensor(np.stack([px / (width - 1) * 2 - 1, py / (height - 1) * 2 - 1], -1),
-                        dtype=torch.float32).reshape(1, down, across, 2)
 
     def straightened(evidence_map):
-        return F.grid_sample(torch.from_numpy(evidence_map)[None, None], grid, align_corners=True)[0, 0].numpy()
+        return _bilinear(*_padded(evidence_map), px, py)[0].reshape(down, across)
 
     level_v = straightened(v_map)
     # Column edges: the strongest vertical lines inside, at least a narrow

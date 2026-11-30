@@ -43,7 +43,7 @@ sys.path.insert(0, HERE)
 import line_markers  # noqa: E402  (after the path, so the helpers find it too)
 
 # Only these go through the service: the slow ones, which load Kraken. Snap,
-# crop and grid take about a second as a script and are asked for while the
+# crop and grid take a second or two as a script and are asked for while the
 # user works; queued behind a page here, they would wait for it.
 COMMANDS = ("process", "detect")
 

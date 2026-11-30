@@ -5631,31 +5631,154 @@ html.layout-menu-collapsed .global-sidebar-toggle .bx-chevron-left {
   }
 }
 
-// Snap to table while it works: the grid icon makes way for a spinner on the
-// right, in the same space (icon 1.125rem + .25rem gap), so the button keeps
-// its size; it keeps its colours too, rather than fading like a disabled one.
-.marker-snap-button {
-  .marker-snap-spinner {
-    display: none;
-    flex-shrink: 0;
-    inline-size: .875rem;
-    block-size: .875rem;
-    margin-inline: .375rem .125rem;
-    border-width: .125rem;
+// Snap to table while it works: the waves over the grid show it (.snap-wave);
+// the button keeps its colours, rather than fading like a disabled one.
+.marker-snap-button.is-loading:disabled {
+  opacity: 1;
+}
+
+// The light over the grid while Snap to table works (snap-wave.js): the grid's
+// lines rest in a quiet tint of the app's own colour, and one band of the full
+// colour sweeps across them, as over a loading skeleton.
+.snap-wave {
+  --snap-wave-time: 1.6s;
+  --snap-wave-ease: cubic-bezier(.45, .05, .35, 1);
+
+  position: absolute;
+  inset: 0;
+  // Over the row lines and a selected marker (4 and 5).
+  z-index: 6;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+  animation: snap-wave-in .2s ease-out;
+
+  svg {
+    position: absolute;
+    inset: 0;
+    inline-size: 100%;
+    block-size: 100%;
   }
 
-  &.is-loading {
-    &:disabled {
-      opacity: 1;
-    }
+  path {
+    fill: none;
+    stroke: var(--bs-primary);
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+  }
 
-    .bx-grid-alt {
-      display: none;
-    }
+  &.is-stopped {
+    opacity: 0;
+    transition: opacity .25s ease-out;
+  }
+}
 
-    .marker-snap-spinner {
-      display: inline-block;
-    }
+.snap-wave__edge {
+  stroke-opacity: .16;
+  stroke-width: 6px;
+}
+
+.snap-wave__core {
+  stroke-width: 2px;
+}
+
+.snap-wave__whole {
+  opacity: .22;
+}
+
+// The band moves right while what is in it moves left by as much, so the lines
+// stay where they are: the two share one time and one easing.
+.snap-wave__band {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  inline-size: 50%;
+  overflow: hidden;
+  // A long tail behind, a short soft edge in front.
+  mask-image: linear-gradient(90deg, transparent, rgba(0, 0, 0, .3) 45%, #000 80%, transparent);
+  animation: snap-wave-band var(--snap-wave-time) var(--snap-wave-ease) infinite;
+  will-change: transform;
+}
+
+.snap-wave__still {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  // As wide as the page.
+  inline-size: 200%;
+  animation: snap-wave-still var(--snap-wave-time) var(--snap-wave-ease) infinite;
+  will-change: transform;
+}
+
+// Each in its own width: from just off the page's left (half a page) to just off its right.
+@keyframes snap-wave-band {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(200%);
+  }
+}
+
+@keyframes snap-wave-still {
+  from {
+    transform: translateX(50%);
+  }
+
+  to {
+    transform: translateX(-100%);
+  }
+}
+
+@keyframes snap-wave-in {
+  from {
+    opacity: 0;
+  }
+}
+
+// Snapped: the new lines show once in full and fade.
+.snap-wave.is-snapped {
+  .snap-wave__band {
+    display: none;
+  }
+
+  .snap-wave__whole {
+    animation: snap-wave-out .5s ease-in both;
+  }
+}
+
+@keyframes snap-wave-out {
+  from {
+    opacity: .85;
+  }
+
+  to {
+    opacity: 0;
+  }
+}
+
+// The grid's own lines rest, faint, under the light.
+.field-overlay.is-snapping {
+  > .row-line-layer,
+  > .field-box {
+    opacity: .35;
+  }
+}
+
+// No sweeping: the grid's tint is a little stronger instead, and steady.
+@media (prefers-reduced-motion: reduce) {
+  .snap-wave,
+  .snap-wave.is-snapped .snap-wave__whole {
+    animation: none;
+  }
+
+  .snap-wave__band {
+    display: none;
+  }
+
+  .snap-wave .snap-wave__whole {
+    opacity: .6;
   }
 }
 

@@ -111,6 +111,9 @@ RUN composer install --no-dev --no-interaction --no-progress --prefer-dist \
         --no-scripts --no-autoloader
 
 COPY . .
+# Snap to table starts Python afresh for every page. crms cannot write here, so
+# without this the scripts would be compiled again each time.
+RUN /opt/kraken/bin/python -m compileall -q ml/*.py
 COPY --from=assets /src/public/build public/build
 COPY --from=assets /src/public/vendor/pdfjs public/vendor/pdfjs
 
