@@ -298,6 +298,91 @@ export function followFirstAndLastLine(boxes, before, after, attached = ATTACHED
 }
 
 /**
+ * Each column's top and bottom on the first and last row lines where they
+ * cross it, so the table's frame follows a tilted (or bent) line instead of
+ * staying flat above or below it. Only a column already within a row's height
+ * of a line is moved onto it; one set apart on purpose is left alone.
+ *
+ * @param {object[]} boxes   Every marker.
+ * @param {number[]} ys      The row lines, top to bottom (held at x = 0.5).
+ * @param {number[]} angles  Each line's tilt in degrees (the table's and its own).
+ * @param {number}   aspect  The page's width over its height in pixels.
+ * @param {Array}    bends   Per line, per column (left to right): [left, right] end shifts.
+ * @returns {object[]} the same array when nothing moves
+ */
+export function columnsOnLines(boxes, ys, angles = [], aspect = 1, bends = null, { always = false } = {}) {
+    if (ys.length < 2) return boxes;
+    const columns = boxes.filter(isColumn);
+    if (columns.length === 0) return boxes;
+    // `always`: every column goes onto the lines, however far off it was (Align's tidy-up).
+    const reach = always ? Infinity : (typicalGap(ys) || 0.02);
+    const order = [...columns].sort((a, b) => a.x - b.x);
+    const last = ys.length - 1;
+    const bendAt = (line, column, side) => {
+        const raw = bends?.[line]?.[column];
+        if (Array.isArray(raw)) return Number(raw[side]) || 0;
+        return side === 0 ? Number(raw) || 0 : 0;
+    };
+    // The line's height across the column: the middle of its left and right ends.
+    const lineAt = (line, column, box) => {
+        const angle = Number(angles[line]) || 0;
+        const left = rowLineY(ys[line], box.x, angle, aspect) + bendAt(line, column, 0);
+        const right = rowLineY(ys[line], box.x + box.w, angle, aspect) + bendAt(line, column, 1);
+        return (left + right) / 2;
+    };
+
+    let moved = false;
+    const next = boxes.map((box) => {
+        if (!isColumn(box)) return box;
+        const column = order.indexOf(box);
+        const top = lineAt(0, column, box);
+        const bottom = lineAt(last, column, box);
+        const newTop = Math.abs(box.y - top) <= reach ? top : box.y;
+        const newBottom = Math.abs(box.y + box.h - bottom) <= reach ? bottom : box.y + box.h;
+        if (newBottom - newTop <= 0.01) return box;
+        if (Math.abs(newTop - box.y) < 1e-5 && Math.abs(newBottom - (box.y + box.h)) < 1e-5) return box;
+        moved = true;
+        const round = (value) => Math.round(value * 100000) / 100000;
+        return { ...box, y: round(newTop), h: round(newBottom - newTop) };
+    });
+    return moved ? next : boxes;
+}
+
+/**
+ * Neighbouring columns that overlap meet half way, and a sliver of a gap between
+ * two (less than `snap` of the page's width) is closed the same way: a printed
+ * ledger's columns share their rules, so no writing is read by two columns or
+ * falls between them. A wider gap (a column left out on purpose) is kept.
+ * Returns the same array when nothing moves.
+ */
+export function columnsSideBySide(boxes, snap = 0.006) {
+    const order = boxes
+        .map((box, index) => ({ box, index }))
+        .filter(({ box }) => isColumn(box))
+        .sort((a, b) => a.box.x - b.box.x);
+    if (order.length < 2) return boxes;
+    const next = boxes.map((box) => (isColumn(box) ? { ...box } : box));
+    const round = (value) => Math.round(value * 100000) / 100000;
+    let moved = false;
+    for (let at = 1; at < order.length; at += 1) {
+        const left = next[order[at - 1].index];
+        const right = next[order[at].index];
+        const leftEdge = left.x + left.w;
+        const gap = right.x - leftEdge;
+        if (Math.abs(gap) < 1e-5 || gap >= snap) continue;
+        const middle = round((leftEdge + right.x) / 2);
+        const rightEnd = right.x + right.w;
+        // Never so far that a column would vanish.
+        if (middle - left.x <= 0.002 || rightEnd - middle <= 0.002) continue;
+        left.w = round(middle - left.x);
+        right.x = middle;
+        right.w = round(rightEnd - middle);
+        moved = true;
+    }
+    return moved ? next : boxes;
+}
+
+/**
  * Fields drawn by hand over table rows merge into the columns. A field over
  * a row the grid missed (above the first line, or under the last) adds that
  * row: a row line goes on its edge and the columns on the first or last line
@@ -417,6 +502,24 @@ export function addColumn(boxes, column, selected = null, first = null) {
     }
     next.push({ ...place, ...column });
     return { boxes: next, index: next.length - 1 };
+}
+
+/**
+ * A column added with nothing selected, many perhaps one after another (the
+ * builder's "+", a preset, a column moved from the other page): a typical
+ * column's width right of the table when the page has room there, else the
+ * right half of the widest column, so the room is shared and no column ever
+ * lies on another. Same result shape as addColumn; null when even the widest
+ * column is too narrow to split, or there is no table.
+ */
+export function addColumnWhereRoom(boxes, column) {
+    const columns = boxes.flatMap((box, index) => (isColumn(box) ? [index] : []));
+    if (columns.length === 0) return null;
+    const width = median(columns.map((index) => boxes[index].w));
+    const right = Math.max(...columns.map((index) => boxes[index].x + boxes[index].w));
+    if (right + width <= 1 + 1e-9) return addColumn(boxes, column);
+    const widest = columns.reduce((best, index) => (boxes[index].w > boxes[best].w ? index : best));
+    return addColumn(boxes, column, widest);
 }
 
 /**
@@ -626,4 +729,223 @@ export function ledgerGridProblems(columns, ys, { minGap = MIN_ROW_GAP, aspect =
     });
 
     return problems;
+}
+
+/**
+ * `count` row lines' bends for `columns` columns (the Align step's and the
+ * Template Builder's column squares): per line, each column's [left end, right
+ * end] moved up or down (page fractions, within ±0.2), or null for a straight
+ * line. A lone number (an older bend) is a left end.
+ *
+ * A column's part of a line may also bend inside the column (a point added
+ * with a double-click, for a tall capital or a tail in a wide cell): a third
+ * entry, [[t, dy], ...], each t how far across the column (0 to 1, left to
+ * right) and dy how far that point is moved, as the ends are. At most
+ * MAX_BEND_POINTS per column; a column without any keeps its plain [left, right].
+ *
+ * A column's edge on a line may also be moved sideways, inside its column (a
+ * rule that leans or curls where the column's box is straight): a fourth entry,
+ * [left, right], page fractions. A square where two columns meet moves both
+ * edges, so they stay joined. A column with none keeps its shorter entry.
+ */
+export const MAX_BEND_POINTS = 4;
+
+/** How far a column's edge may be moved sideways on one line (page fraction): the scan keeps it inside its column. */
+export const MAX_EDGE_SHIFT = 0.5;
+
+export function fitBends(list, count, columns) {
+    const fit = (dy) => Math.max(-0.2, Math.min(0.2, Math.round((Number(dy) || 0) * 100000) / 100000));
+    const fitEdge = (dx) => Math.max(-MAX_EDGE_SHIFT, Math.min(MAX_EDGE_SHIFT, Math.round((Number(dx) || 0) * 100000) / 100000));
+    const fitPoints = (points) => (Array.isArray(points) ? points : [])
+        .filter((point) => Array.isArray(point) && Number(point[0]) > 0 && Number(point[0]) < 1)
+        .map((point) => [Math.round(Number(point[0]) * 100000) / 100000, fit(point[1])])
+        .sort((a, b) => a[0] - b[0])
+        // Two points at one place are one.
+        .filter((point, k, all) => k === 0 || point[0] - all[k - 1][0] > 0.001)
+        .slice(0, MAX_BEND_POINTS);
+    return Array.from({ length: count }, (_, index) => {
+        const raw = Array.isArray(list) ? list[index] : null;
+        if (!Array.isArray(raw) || raw.length !== columns) return null;
+        const shifts = raw.map((ends) => {
+            if (!Array.isArray(ends)) return [fit(ends), 0];
+            const points = fitPoints(ends[2]);
+            const edge = Array.isArray(ends[3]) ? [fitEdge(ends[3][0]), fitEdge(ends[3][1])] : [0, 0];
+            if (edge[0] !== 0 || edge[1] !== 0) return [fit(ends[0]), fit(ends[1]), points, edge];
+            return points.length ? [fit(ends[0]), fit(ends[1]), points] : [fit(ends[0]), fit(ends[1])];
+        });
+        return shifts.some(([l, r, points, edge]) => l !== 0 || r !== 0 || points?.length || edge) ? shifts : null;
+    });
+}
+
+/** The least a column's own two edges keep apart when shifts are settled (page fraction). */
+const EDGE_GAP = 0.004;
+
+/**
+ * The sideways shifts of the column edges on one row line as they can be drawn: each edge
+ * where its square put it (`shiftOf(column, side)`, side 0 left and 1 right), but never
+ * past its neighbour on the line, so the line only ever runs left to right. A shift is kept
+ * relative to the column's box, so a column narrowed or moved afterwards can leave it too
+ * big; this brings it back, the same for the screen (row-lines.js), the points sent to the
+ * scan (rowLinePaths, columnEdgePaths) and every other reader. Only an edge that was moved is ever
+ * held back; the table's own outer edges, the line's ends, are never moved.
+ *
+ * @param {{l: number, r: number}[]} order  The columns, left to right.
+ * @param {(column: number, side: 0|1) => number} shiftOf
+ * @param {{l: number, r: number}} span     The line's own left and right ends.
+ * @returns {Array<[number, number]>} per column [left, right] shift (page fractions)
+ */
+export function effectiveEdgeShifts(order, shiftOf, span) {
+    // Only an edge that was moved can be held back: one nobody moved stays where its column has it.
+    const nodes = [];
+    order.forEach((column, c) => {
+        const left = Number(shiftOf(c, 0)) || 0;
+        const right = Number(shiftOf(c, 1)) || 0;
+        nodes.push({ c, side: 0, base: column.l, movable: column.l > span.l + 0.002 && left !== 0 });
+        nodes.push({ c, side: 1, base: column.r, movable: column.r < span.r - 0.002 && right !== 0 });
+    });
+    const x = nodes.map((node) => (node.movable ? node.base + (Number(shiftOf(node.c, node.side)) || 0) : node.base));
+    // A column's own two edges keep EDGE_GAP apart; one column's right edge may meet the next one's left.
+    const gap = (i) => (nodes[i].side === 0 ? EDGE_GAP : 0);
+    for (let i = 1; i < x.length; i += 1) {
+        if (nodes[i].movable) x[i] = Math.max(x[i], x[i - 1] + gap(i - 1));
+    }
+    for (let i = x.length - 2; i >= 0; i -= 1) {
+        if (nodes[i].movable) x[i] = Math.min(x[i], x[i + 1] - gap(i));
+    }
+    const out = order.map(() => [0, 0]);
+    nodes.forEach((node, i) => {
+        out[node.c][node.side] = node.movable ? Math.round((x[i] - node.base) * 100000) / 100000 : 0;
+    });
+    return out;
+}
+
+/**
+ * Every row line as the Align step draws it (row-lines.js), as points across
+ * the page: [[x, y], ...] in page fractions, left to right. A line runs from
+ * its own ends (`spans[i]`, else the table's edges), turned by the table's
+ * tilt (the columns' median) and its own (`tilts[i]` degrees more), through
+ * its held height at the middle of the page; each column's piece of it ends
+ * where its bends put it (`bends[i][c]` = [left, right] moved up or down),
+ * through any points added inside the column (`bends[i][c][2]`, see fitBends).
+ * What the server reads a bent or turned line along: one height per line
+ * would read a curled page's rows on the straight.
+ *
+ * Returns null when every line is straight at the table's own tilt (nothing
+ * more to tell than the heights).
+ *
+ * @param {number[]} rows      The row lines, held at x = 0.5.
+ * @param {object[]} columns   The column markers ({x, w, angle}).
+ * @param {object}   options   {tilts, spans, bends, aspect}
+ * @returns {number[][][]|null}
+ */
+export function rowLinePaths(rows, columns, { tilts = [], spans = [], bends = null, aspect = 1 } = {}) {
+    if (!Array.isArray(rows) || rows.length < 2 || !columns?.length) return null;
+    const order = [...columns].map((box) => ({ l: box.x, r: box.x + box.w })).sort((a, b) => a.l - b.l);
+    const tilt = gridTilt(columns);
+    const left = Math.min(...order.map((column) => column.l));
+    const right = Math.max(...order.map((column) => column.r));
+    const fitted = fitBends(bends, rows.length, order.length);
+    const own = rows.map((_, index) => Number(tilts?.[index]) || 0);
+    if (own.every((value) => value === 0) && fitted.every((bend) => bend === null)) return null;
+
+    const round = (value) => Math.round(value * 100000) / 100000;
+    return rows.map((y, index) => {
+        const angle = Math.round((tilt + own[index]) * 1000) / 1000;
+        const span = spans?.[index];
+        const l = Number.isFinite(span?.l) ? span.l : left;
+        const r = Number.isFinite(span?.r) ? span.r : right;
+        const bend = fitted[index];
+        const at = (x, dy = 0) => [round(x), round(rowLineY(y + dy, x, angle, aspect))];
+        const edges = bend ? effectiveEdgeShifts(order, (c, side) => bend[c][3]?.[side] ?? 0, { l, r }) : null;
+        const points = [];
+        order.forEach((column, c) => {
+            const xa = Math.max(column.l, l);
+            const xb = Math.min(column.r, r);
+            if (xb - xa <= 0.002) return;
+            // A column edge inside the line, or on the line's own end, moves with its
+            // square (row-lines.js); an end part way across a column does not.
+            const dl = bend && column.l > l - 0.002 ? bend[c][0] : 0;
+            const dr = bend && column.r < r + 0.002 ? bend[c][1] : 0;
+            // The edges moved sideways (inside the column) go where their squares put them.
+            // (Not the table's own outer edges: those go with the columns and the line's grips.)
+            const sl = edges ? edges[c][0] : 0;
+            const sr = edges ? edges[c][1] : 0;
+            points.push(at(xa + sl, dl));
+            // Points added inside the column (a curve round a capital), where the line reaches them.
+            (bend?.[c]?.[2] ?? []).forEach(([t, dy]) => {
+                const x = column.l + t * (column.r - column.l);
+                if (x > xa + sl + 0.0005 && x < xb + sr - 0.0005) points.push(at(x, dy));
+            });
+            points.push(at(xb + sr, dr));
+        });
+        // The line's own ends, where no column's piece already starts or finishes it.
+        if (!points.length || points[0][0] > round(l)) points.unshift(at(l));
+        if (points[points.length - 1][0] < round(r)) points.push(at(r));
+        return points;
+    });
+}
+
+/**
+ * Where each column's edges run when a row line's square moved them sideways
+ * (see fitBends): one entry per column, in the order given, [left, right], each
+ * null (the edge is straight, the scan finds it on the page) or the points the
+ * edge runs through, [[x, y], ...] top to bottom in page fractions - one per row
+ * line that reaches it, at the line's own height there. The scan cuts the cells
+ * along these, so a page whose ruled columns lean or curl is cropped as drawn.
+ * Returns null when no edge was moved.
+ *
+ * @param {number[]} rows
+ * @param {object[]} columns   The column markers ({x, w, angle}), in any order.
+ * @param {object}   options   {tilts, spans, bends, aspect}, as rowLinePaths
+ * @returns {Array<[number[][]|null, number[][]|null]>|null}
+ */
+export function columnEdgePaths(rows, columns, { tilts = [], spans = [], bends = null, aspect = 1 } = {}) {
+    if (!Array.isArray(rows) || rows.length < 2 || !columns?.length) return null;
+    const order = columns.map((box, original) => ({ l: box.x, r: box.x + box.w, original }))
+        .sort((a, b) => a.l - b.l);
+    const tilt = gridTilt(columns);
+    const left = Math.min(...order.map((column) => column.l));
+    const right = Math.max(...order.map((column) => column.r));
+    const fitted = fitBends(bends, rows.length, order.length);
+    const round = (value) => Math.round(value * 100000) / 100000;
+
+    const result = columns.map(() => [null, null]);
+    let any = false;
+    const settled = rows.map((_, index) => {
+        const span = spans?.[index];
+        const bend = fitted[index];
+        return bend ? effectiveEdgeShifts(order, (c, side) => bend[c][3]?.[side] ?? 0, {
+            l: Number.isFinite(span?.l) ? span.l : left,
+            r: Number.isFinite(span?.r) ? span.r : right,
+        }) : null;
+    });
+    order.forEach((column, c) => {
+        [0, 1].forEach((side) => {
+            const path = [];
+            let moved = false;
+            rows.forEach((y, index) => {
+                const bend = fitted[index];
+                const span = spans?.[index];
+                const l = Number.isFinite(span?.l) ? span.l : left;
+                const r = Number.isFinite(span?.r) ? span.r : right;
+                const edge = side ? column.r : column.l;
+                // A line that stops short of this edge does not reach it; the table's own
+                // outer edges are not moved sideways.
+                if (side ? edge > r + 0.002 : edge < l - 0.002) return;
+                const shift = settled[index] ? settled[index][c][side] : 0;
+                if (shift !== 0) moved = true;
+                const angle = tilt + (Number(tilts?.[index]) || 0);
+                const x = edge + shift;
+                const dy = bend ? Number(bend[c][side]) || 0 : 0;
+                path.push([round(x), round(rowLineY(y + dy, x, angle, aspect))]);
+            });
+            if (!moved) return;
+            path.sort((a, b) => a[1] - b[1]);
+            if (path.length >= 2) {
+                result[column.original][side] = path;
+                any = true;
+            }
+        });
+    });
+    return any ? result : null;
 }

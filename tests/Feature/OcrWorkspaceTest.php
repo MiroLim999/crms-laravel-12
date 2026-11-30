@@ -12,7 +12,6 @@ use App\Models\OcrSetting;
 use App\Models\User;
 use App\Services\Ocr\EngineStatus;
 use App\Services\Ocr\OcrModelPerformance;
-use Database\Seeders\DocumentTemplateSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
@@ -32,9 +31,9 @@ class OcrWorkspaceTest extends TestCase
 {
     use RefreshDatabase;
 
-    private function superAdmin(): User
+    private function account(): User
     {
-        return User::factory()->superAdmin()->create();
+        return User::factory()->create();
     }
 
     /**
@@ -104,7 +103,7 @@ class OcrWorkspaceTest extends TestCase
     {
         Http::fake(['*' => Http::response(status: 500)]);
 
-        $this->actingAs($this->superAdmin())
+        $this->actingAs($this->account())
             ->get(route('ocr.index'))
             ->assertOk()
             ->assertSee('OCR service offline')
@@ -117,7 +116,7 @@ class OcrWorkspaceTest extends TestCase
     {
         $this->fakeHealthyService();
 
-        $response = $this->actingAs($this->superAdmin())
+        $response = $this->actingAs($this->account())
             ->get(route('ocr.index'))
             ->assertOk()
             // Processing time sits with the scores, and the hint says how to switch model.
@@ -138,7 +137,7 @@ class OcrWorkspaceTest extends TestCase
     {
         $this->fakeHealthyService();
 
-        $this->actingAs($this->superAdmin())
+        $this->actingAs($this->account())
             ->get(route('ocr.index'))
             ->assertOk()
             ->assertSee('OCR service online')
@@ -160,7 +159,7 @@ class OcrWorkspaceTest extends TestCase
     public function test_the_activation_notice_disappears_once_a_model_is_in_use(): void
     {
         $this->fakeHealthyService();
-        $actor = $this->superAdmin();
+        $actor = $this->account();
 
         $this->actingAs($actor)->post(route('ocr.models.activate', 'trocr-v1'));
 
@@ -181,7 +180,7 @@ class OcrWorkspaceTest extends TestCase
             'services.ocr.upload_ticket_ttl' => 900,
         ]);
 
-        $actor = $this->superAdmin();
+        $actor = $this->account();
         $response = $this->actingAs($actor)
             ->postJson(route('ocr.uploads.authorize'), ['name' => 'trocr direct v2'])
             ->assertOk()
@@ -205,7 +204,7 @@ class OcrWorkspaceTest extends TestCase
     public function test_completed_direct_upload_is_registered_and_audited(): void
     {
         $this->fakeHealthyService();
-        $actor = $this->superAdmin();
+        $actor = $this->account();
 
         $this->actingAs($actor)
             ->postJson(route('ocr.register'), [
@@ -249,7 +248,7 @@ class OcrWorkspaceTest extends TestCase
     {
         $this->fakeHealthyService();
 
-        $this->actingAs($this->superAdmin())
+        $this->actingAs($this->account())
             ->postJson(route('ocr.register'), ['name' => 'ghost-model'])
             ->assertStatus(503)
             ->assertJsonPath(
@@ -287,7 +286,7 @@ class OcrWorkspaceTest extends TestCase
             '*/models' => Http::response(['default' => 'trocr-v1', 'models' => $models]),
         ]);
 
-        $this->actingAs($this->superAdmin())
+        $this->actingAs($this->account())
             ->postJson(route('ocr.register'), ['name' => 'trocr-v1'])
             ->assertOk();
 
@@ -346,7 +345,7 @@ class OcrWorkspaceTest extends TestCase
             '*/models' => Http::response(['default' => 'trocr-v2', 'models' => $models]),
         ]);
 
-        $this->actingAs($this->superAdmin())
+        $this->actingAs($this->account())
             ->postJson(route('ocr.register'), ['name' => 'trocr-v2'])
             ->assertOk()
             ->assertJsonPath('message', fn (string $message) => str_contains($message, 'same test set, so the comparison is fair'));
@@ -376,7 +375,7 @@ class OcrWorkspaceTest extends TestCase
             '*/models' => Http::response(['default' => 'trocr-v2', 'models' => $models]),
         ]);
 
-        $this->actingAs($this->superAdmin())
+        $this->actingAs($this->account())
             ->postJson(route('ocr.register'), ['name' => 'trocr-v2'])
             ->assertOk()
             ->assertJsonPath('message', fn (string $message) => str_contains($message, 'could not be matched to the same test set (they are from names-50k)'));
@@ -391,7 +390,7 @@ class OcrWorkspaceTest extends TestCase
     public function test_saving_a_different_model_demotes_the_previous_one(): void
     {
         $this->fakeHealthyService();
-        $actor = $this->superAdmin();
+        $actor = $this->account();
 
         $this->actingAs($actor)->post(route('ocr.models.activate', 'trocr-v1'));
         $this->actingAs($actor)->post(route('ocr.models.activate', 'base'));
@@ -403,7 +402,7 @@ class OcrWorkspaceTest extends TestCase
     public function test_the_model_in_use_cannot_be_renamed_or_deleted(): void
     {
         $this->fakeHealthyService();
-        $actor = $this->superAdmin();
+        $actor = $this->account();
 
         $this->actingAs($actor)->post(route('ocr.models.activate', 'trocr-v1'));
 
@@ -421,7 +420,7 @@ class OcrWorkspaceTest extends TestCase
     public function test_the_base_model_cannot_be_renamed(): void
     {
         $this->fakeHealthyService();
-        $actor = $this->superAdmin();
+        $actor = $this->account();
 
         $this->actingAs($actor)
             ->post(route('ocr.rename', 'base'), ['new_name' => 'mine'])
@@ -435,7 +434,7 @@ class OcrWorkspaceTest extends TestCase
         $this->fakeHealthyService([
             '*/delete_model' => Http::response(['ok' => true, 'deleted' => 'base']),
         ]);
-        $actor = $this->superAdmin();
+        $actor = $this->account();
 
         $this->actingAs($actor)
             ->delete(route('ocr.destroy', 'base'))
@@ -455,7 +454,7 @@ class OcrWorkspaceTest extends TestCase
             '*/models' => Http::response(['default' => null, 'models' => []]),
         ]);
 
-        $this->actingAs($this->superAdmin())
+        $this->actingAs($this->account())
             ->get(route('ocr.index'))
             ->assertOk()
             ->assertSee('No models available')
@@ -472,7 +471,7 @@ class OcrWorkspaceTest extends TestCase
             '*/models' => Http::response(['default' => null, 'models' => []]),
         ]);
 
-        $this->actingAs($this->superAdmin())
+        $this->actingAs($this->account())
             ->get(route('ocr.index'))
             ->assertOk()
             ->assertSee('No models available');
@@ -482,7 +481,7 @@ class OcrWorkspaceTest extends TestCase
 
     public function test_a_picked_colour_is_kept_and_a_taken_colour_is_swapped(): void
     {
-        $actor = $this->superAdmin();
+        $actor = $this->account();
         OcrModel::create(['key' => 'model-a', 'label' => 'model-a']);
         OcrModel::create(['key' => 'model-b', 'label' => 'model-b']);
         $slots = fn () => collect(app(OcrModelPerformance::class)->summary()['models'])
@@ -512,7 +511,7 @@ class OcrWorkspaceTest extends TestCase
     {
         OcrModel::create(['key' => 'model-a', 'label' => 'model-a']);
 
-        $this->actingAs($this->superAdmin())
+        $this->actingAs($this->account())
             ->post(route('ocr.models.color', 'model-a'), ['color_slot' => 9])
             ->assertSessionHasErrors('color_slot');
 
@@ -525,7 +524,7 @@ class OcrWorkspaceTest extends TestCase
             '*/delete_model' => Http::response(['ok' => true, 'deleted' => 'trocr-v1']),
         ]);
 
-        $actor = $this->superAdmin();
+        $actor = $this->account();
 
         $this->actingAs($actor)
             ->delete(route('ocr.destroy', 'trocr-v1'))
@@ -543,7 +542,7 @@ class OcrWorkspaceTest extends TestCase
     {
         $this->fakeHealthyService();
 
-        $this->actingAs($this->superAdmin())
+        $this->actingAs($this->account())
             ->get(route('ocr.engine.status'))
             ->assertOk()
             ->assertJson(['reachable' => true, 'device' => 'cuda', 'precision' => 'fp16', 'mode' => 'GPU, fp16']);
@@ -553,7 +552,7 @@ class OcrWorkspaceTest extends TestCase
     {
         $this->fakeHealthyService();
 
-        $this->actingAs($this->superAdmin())
+        $this->actingAs($this->account())
             ->get(route('ocr.index'))
             ->assertOk()
             ->assertSee('OCR service online (GPU, fp16)');
@@ -578,7 +577,7 @@ class OcrWorkspaceTest extends TestCase
         OcrModel::create(['key' => 'trocr-v1', 'label' => 'TrOCR v1', 'is_active' => true]);
         $this->seedTemplate();
 
-        $this->alignPage(User::factory()->superAdmin()->create(), 'ghost-model')
+        $this->alignPage(User::factory()->create(), 'ghost-model')
             ->assertAccepted()
             ->assertJsonPath('modelKey', 'trocr-v1');
 
@@ -590,7 +589,7 @@ class OcrWorkspaceTest extends TestCase
      */
     private function seedTemplate(): void
     {
-        $this->seed(DocumentTemplateSeeder::class);
+        $this->makeStarterLayouts();
     }
 
     /**

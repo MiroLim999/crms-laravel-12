@@ -17,13 +17,13 @@ class RecordArchiveFilterTest extends TestCase
 
     public function test_an_invalid_date_gives_a_message_instead_of_an_error_page(): void
     {
-        $account = User::factory()->superAdmin()->create();
+        $account = User::factory()->create();
         $this->submittedAt('2026-09-15 12:00:00', $account);
 
         $response = $this->actingAs($account)
             ->get(route('records.index', ['from' => 'abc']))
             ->assertOk()
-            ->assertSee('The from date field must be a valid date.')
+            ->assertSee('The from date must be written yyyy-mm-dd, for example 1957-02-11.')
             ->assertViewHas('errors', fn ($errors) => $errors->has('from'));
 
         // The bad filter is left out, so the list still shows every record.
@@ -32,7 +32,7 @@ class RecordArchiveFilterTest extends TestCase
 
     public function test_a_valid_date_range_still_filters_the_records(): void
     {
-        $account = User::factory()->superAdmin()->create();
+        $account = User::factory()->create();
         // Midday UTC, so each day is the same in UTC and in Philippine time.
         $inside = $this->submittedAt('2026-09-15 12:00:00', $account);
         $this->submittedAt('2026-08-31 12:00:00', $account);
@@ -49,7 +49,7 @@ class RecordArchiveFilterTest extends TestCase
 
     public function test_dates_are_philippine_days(): void
     {
-        $account = User::factory()->superAdmin()->create();
+        $account = User::factory()->create();
         // 07:30 on 2 October in the Philippines, but still 1 October in UTC.
         $record = $this->submittedAt('2026-10-01 23:30:00', $account);
 

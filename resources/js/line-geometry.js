@@ -13,6 +13,8 @@
  *   Verify step renders, with one person group per ledger row.
  */
 
+import { columnEdgePaths, rowLinePaths } from './ledger-grid.js';
+
 export const FLAG_NO_ROW = 'no_row';
 export const FLAG_SHARED_CELL = 'shared_cell';
 // Verify: the reviewer deleted this field's crop; it must be drawn again.
@@ -36,18 +38,33 @@ function angleOf(marker) {
  * @param {Array<{name: string, x: number, y: number, w: number, h: number, kind?: string, columnIndex?: number, personGroup?: number, personFieldOrder?: number}>} aligned
  *        Markers as left in Align (FieldMarker#toJSON()).
  * @param {number[]} ruledYs The row lines as the Align step holds them, page fractions.
- * @param {{keepRows?: boolean}} [options] keepRows: the row lines were set by
- *        hand, so Detect keeps them instead of taking the page's rows.
+ * @param {{keepRows?: boolean, tilts?: number[], spans?: object[], bends?: Array, aspect?: number}} [options]
+ *        keepRows: the row lines were set by hand, so Detect keeps them
+ *        instead of taking the page's rows. tilts, spans, bends: each row
+ *        line's own turn, ends and bends at the column edges as Align draws
+ *        them (aspect: the page's width over its height in pixels); a line
+ *        that is bent or turned on its own goes as the points it is drawn
+ *        through (ruled_paths), so it is read along its curve.
  */
-export function alignedGeometry(aligned, ruledYs, { keepRows = false } = {}) {
+export function alignedGeometry(aligned, ruledYs, {
+    keepRows = false, tilts = null, spans = null, bends = null, aspect = 1,
+} = {}) {
     const columns = aligned.filter((box) => box.kind === 'column');
     const fields = aligned.filter((box) => box.kind !== 'column');
 
     let ruled = [];
+    let paths = null;
+    let edges = null;
     if (columns.length > 0 && ruledYs.length >= 2) {
         // On the page and strictly increasing, as the server requires.
         const sorted = ruledYs.map((y) => clamp01(Number(y))).sort((a, b) => a - b);
         ruled = sorted.filter((y, index) => index === 0 || y > sorted[index - 1] + 1e-6);
+        // Only lines already in order keep their own turns and bends: one per line.
+        if (ruled.length === ruledYs.length && ruledYs.every((y, index) => clamp01(Number(y)) === ruled[index])) {
+            paths = rowLinePaths(ruled, columns, { tilts: tilts ?? [], spans: spans ?? [], bends, aspect });
+            // Column edges a square moved sideways: the cells are cut along them.
+            edges = columnEdgePaths(ruled, columns, { tilts: tilts ?? [], spans: spans ?? [], bends, aspect });
+        }
     }
 
     return {
@@ -70,6 +87,12 @@ export function alignedGeometry(aligned, ruledYs, { keepRows = false } = {}) {
             ...angleOf(field),
         })),
         ...(keepRows && ruled.length >= 2 ? { keep_rows: true } : {}),
+        ...(paths ? { ruled_paths: paths.map((path) => path.map(([x, y]) => [clamp01(x), clamp01(y)])) } : {}),
+        // One [left, right] per column, in the order of `columns`: null, or the points the edge runs through.
+        ...(edges ? {
+            column_edges: edges.map((sides) => sides.map((path) => (path
+                ? path.map(([x, y]) => [clamp01(x), clamp01(y)]) : null))),
+        } : {}),
     };
 }
 

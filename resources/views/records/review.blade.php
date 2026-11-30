@@ -1,29 +1,16 @@
 @extends('layouts.app')
 
-@section('title', 'Review & Export · ' . $recordHeading)
+@section('title', 'Check & Save · ' . $recordHeading)
 @section('body-class', 'record-detail-focused record-review-focused')
 
 @section('workspace-navbar')
-    <nav class="layout-navbar container-xxl navbar-detached navbar document-workspace-topbar record-detail-topbar"
-         id="layout-navbar" aria-label="Review and export a saved record">
+    <nav class="layout-navbar container-xxl navbar-detached navbar document-workspace-topbar record-detail-topbar record-review-topbar"
+         id="layout-navbar" aria-label="Edit a saved record">
         <div class="document-workspace-topbar__context">
             <strong>{{ $recordHeading }}</strong>
             @php($recordContext = implode(' · ', array_filter([$record->typeLabel(), 'Record #'.$record->getKey(), $record->sourceLabel()])))
             <small title="{{ $recordContext }}">{{ $recordContext }}</small>
         </div>
-
-        <nav class="document-flow-steps" aria-label="Document processing">
-            @foreach (['Document', 'Align', 'Verify'] as $step)
-                <div class="document-flow-step is-complete">
-                    <span class="document-flow-step__number">{{ $loop->iteration }}</span>
-                    <span class="document-flow-step__copy"><strong>{{ $step }}</strong></span>
-                </div>
-            @endforeach
-            <div class="document-flow-step is-active" aria-current="step">
-                <span class="document-flow-step__number">4</span>
-                <span class="document-flow-step__copy"><strong>Review &amp; Export</strong></span>
-            </div>
-        </nav>
 
         <div class="record-detail-topbar__actions">
             <a href="{{ route('records.show', $record) }}" class="btn btn-sm btn-outline-secondary">Back to record</a>
@@ -60,7 +47,7 @@
             <section class="card validation-pane review-pane" id="reviewPane" aria-labelledby="reviewPaneTitle">
                 <header class="validation-pane__header review-pane__header">
                     <div class="min-w-0">
-                        <span class="validation-pane__eyebrow">Review &amp; Export</span>
+                        <span class="validation-pane__eyebrow">Check &amp; Save</span>
                         <h3 class="h5 mb-0" id="reviewPaneTitle">Records table</h3>
                         <p class="small text-muted mb-0">
                             {{ count($review['people']) }} {{ count($review['people']) === 1 ? 'person' : 'people' }}
@@ -70,25 +57,6 @@
                     <div class="review-pane__tools">
                         @include('records.partials.review-shortcuts', ['savedRecord' => true])
                         @include('records.partials.review-add-column')
-                        <div class="dropdown">
-                            <button type="button" class="btn btn-sm btn-outline-primary dropdown-toggle" id="reviewDownloadBtn"
-                                    data-bs-toggle="dropdown" aria-expanded="false">
-                                <span class="spinner-border spinner-border-sm me-1 d-none" aria-hidden="true"></span>
-                                <i class="icon-base bx bx-download icon-sm me-1" aria-hidden="true"></i>Download
-                            </button>
-                            <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="reviewDownloadBtn">
-                                <li>
-                                    <button type="button" class="dropdown-item" id="reviewExportCsv">
-                                        <i class="icon-base bx bx-file icon-sm me-2" aria-hidden="true"></i>CSV (.csv)
-                                    </button>
-                                </li>
-                                <li>
-                                    <button type="button" class="dropdown-item" id="reviewExportXlsx">
-                                        <i class="icon-base bx bx-spreadsheet icon-sm me-2" aria-hidden="true"></i>Excel (.xlsx)
-                                    </button>
-                                </li>
-                            </ul>
-                        </div>
                     </div>
                 </header>
 
@@ -97,7 +65,6 @@
                 <footer class="validation-submit-bar">
                     <div class="validation-submit-actions">
                         <span class="small text-muted me-auto align-self-center" id="reviewChangeCount" role="status">No changes yet</span>
-                        <a href="{{ route('records.show', $record) }}" class="btn btn-outline-secondary">Cancel</a>
                         <button type="button" class="btn btn-primary" id="reviewSaveBtn" disabled>
                             <i class="icon-base bx bx-check-shield icon-sm me-1" aria-hidden="true"></i>
                             <span>Save changes</span>

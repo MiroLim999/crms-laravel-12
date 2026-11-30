@@ -40,7 +40,7 @@ class ArrayQueryParameterTest extends TestCase
         string $parameter,
         int $status,
     ): void {
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->get(route($route, [$parameter => ['x']]))
             ->assertStatus($status);
     }

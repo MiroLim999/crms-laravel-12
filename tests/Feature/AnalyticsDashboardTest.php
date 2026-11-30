@@ -11,7 +11,6 @@ use App\Models\OcrModel;
 use App\Models\PageRun;
 use App\Models\User;
 use App\Services\DashboardAnalytics;
-use Database\Seeders\DocumentTemplateSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Testing\TestResponse;
@@ -57,7 +56,7 @@ class AnalyticsDashboardTest extends TestCase
     public function test_it_counts_digitized_records_and_ocr_quality_signals(): void
     {
         Carbon::setTestNow('2026-08-11 04:00:00');
-        $account = User::factory()->superAdmin()->create();
+        $account = User::factory()->create();
 
         $submitted = $this->record($account, DocumentType::Birth);
 
@@ -74,7 +73,7 @@ class AnalyticsDashboardTest extends TestCase
             'ocr_confidence' => 70.0,
         ]);
 
-        $analytics = $this->actingAs(User::factory()->superAdmin()->create())
+        $analytics = $this->actingAs(User::factory()->create())
             ->get(route('dashboard'))
             ->assertOk()
             // The chip says what it counts.
@@ -92,13 +91,13 @@ class AnalyticsDashboardTest extends TestCase
     public function test_twelve_months_is_the_default_period_in_whole_calendar_months(): void
     {
         Carbon::setTestNow('2026-08-11 04:00:00');
-        $account = User::factory()->superAdmin()->create();
+        $account = User::factory()->create();
 
         $this->record($account, DocumentType::Birth, ['submitted_at' => Carbon::parse('2026-08-05 02:00:00')]);
         // Before the window, which starts on 1 Sep 2025.
         $this->record($account, DocumentType::Death, ['submitted_at' => Carbon::parse('2025-08-20 02:00:00')]);
 
-        $response = $this->actingAs(User::factory()->superAdmin()->create())
+        $response = $this->actingAs(User::factory()->create())
             ->get(route('dashboard'))
             ->assertOk()
             ->assertSee('Showing <strong>1 Sep 2025 – 11 Aug 2026</strong>', escape: false)
@@ -124,14 +123,14 @@ class AnalyticsDashboardTest extends TestCase
     public function test_the_total_card_shows_what_the_archive_holds_by_type(): void
     {
         Carbon::setTestNow('2026-08-11 04:00:00');
-        $account = User::factory()->superAdmin()->create();
+        $account = User::factory()->create();
 
         $this->record($account, DocumentType::Birth, ['submitted_at' => Carbon::parse('2026-08-05 02:00:00')]);
         $this->record($account, DocumentType::Death, ['submitted_at' => Carbon::parse('2026-08-06 02:00:00')]);
         // Long before the trend's period, and still in the archive.
         $this->record($account, DocumentType::Death, ['submitted_at' => Carbon::parse('2024-03-01 02:00:00')]);
 
-        $response = $this->actingAs(User::factory()->superAdmin()->create())
+        $response = $this->actingAs(User::factory()->create())
             ->get(route('dashboard', ['trend_period' => '30']))
             ->assertOk()
             ->assertSee('66.7%')
@@ -149,9 +148,9 @@ class AnalyticsDashboardTest extends TestCase
     public function test_the_period_filter_scopes_every_period_chart(): void
     {
         Carbon::setTestNow('2026-08-11 04:00:00');
-        $recentAccount = User::factory()->superAdmin()->create();
-        $olderAccount = User::factory()->superAdmin()->create();
-        $admin = User::factory()->superAdmin()->create();
+        $recentAccount = User::factory()->create();
+        $olderAccount = User::factory()->create();
+        $admin = User::factory()->create();
 
         $recent = $this->record($recentAccount, DocumentType::Birth, ['submitted_at' => Carbon::parse('2026-08-05 02:00:00')]);
         $recent->fields()->create([
@@ -211,8 +210,8 @@ class AnalyticsDashboardTest extends TestCase
     public function test_the_trend_badge_compares_periods_of_the_same_length(): void
     {
         Carbon::setTestNow('2026-08-11 04:00:00');
-        $account = User::factory()->superAdmin()->create();
-        $admin = User::factory()->superAdmin()->create();
+        $account = User::factory()->create();
+        $admin = User::factory()->create();
 
         // The archive opens on 1 Aug 2024, before every earlier period below.
         foreach (['2026-08-01', '2026-08-10', '2026-07-01', '2026-06-05', '2025-06-15', '2024-08-01'] as $day) {
@@ -240,8 +239,8 @@ class AnalyticsDashboardTest extends TestCase
     public function test_the_trend_badge_waits_until_the_archive_covers_the_earlier_period(): void
     {
         Carbon::setTestNow('2026-08-11 04:00:00');
-        $account = User::factory()->superAdmin()->create();
-        $admin = User::factory()->superAdmin()->create();
+        $account = User::factory()->create();
+        $admin = User::factory()->create();
 
         // The archive opens on 20 Jul 2026, inside the last 30 days.
         foreach (['2026-07-20', '2026-08-05'] as $day) {
@@ -262,7 +261,7 @@ class AnalyticsDashboardTest extends TestCase
     public function test_the_correction_rate_counts_changes_made_while_verifying_and_after_saving(): void
     {
         Carbon::setTestNow('2026-08-11 04:00:00');
-        $account = User::factory()->superAdmin()->create();
+        $account = User::factory()->create();
         $record = $this->record($account, DocumentType::Birth);
 
         $fields = collect([
@@ -286,7 +285,7 @@ class AnalyticsDashboardTest extends TestCase
         ]])->assertOk();
         $this->assertSame('Mariah Santos', $fields[0]->fresh()->verified_value);
 
-        $quality = $this->actingAs(User::factory()->superAdmin()->create())
+        $quality = $this->actingAs(User::factory()->create())
             ->get(route('dashboard'))
             ->viewData('analytics')['ocr_quality'];
 
@@ -298,14 +297,14 @@ class AnalyticsDashboardTest extends TestCase
     public function test_each_document_type_keeps_its_own_colour(): void
     {
         Carbon::setTestNow('2026-08-11 04:00:00');
-        $account = User::factory()->superAdmin()->create();
+        $account = User::factory()->create();
 
         $this->record($account, DocumentType::Birth, ['submitted_at' => Carbon::parse('2026-08-01 02:00:00')]);
         foreach (['2026-08-02', '2026-08-03', '2026-08-04'] as $day) {
             $this->record($account, DocumentType::Death, ['submitted_at' => Carbon::parse($day.' 02:00:00')]);
         }
 
-        $response = $this->actingAs(User::factory()->superAdmin()->create())->get(route('dashboard'));
+        $response = $this->actingAs(User::factory()->create())->get(route('dashboard'));
         $line = fn (string $type) => collect($response->viewData('analytics')['trend']['series'])
             ->firstWhere('name', $type)['color'];
 
@@ -319,11 +318,11 @@ class AnalyticsDashboardTest extends TestCase
     public function test_the_trend_starts_at_the_first_record_and_leaves_out_empty_types(): void
     {
         Carbon::setTestNow('2026-08-11 04:00:00');
-        $account = User::factory()->superAdmin()->create();
+        $account = User::factory()->create();
         $this->record($account, DocumentType::Birth, ['submitted_at' => Carbon::parse('2026-06-15 02:00:00')]);
 
         // The header gives the dates the chart covers, not the period's.
-        $trend = $this->actingAs(User::factory()->superAdmin()->create())
+        $trend = $this->actingAs(User::factory()->create())
             ->get(route('dashboard'))
             ->assertSee('15 Jun – 11 Aug 2026')
             ->assertDontSee('The first archived record')
@@ -338,7 +337,7 @@ class AnalyticsDashboardTest extends TestCase
     public function test_a_bad_period_shows_its_message_and_the_default_period(): void
     {
         Carbon::setTestNow('2026-08-11 04:00:00');
-        $admin = User::factory()->superAdmin()->create();
+        $admin = User::factory()->create();
 
         $cases = [
             [['period' => 'custom'], 'Choose the first day of the custom period.'],
@@ -377,14 +376,14 @@ class AnalyticsDashboardTest extends TestCase
     public function test_each_panel_keeps_its_own_period(): void
     {
         Carbon::setTestNow('2026-08-11 04:00:00');
-        $recentAccount = User::factory()->superAdmin()->create();
-        $olderAccount = User::factory()->superAdmin()->create();
+        $recentAccount = User::factory()->create();
+        $olderAccount = User::factory()->create();
 
         $this->record($recentAccount, DocumentType::Birth, ['submitted_at' => Carbon::parse('2026-08-05 02:00:00')]);
         $this->record($olderAccount, DocumentType::Death, ['submitted_at' => Carbon::parse('2026-06-01 02:00:00')]);
 
         // Only the edits panel is narrowed; the trend stays on 12 months.
-        $response = $this->actingAs(User::factory()->superAdmin()->create())
+        $response = $this->actingAs(User::factory()->create())
             ->get(route('dashboard', ['requests_period' => '30']))
             ->assertOk();
 
@@ -400,13 +399,13 @@ class AnalyticsDashboardTest extends TestCase
             ->assertSee('/dashboard#panel-requests', escape: false)
             ->assertSee('/dashboard#panel-ocr', escape: false);
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->get(route('dashboard', ['requests_period' => '30', 'ocr_period' => '90']))
             ->assertSee('<input type="hidden" name="requests_period" value="30">', escape: false)
             ->assertSee('<input type="hidden" name="ocr_period" value="90">', escape: false);
 
         // One panel's bad period leaves the others as chosen.
-        $response = $this->actingAs(User::factory()->superAdmin()->create())
+        $response = $this->actingAs(User::factory()->create())
             ->get(route('dashboard', ['trend_period' => '7', 'ocr_period' => '30']))
             ->assertSee('Choose one of the listed periods.');
         $this->assertSame(['365', '30'], [$response->viewData('scopes')['trend']['period'], $response->viewData('scopes')['ocr']['period']]);
@@ -452,7 +451,7 @@ class AnalyticsDashboardTest extends TestCase
 
     public function test_processing_says_so_when_nothing_has_run_and_has_its_own_period(): void
     {
-        $response = $this->actingAs(User::factory()->superAdmin()->create())
+        $response = $this->actingAs(User::factory()->create())
             ->get(route('dashboard', ['processing_period' => '30']))
             ->assertOk()
             ->assertSee('No Detect or Scan has run in this period.');
@@ -465,7 +464,7 @@ class AnalyticsDashboardTest extends TestCase
 
     public function test_edits_after_saving_are_counted_in_their_period(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
 
         $correct = function (string $at, int $fieldCount) use ($user): void {
             Carbon::setTestNow($at);
@@ -540,7 +539,7 @@ class AnalyticsDashboardTest extends TestCase
         $log('auth.login', 'Signed in as Super Admin.', '2026-08-09 02:00:00');
         $log('record.submitted', 'Submitted and locked a Birth record.', '2026-08-09 03:00:00');
 
-        $response = $this->actingAs(User::factory()->superAdmin()->create())
+        $response = $this->actingAs(User::factory()->create())
             ->get(route('dashboard'))
             ->assertOk()
             ->assertSee('Recent changes')
@@ -558,7 +557,7 @@ class AnalyticsDashboardTest extends TestCase
 
     public function test_recent_changes_have_an_empty_state(): void
     {
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->get(route('dashboard'))
             ->assertOk()
             ->assertSee('No changes yet');
@@ -566,8 +565,8 @@ class AnalyticsDashboardTest extends TestCase
 
     public function test_super_admin_starts_a_new_document_from_the_dashboard(): void
     {
-        $this->seed(DocumentTemplateSeeder::class);
-        $superAdmin = User::factory()->superAdmin()->create();
+        $this->makeStarterLayouts();
+        $superAdmin = User::factory()->create();
 
         // With every type ready, the card names none of them.
         $this->actingAs($superAdmin)
@@ -596,13 +595,13 @@ class AnalyticsDashboardTest extends TestCase
     public function test_the_new_document_card_shows_what_came_in_lately(): void
     {
         Carbon::setTestNow('2026-08-11 04:00:00');
-        $superAdmin = User::factory()->superAdmin()->create();
+        $superAdmin = User::factory()->create();
 
         $this->actingAs($superAdmin)
             ->get(route('dashboard'))
             ->assertSeeInOrder(['<dt>added this month</dt>', '<dd data-dashboard-count>0</dd>', '<dt>last added</dt>', 'None yet'], escape: false);
 
-        $account = User::factory()->superAdmin()->create();
+        $account = User::factory()->create();
         $this->record($account, DocumentType::Death, ['submitted_at' => Carbon::parse('2026-07-20 04:00:00')]);
         $this->record($account, DocumentType::Birth, ['submitted_at' => Carbon::parse('2026-08-08 04:00:00')]);
 
@@ -616,7 +615,7 @@ class AnalyticsDashboardTest extends TestCase
 
     public function test_super_admin_uses_the_same_focused_crm_dashboard(): void
     {
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->get(route('dashboard'))
             ->assertOk()
             ->assertSee('Average OCR confidence')
@@ -632,7 +631,7 @@ class AnalyticsDashboardTest extends TestCase
         // Scored too, but not in use, so it stays off the chart.
         $this->evaluatedModel(['key' => 'finetuned-v1', 'label' => 'Finetuned v1'], 0.05, 0.1, 0.9);
 
-        $response = $this->actingAs(User::factory()->superAdmin()->create())
+        $response = $this->actingAs(User::factory()->create())
             ->get(route('dashboard'))
             ->assertOk()
             ->assertSee('Finetuned v2: characters 90.0%, words 70.0%, exact match 50.0%; TrOCR Base: characters 80.0%, words 40.0%, exact match 25.0%');
@@ -653,7 +652,7 @@ class AnalyticsDashboardTest extends TestCase
         // The model in use has no test results; Base does.
         OcrModel::create(['key' => 'finetuned-v3', 'label' => 'Finetuned v3', 'is_active' => true]);
         $base = $this->evaluatedModel(['key' => 'base', 'label' => 'base'], 0.2, 0.6, 0.25);
-        $admin = User::factory()->superAdmin()->create();
+        $admin = User::factory()->create();
 
         $response = $this->actingAs($admin)
             ->get(route('dashboard'))
@@ -673,7 +672,7 @@ class AnalyticsDashboardTest extends TestCase
 
     public function test_analytics_is_removed_from_the_sidebar(): void
     {
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->get(route('dashboard'))
             ->assertOk()
             ->assertDontSee('>Analytics<', escape: false)
@@ -685,7 +684,7 @@ class AnalyticsDashboardTest extends TestCase
     {
         $this->assertDatabaseCount('ocr_settings', 0);
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->get(route('dashboard'))
             ->assertOk();
 

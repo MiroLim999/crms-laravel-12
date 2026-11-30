@@ -39,6 +39,9 @@ use Throwable;
  */
 class DocumentTemplateController extends Controller
 {
+    /** The most points a row line may have added inside one column (ledger-grid.js MAX_BEND_POINTS). */
+    private const MAX_BEND_POINTS = 4;
+
     public function __construct(
         private readonly AuditLogger $audit,
         private readonly TemplateSampleStorage $samples,
@@ -90,7 +93,61 @@ class DocumentTemplateController extends Controller
             'ruledYs' => [],
             'ruledTilts' => [],
             'ruledSpans' => [],
+            'ruledBends' => [],
+            'columnPresets' => $this->columnPresets($type),
         ]);
+    }
+
+    /**
+     * Column presets for the builder: every other layout of the same book that
+     * has columns, each page's columns (name, box, settings) and row lines, so a
+     * page can take another layout's columns in one step.
+     *
+     * @return list<array{id: int, label: string, pages: list<array{columns: list<array<string, mixed>>, ruledYs: list<float>}>}>
+     */
+    private function columnPresets(DocumentTypeDefinition $type, ?DocumentTemplate $except = null): array
+    {
+        $page = fn (?DocumentTemplate $layout) => [
+            'columns' => array_values(array_map(fn (array $column) => array_filter([
+                'name' => (string) ($column['name'] ?? ''),
+                'box' => $column['box'] ?? null,
+                'angle' => $column['angle'] ?? null,
+                'role' => $column['role'] ?? null,
+                'required' => $column['required'] ?? null,
+                'type' => $column['type'] ?? null,
+                'options' => $column['options'] ?? null,
+                'hint' => $column['hint'] ?? null,
+            ], fn ($value) => $value !== null), $layout?->columns ?? [])),
+            'ruledYs' => array_values(array_map('floatval', $layout?->ruled_ys ?? [])),
+        ];
+
+        return DocumentTemplate::listed()
+            ->where('document_type_id', $type->getKey())
+            ->when($except, fn ($query) => $query->whereKeyNot($except->getKey()))
+            ->with('pageTwoTemplate')
+            ->orderByDesc('is_active')
+            ->orderByDesc('updated_at')
+            ->limit(20)
+            ->get()
+            ->map(function (DocumentTemplate $layout) use ($page) {
+                $pages = [$page($layout), $page($layout->pageTwoTemplate)];
+                $counts = array_map(fn (array $p) => count($p['columns']), $pages);
+                if (array_sum($counts) === 0) {
+                    return null;
+                }
+                $parts = $counts[1] > 0
+                    ? "page 1: {$counts[0]} columns, page 2: {$counts[1]} columns"
+                    : "{$counts[0]} columns";
+
+                return [
+                    'id' => (int) $layout->getKey(),
+                    'label' => $layout->name.($layout->is_active ? ' (published)' : '').' · '.$parts,
+                    'pages' => $pages,
+                ];
+            })
+            ->filter()
+            ->values()
+            ->all();
     }
 
     /**
@@ -130,6 +187,59 @@ class DocumentTemplateController extends Controller
                 'horizontal' => $grid['horizontal'] ?? [],
                 'vertical' => $grid['vertical'] ?? [],
             ],
+        ]);
+    }
+
+    /**
+     * "4 corners": a grid of the rows and columns the admin typed, inside the
+     * four corners they clicked on the sample, bent onto its printed rules
+     * (faint, broken or curled ones too). The column edges between the corners
+     * are found on the page. The sample is processed locally and deleted
+     * straight away.
+     */
+    public function gridFromCorners(Request $request, LineMarkers $markers): JsonResponse
+    {
+        $validated = $request->validate([
+            'image' => ['required', 'file', 'mimes:png', 'max:'.\App\Support\Limits::MAX_PAGE_IMAGE_KB],
+            'corners' => ['required', 'array', 'size:4'],
+            'corners.*' => ['required', 'array', 'size:2'],
+            'corners.*.*' => ['required', 'numeric', 'min:0', 'max:1'],
+            'rows' => ['required', 'integer', 'min:1', 'max:200'],
+            'columns' => ['required', 'integer', 'min:1', 'max:60'],
+            // The layout's own columns ([left, right] shares of its table's width): kept, and bent onto the page.
+            'layout' => ['sometimes', 'nullable', 'array', 'max:60'],
+            'layout.*' => ['required', 'array', 'size:2'],
+            'layout.*.*' => ['required', 'numeric', 'min:0', 'max:1'],
+        ]);
+        $layout = isset($validated['layout']) && count($validated['layout']) === (int) $validated['columns']
+            ? array_map(fn (array $span) => [(float) $span[0], (float) $span[1]], array_values($validated['layout']))
+            : null;
+
+        $path = $request->file('image')->store('template-grid', 'local');
+
+        try {
+            $grid = $markers->corners(
+                Storage::disk('local')->path($path),
+                array_map(fn (array $point) => [(float) $point[0], (float) $point[1]], array_values($validated['corners'])),
+                (int) $validated['rows'],
+                (int) $validated['columns'],
+                $layout,
+            );
+        } catch (LineMarkersException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        } finally {
+            Storage::disk('local')->delete($path);
+        }
+
+        return response()->json([
+            // Left to right, each turned as its printed edges lean.
+            'columns' => $grid['columns'] ?? [],
+            'ruled_ys' => $grid['ruled_ys'] ?? [],
+            // Each row line's own turn beyond the table's, and its bends at the column edges.
+            'tilts' => $grid['tilts'] ?? [],
+            'bends' => $grid['bends'] ?? [],
+            // Row lines with hardly a printed rule under them (shown amber).
+            'estimated' => $grid['estimated'] ?? [],
         ]);
     }
 
@@ -194,9 +304,12 @@ class DocumentTemplateController extends Controller
             'ruledYs' => array_values($template->ruled_ys ?? []),
             'ruledTilts' => array_values($template->ruled_tilts ?? []),
             'ruledSpans' => array_values($template->ruled_spans ?? []),
+            'ruledBends' => array_values($template->ruled_bends ?? []),
             'pageTwo' => $this->pageTwoForBuilder($template),
             // What still stops this layout from being published (none: it can be).
             'publishProblems' => $this->publishProblems($template),
+            // Other layouts of this book whose columns a page can take in one step.
+            'columnPresets' => $this->columnPresets($template->documentTypeDefinition, $template),
         ]);
     }
 
@@ -255,6 +368,7 @@ class DocumentTemplateController extends Controller
             'ruled_ys' => array_values($linked->ruled_ys ?? []),
             'ruled_tilts' => array_values($linked->ruled_tilts ?? []),
             'ruled_spans' => array_values($linked->ruled_spans ?? []),
+            'ruled_bends' => array_values($linked->ruled_bends ?? []),
         ];
     }
 
@@ -282,8 +396,25 @@ class DocumentTemplateController extends Controller
             throw ValidationException::withMessages(['page_two_json' => 'Page 2 of this layout must be a valid layout.']);
         }
 
-        // A layout with nothing on it is no page 2: any page 2 saved before is dropped.
         if (($layout['fields'] ?? []) === [] && ($layout['columns'] ?? []) === []) {
+            // Two pages with nothing on page 2 (`blank`): an empty page 2 is kept, so
+            // scans read nothing there instead of page 1's columns.
+            if ($layout['blank'] ?? false) {
+                return [
+                    'name' => Str::limit(($validated['name'] ?? 'Layout').' - page 2', 120, ''),
+                    'page_ratio' => $validated['page_ratio'],
+                    'description' => null,
+                    'grouping_mode' => 'auto',
+                    'fields' => [],
+                    'columns' => [],
+                    'ruled_ys' => [],
+                    'ruled_tilts' => [],
+                    'ruled_spans' => [],
+                    'ruled_bends' => [],
+                ];
+            }
+
+            // One page: any page 2 saved before is dropped.
             return ['empty' => true];
         }
 
@@ -299,6 +430,7 @@ class DocumentTemplateController extends Controller
             'ruled_ys_json' => json_encode($layout['ruled_ys'] ?? []),
             'ruled_tilts_json' => json_encode($layout['ruled_tilts'] ?? []),
             'ruled_spans_json' => json_encode($layout['ruled_spans'] ?? []),
+            'ruled_bends_json' => json_encode($layout['ruled_bends'] ?? []),
         ]);
         $sub->setUserResolver($request->getUserResolver());
 
@@ -374,6 +506,7 @@ class DocumentTemplateController extends Controller
                         'ruled_ys' => $pageTwo['ruled_ys'],
                         'ruled_tilts' => $pageTwo['ruled_tilts'],
                         'ruled_spans' => $pageTwo['ruled_spans'],
+                        'ruled_bends' => $pageTwo['ruled_bends'],
                         'grouping_mode' => $pageTwo['grouping_mode'],
                     ]);
                     $own->forceFill(['revision' => $own->revision + 1])->save();
@@ -487,6 +620,7 @@ class DocumentTemplateController extends Controller
                 'ruled_ys' => $validated['ruled_ys'],
                 'ruled_tilts' => $validated['ruled_tilts'],
                 'ruled_spans' => $validated['ruled_spans'],
+                'ruled_bends' => $validated['ruled_bends'],
             ]);
             $template->forceFill(['revision' => $template->revision + 1]);
 
@@ -921,6 +1055,9 @@ class DocumentTemplateController extends Controller
             'ruled_spans' => ['nullable', 'array', 'max:400'],
             'ruled_spans.*' => ['nullable', 'array', 'size:2'],
             'ruled_spans.*.*' => ['numeric', 'min:0', 'max:1'],
+            // Per row line, each column's [left end, right end] moved up or down (page fractions), or null: seen and lined up against only.
+            'ruled_bends' => ['nullable', 'array', 'max:400'],
+            'ruled_bends.*' => ['nullable', 'array', 'max:60'],
             'fields.*.name' => ['required', 'string', 'max:120', 'distinct:ignore_case'],
             // Fractions of the page. Bounds keep a box on the paper.
             'fields.*.x' => ['required', 'numeric', 'min:0', 'max:1'],
@@ -991,6 +1128,54 @@ class DocumentTemplateController extends Controller
                 [$left, $right] = array_map('floatval', array_values($span));
 
                 return $right - $left >= 0.05 ? [round($left, 5), round($right, 5)] : null;
+            }, array_keys(array_values($validated['ruled_ys'] ?? [])));
+
+        // One bend per row line: per column [left, right] shifts within ±0.2 of the page, or null (straight).
+        // A column may also hold points added inside it (ledger-grid.js fitBends): a third entry,
+        // [[t, dy], ...], t across the column (0 to 1), at most MAX_BEND_POINTS. And a fourth entry
+        // [left, right]: how far the column's edges are moved sideways on this line (within ±0.5).
+        // Read from the request itself, as the spans are.
+        $bends = array_values((array) $request->input('ruled_bends', []));
+        $validated['ruled_bends'] = $validated['columns'] === null
+            ? []
+            : array_map(function (int $i) use ($bends) {
+                $bend = $bends[$i] ?? null;
+                if (! is_array($bend) || $bend === [] || count($bend) > 60) {
+                    return null;
+                }
+                $fit = fn ($value) => round(max(-0.2, min(0.2, is_numeric($value) ? (float) $value : 0.0)), 5);
+                $points = function ($list) use ($fit): array {
+                    $kept = [];
+                    foreach (array_values(is_array($list) ? $list : []) as $point) {
+                        $point = is_array($point) ? array_values($point) : [];
+                        $t = is_numeric($point[0] ?? null) ? (float) $point[0] : 0.0;
+                        if ($t > 0 && $t < 1) {
+                            $kept[] = [round($t, 5), $fit($point[1] ?? 0)];
+                        }
+                    }
+                    usort($kept, fn ($a, $b) => $a[0] <=> $b[0]);
+
+                    return array_slice($kept, 0, self::MAX_BEND_POINTS);
+                };
+                $across = fn ($value) => round(max(-0.5, min(0.5, is_numeric($value) ? (float) $value : 0.0)), 5);
+                $ends = array_map(function ($pair) use ($fit, $points, $across) {
+                    if (! is_array($pair)) {
+                        return [$fit($pair), 0.0];
+                    }
+                    $pair = array_values($pair);
+                    $inside = $points($pair[2] ?? null);
+                    $edge = is_array($pair[3] ?? null) ? [$across($pair[3][0] ?? 0), $across($pair[3][1] ?? 0)] : [0.0, 0.0];
+                    if ($edge[0] != 0 || $edge[1] != 0) {
+                        return [$fit($pair[0] ?? 0), $fit($pair[1] ?? 0), $inside, $edge];
+                    }
+
+                    return $inside === []
+                        ? [$fit($pair[0] ?? 0), $fit($pair[1] ?? 0)]
+                        : [$fit($pair[0] ?? 0), $fit($pair[1] ?? 0), $inside];
+                }, array_values($bend));
+
+                return collect($ends)->contains(fn ($ends) => $ends[0] != 0 || $ends[1] != 0 || isset($ends[2]) || isset($ends[3]))
+                    ? $ends : null;
             }, array_keys(array_values($validated['ruled_ys'] ?? [])));
 
         $fieldErrors = [];
@@ -1067,7 +1252,7 @@ class DocumentTemplateController extends Controller
 
     private function hydrateLedgerGrid(Request $request): void
     {
-        foreach (['columns_json' => 'columns', 'ruled_ys_json' => 'ruled_ys', 'ruled_tilts_json' => 'ruled_tilts', 'ruled_spans_json' => 'ruled_spans'] as $input => $key) {
+        foreach (['columns_json' => 'columns', 'ruled_ys_json' => 'ruled_ys', 'ruled_tilts_json' => 'ruled_tilts', 'ruled_spans_json' => 'ruled_spans', 'ruled_bends_json' => 'ruled_bends'] as $input => $key) {
             if (! $request->filled($input)) {
                 continue;
             }
@@ -1475,6 +1660,7 @@ class DocumentTemplateController extends Controller
             'ruled_ys' => $validated['ruled_ys'],
             'ruled_tilts' => $validated['ruled_tilts'],
             'ruled_spans' => $validated['ruled_spans'],
+            'ruled_bends' => $validated['ruled_bends'],
             'is_active' => false,
             'created_by' => $request->user()->getKey(),
             'parent_id' => $parent?->getKey(),
@@ -1580,6 +1766,19 @@ class DocumentTemplateController extends Controller
      *
      * @param  array<string, mixed>  $validated
      */
+    /**
+     * Row-line bends as compared by layoutChanged: no bend on any line (a layout
+     * saved before bends existed holds null, a new save [null, null, ...]) is [].
+     *
+     * @return list<mixed>
+     */
+    private function bendsSignature(mixed $bends): array
+    {
+        $bends = array_values(is_array($bends) ? $bends : []);
+
+        return array_filter($bends, fn ($bend) => $bend !== null) === [] ? [] : $bends;
+    }
+
     private function layoutChanged(DocumentTemplate $template, array $validated): bool
     {
         $template->loadMissing('fields');
@@ -1605,7 +1804,8 @@ class DocumentTemplateController extends Controller
             !== array_map('floatval', array_values($validated['ruled_tilts'] ?? []));
 
         $tiltsChanged = $tiltsChanged
-            || json_encode(array_values($template->ruled_spans ?? [])) !== json_encode(array_values($validated['ruled_spans'] ?? []));
+            || json_encode(array_values($template->ruled_spans ?? [])) !== json_encode(array_values($validated['ruled_spans'] ?? []))
+            || json_encode($this->bendsSignature($template->ruled_bends)) !== json_encode($this->bendsSignature($validated['ruled_bends'] ?? null));
 
         return $tiltsChanged || $saved !== $this->layoutSignature(
             $validated['grouping_mode'],

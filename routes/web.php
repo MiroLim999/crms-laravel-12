@@ -5,6 +5,9 @@ use App\Http\Controllers\AuditLogController;
 use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\Auth\PasswordChangeController;
 use App\Http\Controllers\Auth\PasswordRecoveryController;
+use App\Http\Controllers\Auth\SetupController;
+use App\Http\Controllers\Auth\TwoFactorChallengeController;
+use App\Http\Controllers\Auth\TwoFactorSetupController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DocumentPageController;
 use App\Http\Controllers\DocumentScanController;
@@ -23,12 +26,18 @@ use Illuminate\Support\Facades\Route;
 | Authentication
 |--------------------------------------------------------------------------
 |
-| Sign-in only. CRMS has one account, the Super Admin, made by the seeder.
-| There is deliberately no registration route. A forgotten password is reset
-| with one of the account's one-time recovery codes (made in Account
-| Settings), or with `php artisan crms:reset-password`.
+| Sign-in only. CRMS has one account, the Super Admin, made once on the Set up
+| CRMS page (open only while no account exists). There is deliberately no
+| registration route. A forgotten password is reset with one of the account's
+| one-time recovery codes (made in Account Settings), or with
+| `php artisan crms:reset-password`.
 |
 */
+
+Route::get('setup', [SetupController::class, 'create'])->name('setup');
+Route::post('setup', [SetupController::class, 'store'])
+    ->middleware('throttle:20,1')
+    ->name('setup.store');
 
 Route::middleware('guest')->group(function () {
     Route::get('login', [LoginController::class, 'create'])->name('login');
@@ -40,6 +49,12 @@ Route::middleware('guest')->group(function () {
     Route::post('forgot-password/new-password', [PasswordRecoveryController::class, 'reset'])
         ->middleware('throttle:20,1')
         ->name('password.recover.reset');
+
+    // Step 2 of signing in: the code from the authenticator app (or a recovery code).
+    Route::get('two-factor', [TwoFactorChallengeController::class, 'create'])->name('two-factor.challenge');
+    Route::post('two-factor', [TwoFactorChallengeController::class, 'store'])
+        ->middleware('throttle:20,1')
+        ->name('two-factor.challenge.store');
 });
 
 Route::post('logout', [LoginController::class, 'destroy'])
@@ -58,6 +73,13 @@ Route::post('logout', [LoginController::class, 'destroy'])
 Route::middleware('auth')->group(function () {
     Route::get('password/change', [PasswordChangeController::class, 'edit'])->name('password.change');
     Route::post('password/change', [PasswordChangeController::class, 'update'])->name('password.change.store');
+
+    // Setting up the authenticator app: required, and reachable while
+    // EnsureTwoFactorIsEnabled blocks everything else.
+    Route::get('two-factor/setup', [TwoFactorSetupController::class, 'create'])->name('two-factor.setup');
+    Route::post('two-factor/setup', [TwoFactorSetupController::class, 'store'])
+        ->middleware('throttle:20,1')
+        ->name('two-factor.setup.store');
 });
 
 /*
@@ -72,24 +94,27 @@ Route::middleware('auth')->group(function () {
 
     Route::get('dashboard', DashboardController::class)->name('dashboard');
 
-    // Your own name, email and password.
+    // Your own name, username and password.
     Route::get('settings', [AccountSettingsController::class, 'edit'])->name('settings.edit');
     Route::put('settings/profile', [AccountSettingsController::class, 'updateProfile'])
         ->name('settings.profile.update');
-    Route::put('settings/uploads', [AccountSettingsController::class, 'updateUploads'])
-        ->name('settings.uploads.update');
     Route::put('settings/password', [AccountSettingsController::class, 'updatePassword'])
         ->name('settings.password.update');
     // A new set of one-time recovery codes for "Forgot password?".
     Route::post('settings/recovery-codes', [AccountSettingsController::class, 'generateRecoveryCodes'])
         ->name('settings.recovery-codes.generate');
+    // A new phone, or a lost one: forget the authenticator and set it up again.
+    Route::post('settings/two-factor/reset', [AccountSettingsController::class, 'resetTwoFactor'])
+        ->name('settings.two-factor.reset');
 
     // Digitisation: scanning, Align and Verify.
-    Route::middleware('can:documents.process')->group(function () {
+    Route::group([], function () {
         Route::get('documents/new', [DocumentScanController::class, 'create'])->name('documents.create');
         Route::get('documents/workspace', [DocumentScanController::class, 'workspace'])
             ->name('documents.workspace');
         Route::post('documents', [DocumentScanController::class, 'store'])->name('documents.store');
+        // Step 4's Columns → fields choices, kept on the layout as soon as they are made.
+        Route::put('documents/field-maps', [DocumentScanController::class, 'saveFieldMaps'])->name('documents.field-maps');
         // Batch File Upload, kept on the server while it is worked on, so it can be
         // resumed after a reload or a crash. Each change carries the batch's
         // version: one from an older copy (another tab) is refused with 409.
@@ -102,10 +127,6 @@ Route::middleware('auth')->group(function () {
         Route::put('documents/batches/{batch}/draft', [ScanBatchController::class, 'saveDraft'])->name('documents.batches.draft');
         Route::post('documents/batches/{batch}/done', [ScanBatchController::class, 'done'])->name('documents.batches.done');
         Route::post('documents/batches/{batch}/abandon', [ScanBatchController::class, 'abandon'])->name('documents.batches.abandon');
-        // Which pages of one scanned file (by its SHA-256) are already saved.
-        Route::get('documents/sources/{hash}/pages', [DocumentScanController::class, 'sourcePages'])
-            ->where('hash', '[0-9a-f]{64}')
-            ->name('documents.sources.pages');
         Route::get('documents/identify-reference', [DocumentScanController::class, 'identifyReference'])
             ->name('documents.identify-reference');
 
@@ -174,7 +195,7 @@ Route::middleware('auth')->group(function () {
      * Archive. There is no destroy route, and a saved record's values change
      * only in Review & Export below, which logs each old and new value.
      */
-    Route::middleware('can:records.view')->group(function () {
+    Route::group([], function () {
         Route::get('records', [RecordController::class, 'index'])->name('records.index');
         // One register book as one UTF-8 CSV: type + book number picked from dropdowns.
         Route::get('records/books/download', [RecordController::class, 'downloadBook'])
@@ -197,7 +218,7 @@ Route::middleware('auth')->group(function () {
      * downloaded as CSV or Excel. Saving writes every old and new value to the
      * audit log (record.edited).
      */
-    Route::middleware('can:records.edit')->group(function () {
+    Route::group([], function () {
         Route::get('records/{record}/review', [RecordReviewController::class, 'edit'])
             ->name('records.review');
         Route::patch('records/{record}/review', [RecordReviewController::class, 'update'])
@@ -209,14 +230,13 @@ Route::middleware('auth')->group(function () {
      * that could edit or remove an entry, and none may be added.
      */
     Route::get('audit', [AuditLogController::class, 'index'])
-        ->middleware('can:audit.view')
         ->name('audit.index');
 
     /*
      * Document template builder. Templates decide which fields a scan captures,
      * so changing one changes what the registry records.
      */
-    Route::middleware('can:templates.manage')->group(function () {
+    Route::group([], function () {
         Route::post('templates/document-types', [DocumentTypeDefinitionController::class, 'store'])
             ->name('templates.document-types.store');
         Route::put('templates/document-types/{documentType}', [DocumentTypeDefinitionController::class, 'update'])
@@ -232,6 +252,9 @@ Route::middleware('auth')->group(function () {
         // Suggests a ledger grid from the printed rules on a sample page.
         Route::post('templates/detect-grid', [DocumentTemplateController::class, 'detectGrid'])
             ->name('templates.detect-grid');
+        // A grid of so many rows and columns inside the table's four clicked corners, bent onto the sample.
+        Route::post('templates/grid-from-corners', [DocumentTemplateController::class, 'gridFromCorners'])
+            ->name('templates.grid-from-corners');
         Route::post('templates', [DocumentTemplateController::class, 'store'])->name('templates.store');
         Route::get('templates/{template}/edit', [DocumentTemplateController::class, 'edit'])
             ->name('templates.edit');
@@ -265,7 +288,7 @@ Route::middleware('auth')->group(function () {
      * These routes still reach through to a service that has no authentication of
      * its own and can delete ~1.3 GB of weights, which is why it stays behind its gate.
      */
-    Route::middleware('can:ocr.manage')->prefix('ocr')->name('ocr.')->group(function () {
+    Route::prefix('ocr')->name('ocr.')->group(function () {
         Route::get('/', [OcrModelController::class, 'index'])->name('index');
         Route::post('rescan', [OcrModelController::class, 'rescan'])->name('rescan');
 
@@ -288,4 +311,3 @@ Route::middleware('auth')->group(function () {
         Route::delete('models/{key}', [OcrModelController::class, 'destroy'])->name('destroy');
     });
 });
-

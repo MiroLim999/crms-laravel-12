@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\User;
+use App\Rules\CurrentPassword;
 use App\Services\AuditLogger;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -10,8 +12,8 @@ use Illuminate\Validation\Rules\Password;
 use Illuminate\View\View;
 
 /**
- * Account settings: the account's own name, email and password, its
- * recovery codes, and how its uploads are checked.
+ * Account settings: the account's own name, username and password, its
+ * recovery codes.
  */
 class AccountSettingsController extends Controller
 {
@@ -23,7 +25,7 @@ class AccountSettingsController extends Controller
     }
 
     /**
-     * Name and email can be changed once: the first save that changes them
+     * Name and username can be changed once: the first save that changes them
      * locks both (`php artisan crms:unlock-details` opens them again).
      */
     public function updateProfile(Request $request): RedirectResponse
@@ -31,16 +33,16 @@ class AccountSettingsController extends Controller
         $user = $request->user();
 
         if ($user->details_locked_at !== null) {
-            return back()->with('error', 'Your name and email were already changed once and can no longer be edited here.');
+            return back()->with('error', 'Your name and username were already changed once and can no longer be edited here.');
         }
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'string', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->getKey())],
-        ]);
+            'username' => [...User::usernameRules(), Rule::unique('users', 'username')->ignore($user->getKey())],
+        ], User::USERNAME_MESSAGES + ['username.unique' => 'Another account already uses this username.']);
 
         $validated['name'] = trim($validated['name']);
-        $validated['email'] = mb_strtolower(trim($validated['email']));
+        $validated['username'] = User::normalizeUsername($validated['username']);
 
         $user->fill($validated);
 
@@ -48,40 +50,18 @@ class AccountSettingsController extends Controller
             return back()->with('info', 'Nothing to save: your details were already like that.');
         }
 
-        $this->audit->saveAndLog('user.updated', $user, 'Name or email changed from account settings.');
+        $this->audit->saveAndLog('user.updated', $user, 'Name or username changed from account settings.');
         // That was the one change allowed: both are locked from now on.
         $user->forceFill(['details_locked_at' => now()])->save();
 
-        return back()->with('success', 'Your details have been saved. Your name and email are now locked.');
-    }
-
-    /** Whether uploaded files are checked for copies of what was saved or queued before. */
-    public function updateUploads(Request $request): RedirectResponse
-    {
-        $user = $request->user();
-        $user->forceFill(['duplicate_file_check' => $request->boolean('duplicate_file_check')]);
-
-        if (! $user->isDirty('duplicate_file_check')) {
-            return back()->with('info', 'Nothing to save: it was already '.($user->duplicate_file_check ? 'on' : 'off').'.');
-        }
-
-        $on = $user->duplicate_file_check;
-        $this->audit->saveAndLog(
-            'user.updated',
-            $user,
-            'Duplicate file check turned '.($on ? 'on' : 'off').' from account settings.',
-        );
-
-        return back()->with('success', 'Duplicate file check is now '.($on ? 'on' : 'off').'.');
+        return back()->with('success', 'Your details have been saved. Your name and username are now locked.');
     }
 
     public function updatePassword(Request $request): RedirectResponse
     {
         $validated = $request->validate([
-            'current_password' => ['required', 'current_password'],
+            'current_password' => ['required', new CurrentPassword],
             'password' => ['required', 'confirmed', Password::min(8)->letters()->numbers()],
-        ], [
-            'current_password.current_password' => 'That is not your current password.',
         ]);
 
         $request->user()->forceFill([
@@ -100,15 +80,36 @@ class AccountSettingsController extends Controller
     }
 
     /**
+     * Forget the authenticator app, for a new phone or a lost one. The account
+     * is sent straight to set one up again: two-factor sign-in stays required.
+     */
+    public function resetTwoFactor(Request $request): RedirectResponse
+    {
+        $request->validate([
+            'two_factor_password' => ['required', new CurrentPassword],
+        ]);
+
+        $request->user()->forgetTwoFactor();
+
+        $this->audit->log(
+            'user.two_factor_reset',
+            $request->user(),
+            description: 'Authenticator app reset from account settings; a new one must be set up.',
+        );
+
+        return redirect()
+            ->route('two-factor.setup')
+            ->with('info', 'Set up the authenticator app on your new phone.');
+    }
+
+    /**
      * Ten new one-time recovery codes for "Forgot password?", replacing the old
      * ones. They are shown once, on the page this redirects to.
      */
     public function generateRecoveryCodes(Request $request): RedirectResponse
     {
         $request->validate([
-            'recovery_password' => ['required', 'current_password'],
-        ], [
-            'recovery_password.current_password' => 'That is not your current password.',
+            'recovery_password' => ['required', new CurrentPassword],
         ]);
 
         $codes = $request->user()->generateRecoveryCodes();

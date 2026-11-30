@@ -26,7 +26,7 @@
 @endpush
 
 @push('scripts')
-    <script>
+    <script @nonce>
         // Endpoints and initial state are rendered here; the page module contains no
         // hardcoded application URLs.
         window.crmsOcr = {

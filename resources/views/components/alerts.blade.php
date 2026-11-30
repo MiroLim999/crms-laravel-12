@@ -22,7 +22,7 @@
 @endforeach
 
 {{-- Validation errors not tied to a specific field. --}}
-@if ($errors->any() && ! $errors->hasAny(['email', 'password', 'current_password']))
+@if ($errors->any() && ! $errors->hasAny(['username', 'password', 'current_password']))
     <div class="alert alert-danger fade show" role="alert" data-auto-dismiss="6000">
         <ul class="mb-0 ps-3">
             @foreach ($errors->all() as $error)
@@ -47,7 +47,7 @@
     @media (prefers-reduced-motion: reduce) { .alert[role="alert"], .alert[role="alert"].alert-leaving { animation: none; } }
 </style>
 
-<script>
+<script @nonce>
     (() => {
         // Slide the message down, then remove it. Used by the timer and the × button alike.
         const leave = (alert) => {

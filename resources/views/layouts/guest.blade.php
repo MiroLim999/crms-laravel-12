@@ -23,14 +23,6 @@ not depend on page-auth.scss (no longer loaded here).
     <link rel="icon" type="image/png" sizes="32x32" href="{{ asset('assets/img/favicon-32.png') }}">
     <link rel="apple-touch-icon" sizes="180x180" href="{{ asset('assets/img/apple-touch-icon.png') }}">
 
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link
-        href="https://fonts.googleapis.com/css2?family=Public+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,300;1,400;1,500;1,600;1,700&display=swap"
-        rel="stylesheet">
-    <link
-        href="https://fonts.googleapis.com/css?family=Rubik:300,400,500,600,700%7CIBM+Plex+Sans:300,400,500,600,700&display=swap"
-        rel="stylesheet">
 
     @vite([
         'resources/fonts/iconify/iconify.css',
@@ -169,6 +161,28 @@ not depend on page-auth.scss (no longer loaded here).
             flex-direction: column;
             justify-content: center;
             padding: 3rem 3.25rem;
+            /* The panel is always white, so its text needs its own dark colour: in
+               dark mode the page's text colour is a light grey, and without this the
+               subheading, instructions and hints inherit it and nearly vanish. */
+            color: #3b4a66;
+        }
+
+        .auth-form h4 {
+            color: #14274e;
+        }
+
+        .auth-form > p,
+        .auth-form .form-text,
+        .auth-form summary {
+            color: #5b6680;
+        }
+
+        .auth-form strong {
+            color: #14274e;
+        }
+
+        .auth-form summary {
+            cursor: pointer;
         }
 
         .auth-form .auth-kicker {

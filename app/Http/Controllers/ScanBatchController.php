@@ -8,6 +8,7 @@ use App\Models\DocumentTypeDefinition;
 use App\Models\ScanBatch;
 use App\Models\ScanBatchDraft;
 use App\Models\ScanBatchPage;
+use App\Services\AuditLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -233,7 +234,7 @@ class ScanBatchController extends Controller
      * Discard: the batch is given up. Its pages are let go by the next prune.
      * From any tab, since it ends the batch for all of them.
      */
-    public function abandon(Request $request, ScanBatch $batch): JsonResponse
+    public function abandon(Request $request, ScanBatch $batch, AuditLogger $audit): JsonResponse
     {
         $this->authorizeBatch($request, $batch);
 
@@ -242,6 +243,8 @@ class ScanBatchController extends Controller
                 'status' => ScanBatch::STATUS_ABANDONED,
                 'version' => $batch->version + 1,
             ])->save();
+
+            $audit->log('scan.discarded', $batch, description: 'Scan batch discarded before all its records were saved.');
         }
 
         return response()->json(['version' => $batch->version, 'status' => $batch->status]);
@@ -258,7 +261,7 @@ class ScanBatchController extends Controller
         $batches = ScanBatch::query()
             ->where('user_id', $userId)
             ->where('status', ScanBatch::STATUS_OPEN)
-            ->with('pages:id,scan_batch_id,record_key,status,flags')
+            ->with(['pages:id,scan_batch_id,record_key,status,flags', 'drafts:id,scan_batch_id,record_key,draft'])
             ->latest('updated_at')
             ->get();
         $labels = DocumentTypeDefinition::query()
@@ -279,12 +282,35 @@ class ScanBatchController extends Controller
                     'pages' => $batch->pages->count(),
                     // Pages sent back by Re-align and not queued again yet.
                     'realigning' => $batch->pages->filter(fn ($page) => $page->status === 'pending' && ! empty($page->flags['realign']))->count(),
+                    'leftOn' => self::leftOn($batch),
                     'updatedAt' => $batch->updated_at?->toIso8601String(),
                     'workspaceUrl' => route('documents.workspace', ['type' => $batch->doc_type]),
                 ];
             })
             ->values()
             ->all();
+    }
+
+    /**
+     * The step the batch was left on (the page open then, which Resume opens
+     * again): Align or Check & Save. Null when not known.
+     */
+    private static function leftOn(ScanBatch $batch): ?string
+    {
+        $page = $batch->pages->first(fn ($page) => ! empty($page->flags['lastOpen'])
+            && ! in_array($page->status, ['imported', 'rejected'], true));
+        if ($page === null) {
+            return null;
+        }
+        if (in_array($page->status, ['pending', 'saved', 'failed'], true)) {
+            return 'Align';
+        }
+        if ($page->status !== 'ready') {
+            return null;
+        }
+        // A read record opens in Check & Save (Verify and Review & Export were one
+        // step made of two; an older draft's 'step' no longer changes where it opens).
+        return 'Check & Save';
     }
 
     /**

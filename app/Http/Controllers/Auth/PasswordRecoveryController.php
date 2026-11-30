@@ -17,14 +17,15 @@ use Illuminate\View\View;
  * "Forgot password?": a new password set with one of the account's one-time
  * recovery codes (made in Account Settings), in two steps:
  *
- *  1. email + code: checked, not yet used up;
+ *  1. username + code: checked, not yet used up;
  *  2. the new password: saved, and the code crossed off.
  *
  * Between the two, the session holds the account and the code's stored form
  * (never the code itself) for a few minutes.
  *
- * A 6-digit code is short, so attempts are limited per email (wherever they
- * come from): a few tries an hour, then a wait.
+ * Attempts are limited per username (wherever they come from): a few tries an
+ * hour, then a wait. That matters for old 6-digit codes; the 10-character ones
+ * cannot be guessed in any useful time.
  */
 class PasswordRecoveryController extends Controller
 {
@@ -50,28 +51,29 @@ class PasswordRecoveryController extends Controller
         $pending = $this->pending($request);
 
         return view('auth.forgot-password', [
-            'verifiedEmail' => $pending ? $pending['user']->email : null,
+            'verifiedUsername' => $pending ? $pending['user']->username : null,
         ]);
     }
 
-    /** Step 1: the email and the code. */
+    /** Step 1: the username and the code. */
     public function store(Request $request): RedirectResponse
     {
-        // Keep only the digits: a code may be typed or pasted as "123 456",
-        // "123-456" or with a copied narrow space between the halves.
-        $request->merge(['code' => preg_replace('/\D+/u', '', (string) $request->input('code', ''))]);
+        // As stored: "abcde-12345", "ABCDE 12345" and an old "123 456" are all read.
+        $request->merge(['code' => User::normalizeRecoveryCode((string) $request->input('code', ''))]);
 
         $validated = $request->validate([
-            'email' => ['required', 'string', 'email', 'max:255'],
-            'code' => ['required', 'string', 'regex:/^\d{6}$/'],
+            'username' => ['required', 'string', 'max:255'],
+            'code' => ['required', 'string', 'max:32', function (string $attribute, string $value, \Closure $fail): void {
+                if (! User::looksLikeRecoveryCode($value)) {
+                    $fail('A recovery code is 10 letters and digits, like ABCDE-12345.');
+                }
+            }],
         ], [
-            'email.required' => 'Enter the email you sign in with.',
-            'email.email' => 'Enter a valid email address.',
-            'code.required' => 'Enter one of your 6-digit recovery codes.',
-            'code.regex' => 'A recovery code is 6 digits.',
+            'username.required' => 'Enter the username you sign in with.',
+            'code.required' => 'Enter one of your recovery codes.',
         ]);
 
-        $key = 'password-recovery|'.Str::transliterate(Str::lower(trim($validated['email'])));
+        $key = 'password-recovery|'.Str::transliterate(User::normalizeUsername($validated['username']));
         if (RateLimiter::tooManyAttempts($key, self::MAX_ATTEMPTS)) {
             $minutes = (int) ceil(RateLimiter::availableIn($key) / 60);
             throw ValidationException::withMessages([
@@ -79,16 +81,16 @@ class PasswordRecoveryController extends Controller
             ]);
         }
 
-        $user = User::where('email', mb_strtolower(trim($validated['email'])))->first();
+        $user = User::where('username', User::normalizeUsername($validated['username']))->first();
         $hash = $user?->matchRecoveryCode($validated['code']);
         if ($hash === null) {
             RateLimiter::hit($key, self::DECAY_SECONDS);
             if ($user !== null) {
                 $this->audit->log('user.recovery_failed', $user, description: 'A wrong recovery code was entered on the sign-in page.', actor: $user);
             }
-            // The same answer whether the email or the code is wrong.
+            // The same answer whether the username or the code is wrong.
             throw ValidationException::withMessages([
-                'code' => 'That email and recovery code do not match.',
+                'code' => 'That username and recovery code do not match.',
             ])->redirectTo(route('password.recover'));
         }
 
@@ -110,7 +112,7 @@ class PasswordRecoveryController extends Controller
         if ($pending === null) {
             return redirect()
                 ->route('password.recover')
-                ->with('warning', 'That took too long. Enter your email and recovery code again.');
+                ->with('warning', 'That took too long. Enter your username and recovery code again.');
         }
 
         $validated = $request->validate([
@@ -134,6 +136,9 @@ class PasswordRecoveryController extends Controller
             'password' => $validated['password'],
             'must_change_password' => false,
             'password_changed_at' => now(),
+            // The recovery code replaced the password, not the phone: the next
+            // sign-in needs the authenticator app's code (TwoFactorChallengeController).
+            'password_recovered_at' => now(),
         ])->save();
 
         $left = $user->recoveryCodesLeft();

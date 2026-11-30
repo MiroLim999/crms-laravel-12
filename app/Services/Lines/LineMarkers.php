@@ -132,21 +132,93 @@ class LineMarkers
     }
 
     /**
-     * Snap to table: the markers fitted to the page's printed table, plus every
-     * printed rule found (for magnetic edges). No handwriting is detected, so
-     * it takes well under a second.
+     * Snap to table: the markers bent onto the page's table (about two seconds, no
+     * handwriting is detected), plus printed lines for magnetic edges. With
+     * $linesOnly only the page's printed lines are found, nothing is fitted.
      *
      * @param  array<string, mixed>  $geometry
      * @return array{fit: array<string, mixed>, geometry: array<string, mixed>, lines: array{vertical: list<float>, horizontal: list<float>}, size: list<int>}
      */
-    public function snap(string $imagePath, array $geometry): array
+    public function snap(string $imagePath, array $geometry, bool $linesOnly = false): array
     {
         $geometryPath = tempnam(sys_get_temp_dir(), 'crms-snap-');
         File::put($geometryPath, json_encode($geometry, JSON_THROW_ON_ERROR));
         try {
-            return $this->run(['snap', '--page', $imagePath, '--geometry', $geometryPath]);
+            return $this->run(['snap', '--page', $imagePath, '--geometry', $geometryPath, ...($linesOnly ? ['--lines-only'] : [])]);
         } finally {
             File::delete($geometryPath);
+        }
+    }
+
+    /**
+     * Align step, "4 corners": Snap to table from the table's four corners
+     * clicked on the page (page fractions), for a page Snap cannot find the
+     * table on. The markers' own columns and fields are kept and bent onto the
+     * page from there; $rows, when another number than the markers have,
+     * spreads that many rows evenly between the first and last row line.
+     * Markers with no columns (all deleted) get a new grid of $rows by
+     * $columns inside the corners instead. $edgePoints: extra dots clicked on
+     * the outline where the page curls; the grid starts bent through them.
+     *
+     * @param  array<string, mixed>  $geometry
+     * @param  list<array{0: float, 1: float}>  $corners
+     * @param  list<array{0: float, 1: float}>  $edgePoints
+     * @return array{fit: array<string, mixed>, geometry: array<string, mixed>, lines: array{vertical: list<float>, horizontal: list<float>}, size: list<int>}
+     */
+    public function snapFromCorners(string $imagePath, array $geometry, array $corners, ?int $rows = null, ?int $columns = null, array $edgePoints = []): array
+    {
+        $geometryPath = tempnam(sys_get_temp_dir(), 'crms-snap-');
+        $cornersPath = tempnam(sys_get_temp_dir(), 'crms-corners-');
+        File::put($geometryPath, json_encode($geometry, JSON_THROW_ON_ERROR));
+        File::put($cornersPath, json_encode($corners, JSON_THROW_ON_ERROR));
+        $edgePath = null;
+        if ($edgePoints !== []) {
+            $edgePath = tempnam(sys_get_temp_dir(), 'crms-edge-points-');
+            File::put($edgePath, json_encode($edgePoints, JSON_THROW_ON_ERROR));
+        }
+        try {
+            return $this->run(['snap', '--page', $imagePath, '--geometry', $geometryPath, '--corners', $cornersPath,
+                ...($rows !== null ? ['--rows', (string) $rows] : []),
+                ...($columns !== null ? ['--columns', (string) $columns] : []),
+                ...($edgePath !== null ? ['--edge-points', $edgePath] : [])]);
+        } finally {
+            File::delete($geometryPath);
+            File::delete($cornersPath);
+            if ($edgePath !== null) {
+                File::delete($edgePath);
+            }
+        }
+    }
+
+    /**
+     * A grid of $rows rows and $columns columns inside four corners clicked on a
+     * template sample (page fractions), bent onto its printed rules.
+     *
+     * With $layout (the layout's own columns, [left, right] shares of its
+     * table's width) those columns are kept and bent onto the page instead.
+     *
+     * @param  list<array{0: float, 1: float}>  $corners
+     * @param  list<array{0: float, 1: float}>|null  $layout
+     * @return array{columns: list<array<string, mixed>>, ruled_ys: list<float>, tilts: list<float>, bends: list<mixed>, estimated: list<int>}
+     */
+    public function corners(string $imagePath, array $corners, int $rows, int $columns, ?array $layout = null): array
+    {
+        $cornersPath = tempnam(sys_get_temp_dir(), 'crms-corners-');
+        File::put($cornersPath, json_encode($corners, JSON_THROW_ON_ERROR));
+        $layoutPath = null;
+        if ($layout !== null) {
+            $layoutPath = tempnam(sys_get_temp_dir(), 'crms-corners-layout-');
+            File::put($layoutPath, json_encode($layout, JSON_THROW_ON_ERROR));
+        }
+        try {
+            return $this->run(['corners', '--page', $imagePath, '--corners', $cornersPath,
+                '--rows', (string) $rows, '--columns', (string) $columns,
+                ...($layoutPath !== null ? ['--layout', $layoutPath] : [])]);
+        } finally {
+            File::delete($cornersPath);
+            if ($layoutPath !== null) {
+                File::delete($layoutPath);
+            }
         }
     }
 

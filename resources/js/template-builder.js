@@ -6,12 +6,15 @@ import {
     normaliseAngle,
 } from './field-marker';
 import {
+    addColumnWhereRoom,
     clampRowAngle,
     clampRuledY,
+    shiftRuledYs,
     columnBand,
     columnsAtPageTilt,
     distributeRuledYs,
     fieldsOverLedger,
+    fitBends,
     fitColumnsToPrinted,
     fitTilts,
     followFirstAndLastLine,
@@ -42,6 +45,8 @@ import {
 import { LayoutHistory } from './template-history';
 import { guessedRowCount, namesOnBothPages, publishProblems, rowMismatch } from './layout-publish-checks';
 import { setDisclosureExpanded } from './disclosure-motion';
+import { confirmDialog } from './dialog';
+import { fieldLabelOf, fieldsFilledBy, matchField, matchPair } from './review-table';
 
 const configNode = document.getElementById('templateBuilderConfig');
 
@@ -52,6 +57,27 @@ if (!(configNode instanceof HTMLScriptElement)) {
 const config = JSON.parse(configNode.textContent || '{}');
 const maxFields = Number(config.maxFields) || 450;
 const maxFieldNameLength = Number(config.maxFieldNameLength) || 500;
+// The book's register fields (see "needed columns"): Book No. and Page No. come from
+// step 1, and manual fields are picked in Review & Export, so neither is a column.
+const registry = config.registry && Array.isArray(config.registry.fields) ? config.registry : null;
+// Two-line entries (the marriage book): the wife is written under the husband in the
+// same column, so a pair is one needed column, listed by its first field.
+const registryPairs = Array.isArray(registry?.pairs) ? registry.pairs : [];
+const secondOfPair = new Set(registryPairs.map(([, second]) => second));
+// In the order the columns run across the printed page (registry.pageOrder), the rest after.
+const pageOrder = Array.isArray(registry?.pageOrder) ? registry.pageOrder : [];
+const pagePlace = (key) => (pageOrder.includes(key) ? pageOrder.indexOf(key) : pageOrder.length);
+const neededFields = registry
+    ? registry.fields
+        .filter((field) => !field.manual && !['book_no', 'page_no'].includes(field.key) && !secondOfPair.has(field.key))
+        .map((field, index) => ({ field, index }))
+        .sort((a, b) => pagePlace(a.field.key) - pagePlace(b.field.key) || a.index - b.index)
+        .map(({ field }) => field)
+    : [];
+// The field list's "Other…": a column named as the admin types it, filling no register field.
+const OTHER_FIELD = '__other';
+/** A name the builder made up ("Column 7", "Field 2"), not one the admin gave. */
+const placeholderName = (name) => /^(column|field)\s*\d+$/i.test(String(name ?? '').trim());
 
 function element(id, Type = HTMLElement) {
     const node = document.getElementById(id);
@@ -201,6 +227,17 @@ let rowTilts = fitTilts(config.initialRuledTilts, ruledYs.length);
 // Row lines stretched shorter or longer than the table: {l, r} or null, one per line.
 const baselineRowSpans = fitSpans(config.baselineRuledSpans, baselineRuledYs.length);
 let rowSpans = fitSpans(config.initialRuledSpans, ruledYs.length);
+// Each row line's column bends, as the Align step has them (fitBends): per line, each
+// column's [left end, right end] moved up or down, or null. Saved with the layout
+// (ruled_bends), and the Align step starts from them. Seen and lined up against only.
+// Kept as sent until the columns are known (see bendCount).
+let rowBends = Array.isArray(config.initialRuledBends) ? config.initialRuledBends : [];
+const baselineRowBendsRaw = Array.isArray(config.baselineRuledBends) ? config.baselineRuledBends : [];
+
+/** The table's columns, left to right, as {l, r} page fractions: where each line's pieces and squares go. */
+function bendColumns(boxes = marker.toJSON()) {
+    return boxes.filter(isColumn).map((column) => ({ l: column.x, r: column.x + column.w })).sort((a, b) => a.l - b.l);
+}
 groupingModeInput.value = initialGroupingMode;
 
 // Markers, person-row mode and row lines, undone together (Ctrl+Z).
@@ -211,6 +248,8 @@ let coveredFieldIndexes = [];
 let tableBand = null;
 let tableColumnCount = 0;
 let selectedRule = null;
+// Every row line selected (Gridlines → All lines): dragged or nudged together.
+let allRulesSelected = false;
 let printedLines = null;
 let estimatedYs = new Set();
 let sampleGrid = null;
@@ -293,15 +332,16 @@ const pageTwoBaseline = {
     ruledYs: savedPageTwo ? normaliseRuledYs(savedPageTwo.ruled_ys) : [],
     rowTilts: savedPageTwo ? fitTilts(savedPageTwo.ruled_tilts, normaliseRuledYs(savedPageTwo.ruled_ys).length) : [],
     rowSpans: savedPageTwo ? fitSpans(savedPageTwo.ruled_spans, normaliseRuledYs(savedPageTwo.ruled_ys).length) : [],
+    rowBends: savedPageTwo && Array.isArray(savedPageTwo.ruled_bends) ? savedPageTwo.ruled_bends : [],
     grouping: savedPageTwo?.grouping_mode === 'custom' ? 'custom' : 'auto',
 };
 const pageBaselines = {
-    1: { boxes: baselineBoxes, ruledYs: baselineRuledYs, rowTilts: baselineRowTilts, rowSpans: baselineRowSpans, grouping: baselineGroupingMode },
+    1: { boxes: baselineBoxes, ruledYs: baselineRuledYs, rowTilts: baselineRowTilts, rowSpans: baselineRowSpans, rowBends: baselineRowBendsRaw, grouping: baselineGroupingMode },
     2: pageTwoBaseline,
 };
 const pageLayouts = {
     1: null,
-    2: { boxes: cloneBoxes(pageTwoBaseline.boxes), ruledYs: [...pageTwoBaseline.ruledYs], rowTilts: [...pageTwoBaseline.rowTilts], rowSpans: [...pageTwoBaseline.rowSpans], grouping: pageTwoBaseline.grouping },
+    2: { boxes: cloneBoxes(pageTwoBaseline.boxes), ruledYs: [...pageTwoBaseline.ruledYs], rowTilts: [...pageTwoBaseline.rowTilts], rowSpans: [...pageTwoBaseline.rowSpans], rowBends: [...pageTwoBaseline.rowBends], grouping: pageTwoBaseline.grouping },
 };
 // A saved page 2 opens as two pages; a picked sample then decides (see setTwoPage).
 let twoPage = savedPageTwo !== null;
@@ -313,6 +353,8 @@ function layoutMatchesBaseline() {
         && JSON.stringify(ruledYs) === JSON.stringify(baseline.ruledYs)
         && JSON.stringify(fitTilts(rowTilts, ruledYs.length)) === JSON.stringify(fitTilts(baseline.rowTilts, baseline.ruledYs.length))
         && JSON.stringify(fitSpans(rowSpans, ruledYs.length)) === JSON.stringify(fitSpans(baseline.rowSpans, baseline.ruledYs.length))
+        && JSON.stringify(fitBends(rowBends, ruledYs.length, bendColumns().length))
+            === JSON.stringify(fitBends(baseline.rowBends, baseline.ruledYs.length, bendColumns(baseline.boxes).length))
         && groupingModeInput.value === baseline.grouping;
 }
 
@@ -329,6 +371,7 @@ function layoutState(boxes = marker.toJSON()) {
         ruledYs: [...ruledYs],
         rowTilts: fitTilts(rowTilts, ruledYs.length),
         rowSpans: fitSpans(rowSpans, ruledYs.length),
+        rowBends: fitBends(rowBends, ruledYs.length, bendColumns(boxes).length),
     };
 }
 
@@ -341,7 +384,9 @@ function handleMarkerChange(boxes) {
         ruledYs = [];
         rowTilts = [];
         rowSpans = [];
+        rowBends = [];
         selectedRule = null;
+        allRulesSelected = false;
         estimatedYs = new Set();
     }
     previousMarkerCount = boxes.length;
@@ -509,12 +554,58 @@ function createFieldRow(index) {
     number.className = 'badge bg-label-primary template-builder-field-number';
     item.appendChild(number);
 
+    // A register's column picks its field from a list (no typing, no typos); "Other…"
+    // gives it a name of its own in the box beside. Fields and other books type a name.
+    const pick = document.createElement('select');
+    pick.className = 'form-select form-select-sm template-builder-field-pick d-none';
+    pick.setAttribute('aria-label', `Column ${index + 1}: register field`);
+    item.appendChild(pick);
+
+    // A column whose field is set: just its name. Double-click to pick another field.
+    const fieldLabel = document.createElement('span');
+    fieldLabel.className = 'template-builder-field-label d-none';
+    fieldLabel.title = 'Double-click to change this column’s field';
+    fieldLabel.addEventListener('dblclick', () => {
+        item.dataset.changing = '1';
+        renderFieldList(marker.toJSON());
+        item.querySelector('.template-builder-field-pick')?.focus();
+    });
+    item.appendChild(fieldLabel);
+    pick.addEventListener('blur', () => {
+        if (item.dataset.changing !== '1') return;
+        delete item.dataset.changing;
+        renderFieldList(marker.toJSON());
+    });
+
     const input = document.createElement('input');
     input.type = 'text';
     input.maxLength = maxFieldNameLength;
     input.className = 'form-control form-control-sm template-builder-field-name';
     input.setAttribute('aria-label', `Field ${index + 1} name`);
     item.appendChild(input);
+
+    pick.addEventListener('focus', () => marker.selectBox(Number(item.dataset.fieldIndex)));
+    // As in the name box: Enter goes on to the next column's field, Shift + Enter back.
+    pick.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter' || event.isComposing) return;
+        event.preventDefault();
+        stepFieldName(Number(item.dataset.fieldIndex), event.shiftKey ? -1 : 1);
+    });
+    pick.addEventListener('change', () => {
+        const currentIndex = Number(item.dataset.fieldIndex);
+        invalidFieldIndexes.delete(currentIndex);
+        clearBuilderError();
+        if (pick.value === OTHER_FIELD) {
+            // A name of its own: typed in the box, which shows now.
+            input.classList.remove('d-none');
+            input.focus();
+            input.select();
+            return;
+        }
+        // A field picked: the column is named as the register names it (then shown as its name).
+        delete item.dataset.changing;
+        marker.renameBox(currentIndex, pick.value ? neededLabel(pick.value) : `Column ${currentIndex + 1}`);
+    });
 
     const tags = document.createElement('span');
     tags.className = 'template-builder-field-tags d-none';
@@ -543,7 +634,7 @@ function createFieldRow(index) {
     });
 
     item.addEventListener('click', (event) => {
-        if (event.target instanceof Element && event.target.closest('button')) return;
+        if (event.target instanceof Element && event.target.closest('button, select')) return;
         if (event.target === input && !event.shiftKey) return;
 
         const currentIndex = Number(item.dataset.fieldIndex);
@@ -615,6 +706,14 @@ function renderFieldList(boxes) {
     const onBoth = new Set(other
         ? namesOnBothPages(boxes, other.boxes).map((name) => name.toLocaleLowerCase())
         : []);
+    // Which register field each column on either page fills: a field is offered once.
+    const assigned = [
+        ...boxes.map((box, index) => ({ box, index, page: activePage })),
+        ...(other?.boxes ?? []).map((box, index) => ({ box, index, page: 3 - activePage })),
+    ]
+        .filter(({ box }) => isColumn(box))
+        .map((entry) => ({ ...entry, key: fieldOfName(entry.box.name) }))
+        .filter((entry) => entry.key !== null);
 
     items.forEach((item, index) => {
         const box = boxes[index];
@@ -626,6 +725,10 @@ function renderFieldList(boxes) {
         const removeButton = item.querySelector('button');
 
         if (number) number.textContent = String(offset + index + 1);
+        const pick = item.querySelector('.template-builder-field-pick');
+        if (pick instanceof HTMLSelectElement && input instanceof HTMLInputElement) {
+            showFieldPick(pick, input, box, assigned.filter((entry) => entry.index !== index || entry.page !== activePage), item);
+        }
         if (input instanceof HTMLInputElement) {
             if (document.activeElement !== input) input.value = box.name;
             input.classList.toggle('is-invalid', invalidFieldIndexes.has(index));
@@ -661,7 +764,275 @@ function renderFieldList(boxes) {
     selectAllInput.disabled = boxes.length === 0;
     renderPersonRecord(boxes, other, onBoth);
     renderPersonGroups(boxes);
+    renderNeededColumns(boxes);
     updateSelectionUI(marker.selectedIndexes());
+}
+
+// ------------------------------------------------------------ needed columns
+// The book's register fields (config.registry) that a layout must read: each is
+// ticked once a column on either page fills it, as Review & Export will match it.
+
+/** The register field a column's name stands for (as Review & Export matches it), or null. */
+function fieldOfName(name) {
+    if (neededFields.length === 0 || placeholderName(name)) return null;
+    const key = matchField(name, neededFields) ?? matchPair(name, registryPairs);
+    // A column named for the wife's line alone counts for the pair it is in.
+    return key ?? registryPairs.find(([, second]) => matchField(name, [{ key: second }]))?.[0] ?? null;
+}
+
+/**
+ * A needed field as people read it and as its column is named. The first of a
+ * pair stands for both lines: "husband name" is "husband and wife name", which
+ * Review & Export reads as the husband's line and the wife's under it.
+ */
+function neededLabel(key) {
+    const label = fieldLabelOf(key);
+    if (!registryPairs.some(([first]) => first === key)) return label;
+    return label.replace(/^husband\b/, 'husband and wife');
+}
+
+/**
+ * A column's field dropdown (register books only): the register's fields, each
+ * offered once across both pages (one taken by another column is left out), and
+ * "Other…" for a name of the admin's own, typed in the box that then shows. Not
+ * rebuilt while it is open. A plain field, or a book with no register, types its name.
+ */
+function showFieldPick(pick, input, box, others, item) {
+    const label = item.querySelector('.template-builder-field-label');
+    const usesPick = neededFields.length > 0 && isColumn(box);
+    const key = usesPick ? fieldOfName(box.name) : null;
+    // Its field set (and not being changed): only its name, no dropdown.
+    const settled = key !== null && item.dataset.changing !== '1' && document.activeElement !== pick;
+    label?.classList.toggle('d-none', !settled);
+    if (label && settled) label.textContent = neededLabel(key);
+    pick.classList.toggle('d-none', !usesPick || settled);
+    if (!usesPick) {
+        input.classList.remove('d-none');
+        return;
+    }
+    if (settled) {
+        input.classList.add('d-none');
+        return;
+    }
+
+    const custom = key === null && !placeholderName(box.name) && box.name.trim() !== '';
+    const takenBy = new Map(others.map((entry) => [entry.key, entry]));
+    if (document.activeElement !== pick) {
+        const option = (value, text, disabled = false) => {
+            const node = document.createElement('option');
+            node.value = value;
+            node.textContent = text;
+            node.disabled = disabled;
+            return node;
+        };
+        pick.replaceChildren(
+            option('', 'Choose a field…'),
+            // A field another column already holds is left out, so only free ones are listed.
+            ...neededFields
+                .filter((field) => !takenBy.has(field.key))
+                .map((field) => option(field.key, neededLabel(field.key))),
+            option(OTHER_FIELD, 'Other…'),
+        );
+        pick.value = key ?? (custom ? OTHER_FIELD : '');
+    }
+    pick.classList.toggle('is-unassigned', key === null && !custom);
+    pick.title = key ? `Fills the register's ${neededLabel(key)}` : (custom ? 'A column of its own: fills no register field' : 'Pick the register field this column holds');
+    // The name box only for a name of its own.
+    input.classList.toggle('d-none', !(custom || pick.value === OTHER_FIELD));
+}
+
+/** The needed fields no column on either page fills yet, in the register's order. */
+function missingNeededFields(boxes = marker.toJSON()) {
+    const names = [...boxes, ...(otherPageLayout()?.boxes ?? [])].map((box) => box.name);
+    const filled = fieldsFilledBy(names, registry?.fields ?? [], registry?.pairs ?? []);
+    return neededFields.filter((field) => !filled.has(field.key));
+}
+
+/**
+ * "Not assigned yet": only the register fields no column fills (the columns
+ * themselves show what they fill, in their dropdowns). Gone once all are there.
+ */
+function renderNeededColumns(boxes = marker.toJSON()) {
+    const panel = element('neededColumns');
+    const missing = neededFields.length > 0 ? missingNeededFields(boxes) : [];
+    panel.classList.toggle('d-none', missing.length === 0);
+    if (missing.length === 0) return;
+
+    element('neededColumnsCount').textContent = `${missing.length} of ${neededFields.length}`;
+    element('neededColumnsList').replaceChildren(...missing.map((field) => {
+        const item = document.createElement('li');
+        item.className = 'template-needed-columns__item';
+        const label = neededLabel(field.key);
+        const add = document.createElement('button');
+        add.type = 'button';
+        add.className = 'template-needed-columns__add';
+        add.title = `Name the selected unnamed column "${label}", or add it beside the others on page ${activePage}`;
+        const icon = document.createElement('i');
+        icon.className = 'icon-base bx bx-plus icon-sm';
+        icon.setAttribute('aria-hidden', 'true');
+        add.append(icon, label);
+        add.addEventListener('click', () => nameOrAddNeededColumn(field));
+        item.append(add);
+        return item;
+    }));
+}
+
+/**
+ * A needed field's "+": a page whose columns are already on its printed lines (after
+ * Detect) gets no new column on top of them. The column selected on the page takes
+ * the field's name; else the leftmost column still named "Column N". Only a page
+ * with no such column gets one more (where there is room, never on another).
+ */
+function nameOrAddNeededColumn(field) {
+    const label = neededLabel(field.key);
+    const boxes = marker.toJSON();
+    // A selected column is renamed only while it has no field yet: one already named
+    // ("name") keeps it, and the new field is added beside it instead.
+    const selected = marker.selectedIndexes()
+        .filter((index) => isColumn(boxes[index]) && fieldOfName(boxes[index].name) === null);
+    const unnamed = boxes
+        .map((box, index) => ({ box, index }))
+        .filter(({ box }) => isColumn(box) && placeholderName(box.name))
+        .sort((a, b) => a.box.x - b.box.x);
+    const target = selected.length === 1 ? selected[0] : (unnamed[0]?.index ?? null);
+
+    if (target !== null) {
+        if (boxes.some((box, index) => index !== target && box.name.trim().toLocaleLowerCase() === label.toLocaleLowerCase())) {
+            showBuilderError(`A field named “${label}” already exists on this page.`);
+            return;
+        }
+        clearBuilderError();
+        marker.renameBox(target, label);
+        // On to the next unnamed column, so the next "+" names it (or click another column first).
+        const next = marker.toJSON()
+            .map((box, index) => ({ box, index }))
+            .filter(({ box }) => isColumn(box) && placeholderName(box.name))
+            .sort((a, b) => a.box.x - b.box.x)[0];
+        if (next) marker.selectIndexes([next.index]);
+        else marker.clearSelection();
+        return;
+    }
+
+    if (ruledYs.length >= 2 && ledgerColumns(boxes).length > 0) addNeededColumns([field]);
+    else addFirstNeededColumn(field);
+    // Not left selected: the next "+" adds the next column beside it, not renames this one.
+    marker.clearSelection();
+}
+
+/**
+ * The page's first column (no table yet): at the left, as wide as one of the book's
+ * needed columns would be with all of them side by side, across the row lines (a page
+ * with none gets a starting table of ten rows). Each next "+" then goes to its right
+ * (addNeededColumns), and nothing already placed is moved.
+ */
+function addFirstNeededColumn(field) {
+    const boxes = marker.toJSON();
+    if (boxes.length >= maxFields) {
+        showBuilderError(`A layout can contain at most ${maxFields} fields.`);
+        return;
+    }
+    const haveRows = ruledYs.length >= 2;
+    const rows = haveRows ? ruledYs : distributeRuledYs([0.22, 0.9], 10);
+    const top = rows[0];
+    const bottom = rows[rows.length - 1];
+    const width = Math.max(0.04, 0.94 / Math.max(1, neededFields.length));
+
+    clearBuilderError();
+    selectedRule = null;
+    allRulesSelected = false;
+    replaceBoxes([...boxes, {
+        name: neededLabel(field.key),
+        x: 0.03,
+        y: top,
+        w: width,
+        h: bottom - top,
+        kind: 'column',
+        columnIndex: 0,
+        personGroup: null,
+        personFieldOrder: null,
+    }]);
+    if (!haveRows) applyGrid(rows, marker.toJSON(), rows.map(() => 0), rows.map(() => null));
+}
+
+/** Add `fields` as columns (or fields, on a page without a table) to the page being edited. */
+function addNeededColumns(fields) {
+    const pending = newFieldInput.value;
+    for (const field of fields) {
+        newFieldInput.value = neededLabel(field.key);
+        // Stops at the first that cannot be added (too many fields, a name taken): it says why.
+        if (!addPendingField()) break;
+    }
+    newFieldInput.value = pending;
+}
+
+/**
+ * Needed columns (`wanted`, else every one still missing) added to the page being
+ * edited, then all of the page's columns arranged side by side in equal widths
+ * across the page: the ones it had keep their order (left to right), the new ones
+ * follow in the register's order. They run across the row lines, or a page with
+ * none gets a starting table of ten rows. Drag them onto the printed columns
+ * after, or Detect. Used by a "+" on a page with no table yet.
+ */
+function addAndArrangeNeededColumns(wanted = null) {
+    arrangeColumns((wanted ?? missingNeededFields()).map((field) => neededLabel(field.key)));
+}
+
+/**
+ * Columns named `names` added to the page being edited (a name already on the page
+ * is left out), then all its columns laid side by side in equal widths across the
+ * page, none on another: those it had keep their order, the new ones follow.
+ */
+function arrangeColumns(names) {
+    const boxes = marker.toJSON();
+    const fields = boxes.filter((box) => !isColumn(box));
+    const existing = ledgerColumns(boxes).sort((a, b) => a.x - b.x);
+    const taken = new Set(boxes.map((box) => box.name.trim().toLocaleLowerCase()));
+    const added = names.filter((name) => !taken.has(name.trim().toLocaleLowerCase()));
+    const count = existing.length + added.length;
+    if (count === 0) return;
+    if (fields.length + count > maxFields) {
+        showBuilderError(`A layout can contain at most ${maxFields} fields.`);
+        return;
+    }
+
+    // The table's band: its row lines, or a starting one with ten even rows.
+    const haveRows = ruledYs.length >= 2;
+    const rows = haveRows ? ruledYs : distributeRuledYs([0.22, 0.9], 10);
+    const top = rows[0];
+    const bottom = rows[rows.length - 1];
+    // Across the page, inside a small margin; equal widths, one after another.
+    const left = 0.03;
+    const width = (0.97 - left) / count;
+    const columns = [
+        ...existing.map((column) => withoutPlace(column)),
+        ...added.map((name) => ({ name, personGroup: null, personFieldOrder: null })),
+    ].map((column, index) => ({
+        ...column,
+        x: left + index * width,
+        y: top,
+        w: width,
+        h: bottom - top,
+        kind: 'column',
+        columnIndex: index,
+    }));
+
+    clearBuilderError();
+    selectedRule = null;
+    allRulesSelected = false;
+    replaceBoxes([...fields, ...columns]);
+    if (!haveRows) {
+        applyGrid(rows, marker.toJSON(), rows.map(() => 0), rows.map(() => null));
+    } else {
+        // The columns moved: the row lines run across them again.
+        renderLedgerGrid();
+        updateLedgerChecks();
+    }
+}
+
+/** A column without its place and turn (it is laid out afresh), its name and settings kept. */
+function withoutPlace(column) {
+    const { x: _x, y: _y, w: _w, h: _h, angle: _angle, columnIndex: _index, ...rest } = column;
+    return rest;
 }
 
 /** The page not being edited of a two-page layout ({ boxes, ruledYs, ... }), or null. */
@@ -683,7 +1054,9 @@ function pageRowCount(layout) {
 function renderPersonRecord(boxes, other, onBoth) {
     element('fieldsCardTitle').textContent = other ? 'Person record' : 'Fields';
     // Add field (in the panel's footer) adds to the page being edited.
-    element('newFieldName', HTMLInputElement).placeholder = other ? `Page ${activePage} field, e.g. Page No.` : 'e.g. Page No.';
+    // A register book picks its columns' fields in the list: this box is for anything else.
+    const example = neededFields.length > 0 ? 'Other name, e.g. Remarks' : 'e.g. Page No.';
+    element('newFieldName', HTMLInputElement).placeholder = other ? `Page ${activePage}: ${example}` : example;
     element('activePageHeading').classList.toggle('d-none', !other);
     element('otherPageSection').classList.toggle('d-none', !other);
     // Page 1 always first, as in the record.
@@ -741,10 +1114,20 @@ function renderPersonRecord(boxes, other, onBoth) {
 
 /** Put the cursor in a field's name box on the page being edited, the name selected, ready to type over. */
 function focusFieldName(index) {
-    const input = element('fieldList').querySelector(`[data-field-index="${index}"] .template-builder-field-name`);
-    if (!(input instanceof HTMLInputElement)) return false;
-    input.focus();
-    input.select();
+    const row = element('fieldList').querySelector(`[data-field-index="${index}"]`);
+    const input = row?.querySelector('.template-builder-field-name');
+    const pick = row?.querySelector('.template-builder-field-pick');
+    // A register column whose name box is hidden: its field list takes the focus, or,
+    // its field already set (shown as its name), the column is selected on the page.
+    if (input instanceof HTMLInputElement && input.classList.contains('d-none') && pick instanceof HTMLSelectElement) {
+        if (pick.classList.contains('d-none')) marker.selectBox(index);
+        else pick.focus();
+    } else if (input instanceof HTMLInputElement) {
+        input.focus();
+        input.select();
+    } else {
+        return false;
+    }
     centerFieldListRow(index, { centerPanel: false });
     return true;
 }
@@ -858,8 +1241,9 @@ function centerFieldListRow(index, { centerPanel = true } = {}) {
 
 function updateSelectionUI(indexes, context = {}) {
     const selected = new Set(indexes);
-    if (indexes.length > 0 && selectedRule !== null) {
+    if (indexes.length > 0 && (selectedRule !== null || allRulesSelected)) {
         selectedRule = null;
+        allRulesSelected = false;
         renderLedgerGrid();
     }
 
@@ -973,7 +1357,9 @@ function undoLayoutChange() {
     ruledYs = normaliseRuledYs(previous.ruledYs);
     rowTilts = fitTilts(previous.rowTilts, ruledYs.length);
     rowSpans = fitSpans(previous.rowSpans, ruledYs.length);
+    rowBends = fitBends(previous.rowBends, ruledYs.length, bendColumns(previous.boxes).length);
     selectedRule = null;
+    allRulesSelected = false;
     marker.setBoxes(cloneBoxes(previous.boxes));
     restoringHistory = false;
     history.sync(layoutState());
@@ -993,6 +1379,7 @@ function pasteRowLine() {
         marker.toJSON(),
         insertTilt(fitTilts(rowTilts, ruledYs.length), inserted.index).map((value, i) => (i === inserted.index ? copiedRowLine.tilt : value)),
         insertSpan(fitSpans(rowSpans, ruledYs.length), inserted.index, copiedRowLine.span),
+        insertSpan(fitBends(rowBends, ruledYs.length, bendColumns().length), inserted.index, copiedRowLine.bend ?? null),
     );
     selectRule(inserted.index);
 }
@@ -1066,6 +1453,30 @@ function pasteCopiedFields() {
     clearBuilderError();
 }
 
+/**
+ * `props` (a name, settings) as one more column among `boxes`: a typical column's
+ * width right of the table when the page has room there, else the right half of
+ * the widest column (addColumnWhereRoom). Never on top of another column. Turned
+ * with the table. Returns { boxes, index } (the new column last), or null when
+ * even half of the widest column would be too thin to read.
+ */
+function withNewColumn(boxes, props) {
+    const columns = ledgerColumns(boxes);
+    const indexes = columns.map((column) => Number(column.columnIndex)).filter(Number.isInteger);
+    const added = addColumnWhereRoom(boxes, {
+        personGroup: null,
+        personFieldOrder: null,
+        ...props,
+        kind: 'column',
+        columnIndex: Math.max(-1, ...indexes) + 1,
+    });
+    if (!added) return null;
+    // Right of the table it is upright; the table's columns may be turned.
+    const tilt = gridTilt(columns);
+    if (tilt && !added.boxes[added.index].angle) added.boxes[added.index] = { ...added.boxes[added.index], angle: tilt };
+    return added;
+}
+
 function addPendingField() {
     const name = newFieldInput.value.trim();
     if (!name) return true;
@@ -1080,6 +1491,23 @@ function addPendingField() {
         showBuilderError(`A field named “${name}” already exists.`);
         newFieldInput.focus();
         return false;
+    }
+
+    // A page with a table: what is added is one more column (marked Col, read line by
+    // line in the rows), never on top of another (see withNewColumn).
+    if (ledgerColumns(boxes).length > 0 && ruledYs.length >= 2) {
+        const added = withNewColumn(boxes, { name });
+        newFieldInput.value = '';
+        clearBuilderError();
+        if (added) {
+            replaceBoxes(added.boxes);
+            marker.selectIndexes([added.index]);
+        } else {
+            // Every column already too thin to split: the page's columns are spaced out again.
+            arrangeColumns([name]);
+            showBuilderError(`There was no room for “${name}”, so the columns were spaced out evenly. Drag them back onto the printed columns, or Detect.`);
+        }
+        return true;
     }
 
     const offset = (boxes.length % 10) * 0.018;
@@ -1100,8 +1528,17 @@ function validateFields() {
     const boxes = marker.toJSON();
     invalidFieldIndexes = new Set();
 
+    // Page 2 of a two-page layout may be left empty: page 1's fields are enough.
+    if (boxes.length === 0 && twoPage && activePage === 2 && (otherPageLayout()?.boxes.length ?? 0) > 0) {
+        clearBuilderError();
+        renderFieldList(boxes);
+        return true;
+    }
+
     if (boxes.length === 0) {
-        showBuilderError('Add at least one field before saving this layout.');
+        showBuilderError(twoPage && activePage === 1
+            ? 'Add at least one field on page 1 before saving this layout.'
+            : 'Add at least one field before saving this layout.');
         renderFieldList(boxes);
         return false;
     }
@@ -1145,7 +1582,7 @@ function validateFields() {
 }
 
 /** A layout's markers and row lines as the server takes them. */
-function layoutPayload(boxes, ruled, grouping, tilts = [], spans = []) {
+function layoutPayload(boxes, ruled, grouping, tilts = [], spans = [], bends = []) {
     const fields = boxes.filter((box) => !isColumn(box)).map((box) => ({
             name: box.name.trim(),
             x: box.x.toFixed(5),
@@ -1173,6 +1610,7 @@ function layoutPayload(boxes, ruled, grouping, tilts = [], spans = []) {
         ruled_ys: columns.length > 0 ? ruled.map((y) => Number(y.toFixed(5))) : [],
         ruled_tilts: columns.length > 0 ? fitTilts(tilts, ruled.length).map((t) => Math.round(t * 10) / 10) : [],
         ruled_spans: columns.length > 0 ? fitSpans(spans, ruled.length).map((span) => (span ? [span.l, span.r] : null)) : [],
+        ruled_bends: columns.length > 0 ? fitBends(bends, ruled.length, columns.length) : [],
         grouping_mode: grouping === 'custom' ? 'custom' : 'auto',
     };
 }
@@ -1185,9 +1623,9 @@ function serialiseFields() {
     if (twoPage) storeActivePage();
     const first = twoPage
         ? pageLayouts[1]
-        : { boxes: marker.toJSON(), ruledYs, rowTilts, rowSpans, grouping: groupingModeInput.value };
+        : { boxes: marker.toJSON(), ruledYs, rowTilts, rowSpans, rowBends, grouping: groupingModeInput.value };
     groupingModeInput.value = first.grouping === 'custom' ? 'custom' : 'auto';
-    const { fields, columns, ruled_ys: ruledList, ruled_tilts: tiltList, ruled_spans: spanList } = layoutPayload(first.boxes, first.ruledYs, first.grouping, first.rowTilts, first.rowSpans);
+    const { fields, columns, ruled_ys: ruledList, ruled_tilts: tiltList, ruled_spans: spanList, ruled_bends: bendList } = layoutPayload(first.boxes, first.ruledYs, first.grouping, first.rowTilts, first.rowSpans, first.rowBends);
 
     // One JSON input each avoids PHP's max_input_vars truncating large layouts.
     [
@@ -1196,11 +1634,14 @@ function serialiseFields() {
         ['ruled_ys_json', ruledList],
         ['ruled_tilts_json', tiltList],
         ['ruled_spans_json', spanList],
-        // Page 2 of a two-page layout; an empty one removes a page 2 saved before.
+        ['ruled_bends_json', bendList],
+        // Page 2 of a two-page layout. Two pages with nothing on page 2 keep an
+        // empty page 2 (`blank`: nothing is read there, page 1's columns are not
+        // used on it); one page removes a page 2 saved before.
         ...(twoPage || savedPageTwo
             ? [['page_two_json', twoPage
-                ? layoutPayload(pageLayouts[2].boxes, pageLayouts[2].ruledYs, pageLayouts[2].grouping, pageLayouts[2].rowTilts, pageLayouts[2].rowSpans)
-                : { fields: [], columns: [], ruled_ys: [], ruled_tilts: [], ruled_spans: [], grouping_mode: 'auto' }]]
+                ? { ...layoutPayload(pageLayouts[2].boxes, pageLayouts[2].ruledYs, pageLayouts[2].grouping, pageLayouts[2].rowTilts, pageLayouts[2].rowSpans, pageLayouts[2].rowBends), blank: pageLayouts[2].boxes.length === 0 }
+                : { fields: [], columns: [], ruled_ys: [], ruled_tilts: [], ruled_spans: [], ruled_bends: [], grouping_mode: 'auto' }]]
             : []),
     ].forEach(([name, value]) => {
         const input = document.createElement('input');
@@ -1269,6 +1710,9 @@ async function openSample(file, { pendingUpload = true } = {}) {
         // sample follows the layout as it was saved.
         if (pendingUpload) {
             await setTwoPage(samplePageCount === 2);
+        } else if (samplePageCount === 2 && !twoPage) {
+            // A stored sample of two pages shows both, even if page 2 was never laid out.
+            await setTwoPage(true);
         } else {
             await updateSpread();
         }
@@ -1441,7 +1885,9 @@ function restoreBaseline() {
     ruledYs = [...baseline.ruledYs];
     rowTilts = fitTilts(baseline.rowTilts, ruledYs.length);
     rowSpans = fitSpans(baseline.rowSpans, ruledYs.length);
+    rowBends = fitBends(baseline.rowBends, ruledYs.length, bendColumns(baseline.boxes).length);
     selectedRule = null;
+    allRulesSelected = false;
     estimatedYs = new Set();
     replaceBoxes(baseline.boxes);
     marker.resetZoom();
@@ -1491,6 +1937,14 @@ document.addEventListener('keydown', (event) => {
         return;
     }
 
+    // Ctrl+A on a row line (or with every line selected already): every row line, as in Align.
+    if (commandPressed && !event.shiftKey && !event.altKey && key === 'a'
+        && (selectedRule !== null || allRulesSelected) && !layoutUndoIsBlocked(event, shortcutOptions)) {
+        event.preventDefault();
+        selectAllRules();
+        return;
+    }
+
     // Also right after a click on a button or checkbox, which keeps the focus
     // (so the browser would highlight the page's text instead). A text box
     // with text in it keeps its own select-all.
@@ -1505,7 +1959,11 @@ document.addEventListener('keydown', (event) => {
 
     if (commandPressed && !event.shiftKey && key === 'c' && selectedRule !== null && marker.selectedIndexes().length === 0) {
         event.preventDefault();
-        copiedRowLine = { tilt: rowTilts[selectedRule] ?? 0, span: fitSpans(rowSpans, ruledYs.length)[selectedRule] };
+        copiedRowLine = {
+            tilt: rowTilts[selectedRule] ?? 0,
+            span: fitSpans(rowSpans, ruledYs.length)[selectedRule],
+            bend: fitBends(rowBends, ruledYs.length, bendColumns().length)[selectedRule],
+        };
         return;
     }
 
@@ -1525,6 +1983,50 @@ document.addEventListener('keydown', (event) => {
         event.preventDefault();
         pasteCopiedFields();
         return;
+    }
+
+    // A square on a row line clicked: the arrow keys move it (Shift: 10 px), Delete
+    // puts it back (an added point goes), Esc lets go of it (the line stays selected).
+    if (!commandPressed && !event.altKey && rowLines.hasPicked) {
+        if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+            event.preventDefault();
+            rowLines.nudgePicked((event.key === 'ArrowUp' ? -1 : 1) * (event.shiftKey ? 10 : 1));
+            return;
+        }
+        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+            // A square that can slide sideways does; one that cannot leaves the key to the page.
+            if (rowLines.nudgePickedSideways((event.key === 'ArrowLeft' ? -1 : 1) * (event.shiftKey ? 10 : 1))) {
+                event.preventDefault();
+                return;
+            }
+        }
+        if (event.key === 'Delete' || event.key === 'Backspace') {
+            event.preventDefault();
+            rowLines.removePicked();
+            return;
+        }
+        if (event.key === 'Escape') {
+            rowLines.clearPicked();
+            return;
+        }
+    }
+
+    // Every row line selected: the arrow keys move them all (Shift: 10 px), Esc lets go.
+    // Delete does nothing (the grid keeps its lines).
+    if (!commandPressed && !event.altKey && allRulesSelected) {
+        if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+            event.preventDefault();
+            nudgeAllRules((event.key === 'ArrowUp' ? -1 : 1) * (event.shiftKey ? 10 : 1));
+            return;
+        }
+        if (event.key === 'Escape') {
+            selectRule(null);
+            return;
+        }
+        if (event.key === 'Delete' || event.key === 'Backspace') {
+            event.preventDefault();
+            return;
+        }
     }
 
     // A selected row line: arrow keys move it (Shift: 10 px), Delete removes it.
@@ -1624,12 +2126,22 @@ form.addEventListener('submit', (event) => {
     }
 
     // Asked once: not again when the save check sends the form on.
-    if (!saveChecked && coveredFieldIndexes.length > 0 && !window.confirm(
-        `${coveredFieldIndexes.length === 1 ? '1 field covers' : `${coveredFieldIndexes.length} fields cover`} ledger cells. `
-        + 'Scans would read the handwriting under them as those fields, and those rows would lose their cells.\n\n'
-        + 'OK: save anyway.\nCancel: go back and move or remove them.',
-    )) {
+    const coveredOk = coveredAccepted;
+    coveredAccepted = false;
+    if (!saveChecked && !coveredOk && coveredFieldIndexes.length > 0) {
         event.preventDefault();
+        const count = coveredFieldIndexes.length;
+        confirmDialog({
+            title: `${count === 1 ? '1 field covers' : `${count} fields cover`} ledger cells`,
+            message: 'Scans would read the handwriting under them as those fields, and those rows would lose their cells.',
+            confirmText: 'Save anyway',
+            cancelText: 'Go back',
+            tone: 'warning',
+        }).then((ok) => {
+            if (!ok) return;
+            coveredAccepted = true;
+            form.requestSubmit();
+        });
         return;
     }
 
@@ -1660,6 +2172,8 @@ form.addEventListener('submit', (event) => {
 
 /** Set once the admin answered the save check, for the submit it starts. */
 let saveChecked = false;
+// "Save anyway" over fields that cover ledger cells: the next submit goes on.
+let coveredAccepted = false;
 
 function saveCheck() {
     if (twoPage) storeActivePage();
@@ -1784,8 +2298,8 @@ form.addEventListener('formdata', (event) => {
 
 // The row lines, drawn and dragged as in the Align step: a grip on each
 // end of the table selects and drags its line (Shift: every line), a
-// double-click on a grip removes it, and a line snaps onto the sample's
-// printed rules (Alt: place freely). Only the grips take the pointer, so the
+// Delete removes the selected one, and a line stays where it is let go
+// (Alt: snap onto the sample's printed rules). Only the grips take the pointer, so the
 // columns under the lines can still be dragged.
 const rowLines = new RowLineLayer({
     overlay,
@@ -1824,6 +2338,24 @@ const rowLines = new RowLineLayer({
             fitSpans(rowSpans, ruledYs.length).map((value, i) => (i === index ? own : value)),
         );
     },
+    // Every line selected (Gridlines → All lines) and a grip dragged sideways: that end
+    // of every line moves by the same amount, one undo step.
+    onStretchAll: (spans) => {
+        const columns = ledgerColumns();
+        const left = columns.length ? Math.min(...columns.map((c) => c.x)) : 0.02;
+        const right = columns.length ? Math.max(...columns.map((c) => c.x + c.w)) : 0.98;
+        // A line back at the table's own width keeps no stretch.
+        const own = spans.slice(0, ruledYs.length).map((span) => (
+            Math.abs(span.l - left) < 0.002 && Math.abs(span.r - right) < 0.002 ? null : span
+        ));
+        applyGrid(ruledYs, marker.toJSON(), fitTilts(rowTilts, ruledYs.length), own);
+    },
+    // As in the Align step: a square on each column edge (one where two columns meet)
+    // moves the line there up or down; a double-click adds one inside a column.
+    bendable: true,
+    // A square dragged (Shift: on every line), nudged, added or taken away: one undo step.
+    onBendAll: (bends) => applyGrid(ruledYs, marker.toJSON(), rowTilts, rowSpans, bends),
+    onNotice: (message) => showBuilderError(message),
 });
 
 const ruleKey = rowKey;
@@ -1838,12 +2370,14 @@ function drawRules(ys = ruledYs, columns = ledgerColumns()) {
         rows: ys,
         left: columns.length ? Math.min(...columns.map((c) => c.x)) : 0.02,
         right: columns.length ? Math.max(...columns.map((c) => c.x + c.w)) : 0.98,
-        selected: selectedRule,
+        selected: allRulesSelected ? 'all' : selectedRule,
         estimated: estimatedYs,
         // On a page scanned a little turned, the lines turn with the columns.
         tilt: gridTilt(columns),
         tilts: rowTilts,
         spans: rowSpans,
+        columns: bendColumns(),
+        bends: fitBends(rowBends, ys.length, bendColumns().length),
         aspect: pageAspect(),
     });
 }
@@ -1869,7 +2403,17 @@ function renderLedgerGrid() {
 
     const rowsInput = element('evenRowsInput', HTMLInputElement);
     if (document.activeElement !== rowsInput) rowsInput.value = rows > 0 ? String(rows) : '';
-    element('removeRuledLineBtn', HTMLButtonElement).disabled = selectedRule === null && ruledYs.length <= 2;
+    element('removeRuledLineBtn', HTMLButtonElement).disabled = allRulesSelected || (selectedRule === null && ruledYs.length <= 2);
+
+    // Gridlines → All lines: pressed while every row line is selected.
+    if (ruledYs.length < 2) allRulesSelected = false;
+    const allLines = element('selectAllRulesBtn', HTMLButtonElement);
+    allLines.disabled = ruledYs.length < 2;
+    allLines.classList.toggle('active', allRulesSelected);
+    allLines.setAttribute('aria-pressed', String(allRulesSelected));
+    allLines.title = allRulesSelected
+        ? 'Every row line is selected: drag one, or use the arrow keys, to move them all. Click again or press Esc to let go.'
+        : 'Select every row line, to move them all together (Ctrl+A on a line)';
 
     renderRowMatch();
 
@@ -2079,13 +2623,14 @@ function replaceBoxes(boxes, { keepSelection = false } = {}) {
  * New row lines, as one undoable change. Columns sitting on the first or the
  * last line follow it, so the table's top and bottom stay on its lines.
  */
-function applyGrid(nextYs, boxes = marker.toJSON(), tilts = rowTilts, spans = rowSpans) {
+function applyGrid(nextYs, boxes = marker.toJSON(), tilts = rowTilts, spans = rowSpans, bends = rowBends) {
     // Each line keeps its own extra turn through the sort and the clean-up.
     const list = Array.isArray(nextYs) ? nextYs : [];
     const given = fitTilts(tilts, list.length);
     const givenSpans = fitSpans(spans, list.length);
+    const givenBends = fitBends(bends, list.length, bendColumns(boxes).length);
     const pairs = list
-        .map((value, index) => ({ y: finiteNumber(value, NaN), tilt: given[index], span: givenSpans[index] }))
+        .map((value, index) => ({ y: finiteNumber(value, NaN), tilt: given[index], span: givenSpans[index], bend: givenBends[index] }))
         .filter((pair) => pair.y >= 0 && pair.y <= 1)
         .sort((a, b) => a.y - b.y)
         .filter((pair, index, all) => index === 0 || pair.y - all[index - 1].y > 0.0005);
@@ -2094,6 +2639,7 @@ function applyGrid(nextYs, boxes = marker.toJSON(), tilts = rowTilts, spans = ro
     ruledYs = next;
     rowTilts = pairs.map((pair) => pair.tilt);
     rowSpans = pairs.map((pair) => pair.span);
+    rowBends = pairs.map((pair) => pair.bend);
     if (selectedRule !== null && selectedRule >= ruledYs.length) selectedRule = null;
 
     if (followed !== boxes) {
@@ -2112,17 +2658,130 @@ function applyGrid(nextYs, boxes = marker.toJSON(), tilts = rowTilts, spans = ro
  * markers are never selected together.
  */
 function selectRule(index) {
+    allRulesSelected = false;
     selectedRule = Number.isInteger(index) && index >= 0 && index < ruledYs.length ? index : null;
     if (selectedRule !== null) marker.clearSelection();
     renderLedgerGrid();
 }
 
+/** Every row line selected: dragging any grip, or the arrow keys, move them all together. */
+function selectAllRules() {
+    if (ruledYs.length < 2) return;
+    selectedRule = null;
+    allRulesSelected = true;
+    marker.clearSelection();
+    renderLedgerGrid();
+}
+
+/** Every row line moved up or down by some screen pixels (kept on the page). */
+function nudgeAllRules(pixels) {
+    const height = Math.max(1, overlay.getBoundingClientRect().height);
+    const moved = shiftRuledYs(ruledYs, pixels / height);
+    if (moved.every((y, i) => Math.abs(y - ruledYs[i]) < 1e-9)) return;
+    const dy = moved[0] - ruledYs[0];
+    estimatedYs = new Set([...estimatedYs].map((key) => ruleKey(Number(key) + dy)));
+    applyGrid(moved);
+}
+
+element('selectAllRulesBtn', HTMLButtonElement).addEventListener('click', () => (
+    allRulesSelected ? selectRule(null) : selectAllRules()
+));
+
+// ------------------------------------------------------------ column presets
+// Another layout of this book (sent as config.columnPresets) gives the page being
+// edited its columns: names, settings and, on a page with no table yet, places.
+
+const columnPresets = Array.isArray(config.columnPresets) ? config.columnPresets : [];
+const presetSelect = element('columnPresetSelect', HTMLSelectElement);
+const presetApplyBtn = element('applyColumnPresetBtn', HTMLButtonElement);
+
+/** A preset's columns for one page (1 or 2), as markers flagged as columns: [] when it has none there. */
+function presetColumns(preset, page) {
+    const spec = preset?.pages?.[page - 1];
+    return normaliseColumns(Array.isArray(spec?.columns) ? spec.columns : []);
+}
+
+/** Without the settings a column had: the preset's own replace them. */
+function withoutSettings(box) {
+    const { role: _r, required: _q, type: _t, options: _o, hint: _h, ...rest } = box;
+    return rest;
+}
+
+function applyColumnPreset(preset) {
+    const wanted = presetColumns(preset, activePage);
+    if (wanted.length === 0) {
+        showBuilderError(`That layout has no columns on page ${activePage}.`);
+        return;
+    }
+
+    const boxes = marker.toJSON();
+    const fields = boxes.filter((box) => !isColumn(box));
+    // This page's columns left to right: they take the preset's names in that order.
+    const current = ledgerColumns(boxes).sort((a, b) => a.x - b.x);
+    const taken = new Set(fields.map((box) => box.name.trim().toLocaleLowerCase()));
+
+    let next;
+    // Preset columns that found no room (every column too thin to split): spaced out after.
+    const crowded = [];
+    if (current.length === 0) {
+        // No table here yet: the preset's columns where they were on that layout's page.
+        next = [...fields, ...wanted.map((column, index) => ({ ...column, columnIndex: index }))];
+    } else {
+        const renamed = current.map((column, index) => ({
+            ...(index < wanted.length
+                ? { ...withoutSettings(column), name: wanted[index].name, ...savedSettings(wanted[index]) }
+                : column),
+            columnIndex: index,
+        }));
+        next = [...fields, ...renamed];
+        // More columns in the preset: each where Align would add it, never on another.
+        wanted.slice(current.length).forEach((column) => {
+            const { x: _x, y: _y, w: _w, h: _h, angle: _angle, columnIndex: _index, ...props } = column;
+            const added = withNewColumn(next, props);
+            if (added) next = added.boxes;
+            else crowded.push(column.name);
+        });
+    }
+
+    const clash = next.filter(isColumn).find((column) => taken.has(column.name.trim().toLocaleLowerCase()));
+    if (next.length > maxFields) {
+        showBuilderError(`A layout can contain at most ${maxFields} fields.`);
+        return;
+    }
+
+    clearBuilderError();
+    selectedRule = null;
+    allRulesSelected = false;
+    replaceBoxes(next);
+    // A page with no row lines takes the preset page's, so it is a table at once.
+    const presetYs = normaliseRuledYs(preset.pages?.[activePage - 1]?.ruledYs);
+    if (ruledYs.length < 2 && presetYs.length >= 2) {
+        applyGrid(presetYs, marker.toJSON(), presetYs.map(() => 0), presetYs.map(() => null));
+    }
+    if (crowded.length > 0) {
+        arrangeColumns(crowded);
+        showBuilderError('There was no room for every preset column, so the columns were spaced out evenly. Drag them onto the printed columns, or Detect.');
+    } else if (clash) {
+        showBuilderError(`“${clash.name}” is also the name of a field on this page. Rename one of them before saving.`);
+    }
+}
+
+presetSelect.addEventListener('change', () => {
+    presetApplyBtn.disabled = presetSelect.value === '';
+});
+presetApplyBtn.addEventListener('click', () => {
+    const preset = columnPresets.find((candidate) => String(candidate.id) === presetSelect.value);
+    if (preset) applyColumnPreset(preset);
+});
+
 function removeRule(index) {
     if (!Number.isInteger(index) || index < 0 || index >= ruledYs.length) return;
     selectedRule = null;
+    allRulesSelected = false;
     applyGrid(ruledYs.filter((_, candidate) => candidate !== index), marker.toJSON(),
         fitTilts(rowTilts, ruledYs.length).filter((_, candidate) => candidate !== index),
-        fitSpans(rowSpans, ruledYs.length).filter((_, candidate) => candidate !== index));
+        fitSpans(rowSpans, ruledYs.length).filter((_, candidate) => candidate !== index),
+        fitBends(rowBends, ruledYs.length, bendColumns().length).filter((_, candidate) => candidate !== index));
 }
 
 /** Move the selected row line by some screen pixels (arrow keys). */
@@ -2140,7 +2799,7 @@ function nudgeRule(pixels) {
 
 // A click on the page around the markers lets go of the row line.
 overlay.addEventListener('pointerdown', (event) => {
-    if (event.target === overlay && selectedRule !== null) selectRule(null);
+    if (event.target === overlay && (selectedRule !== null || allRulesSelected)) selectRule(null);
 });
 
 function uniqueName(base, taken) {
@@ -2220,6 +2879,35 @@ async function loadPrintedLines() {
 }
 
 /**
+ * The layout's columns moved onto `printed` ones ({x, w}, left to right) between
+ * `top` and `bottom`: a column already there keeps its name and settings, and
+ * a new one is named after the topmost field already sitting in it (else
+ * "Column N"). Returns the columns, left to right.
+ */
+function columnsOnPrinted(boxes, printed, top, bottom) {
+    const fields = boxes.filter((box) => !isColumn(box));
+    const fitted = fitColumnsToPrinted(boxes.filter(isColumn), printed, top, bottom);
+    const taken = new Set(fields.map((box) => box.name.trim().toLocaleLowerCase()));
+    fitted.columns.forEach((column, index) => {
+        if (!fitted.created.includes(index)) taken.add(column.name.trim().toLocaleLowerCase());
+    });
+    fitted.created.forEach((index) => {
+        const column = fitted.columns[index];
+        const inside = fields
+            .filter((field) => field.x + field.w / 2 >= column.x && field.x + field.w / 2 <= column.x + column.w)
+            .sort((a, b) => a.y - b.y)[0];
+        const fieldName = inside?.name?.trim();
+        fitted.columns[index] = {
+            ...column,
+            name: uniqueName(fieldName ? `${fieldName} column` : `Column ${index + 1}`, taken),
+            personGroup: null,
+            personFieldOrder: null,
+        };
+    });
+    return fitted.columns;
+}
+
+/**
  * A page's markers and row lines fitted to what Detect found on it: its own
  * column lines (columns already there keep their names and settings), its
  * ruled rows inside the table frame, and which lines are guesses (amber).
@@ -2246,27 +2934,9 @@ function gridFromDetection(payload, boxes, aspect) {
         // starts as a copy of page 1's) keep their names and settings but
         // move onto this page's printed columns.
         const fields = boxes.filter((box) => !isColumn(box));
-        const fitted = fitColumnsToPrinted(boxes.filter(isColumn), printed, top, bottom);
-        const taken = new Set(fields.map((box) => box.name.trim().toLocaleLowerCase()));
-        fitted.columns.forEach((column, index) => {
-            if (!fitted.created.includes(index)) taken.add(column.name.trim().toLocaleLowerCase());
-        });
-        fitted.created.forEach((index) => {
-            // Name a new column after the topmost field already sitting in it.
-            const column = fitted.columns[index];
-            const inside = fields
-                .filter((field) => field.x + field.w / 2 >= column.x && field.x + field.w / 2 <= column.x + column.w)
-                .sort((a, b) => a.y - b.y)[0];
-            const fieldName = inside?.name?.trim();
-            fitted.columns[index] = {
-                ...column,
-                name: uniqueName(fieldName ? `${fieldName} column` : `Column ${index + 1}`, taken),
-                personGroup: null,
-                personFieldOrder: null,
-            };
-        });
+        const columns = columnsOnPrinted(boxes, printed, top, bottom);
         // A page scanned a little turned: the columns turn with it, as Snap does.
-        next = columnsAtPageTilt([...fields, ...fitted.columns], payload.tilt, aspect);
+        next = columnsAtPageTilt([...fields, ...columns], payload.tilt, aspect);
     } else {
         // No column lines found: keep the admin's columns, stretched over the detected rows.
         next = boxes.map((box) => (isColumn(box) ? { ...box, y: top, h: bottom - top } : box));
@@ -2310,10 +2980,12 @@ async function detectLedgerGrid() {
         const result = gridFromDetection(payload, marker.toJSON(), pageAspect());
         estimatedYs = result.estimated;
         selectedRule = null;
+        allRulesSelected = false;
         ruledYs = result.ruledYs;
         // A fresh Detect: the lines follow the table again.
         rowTilts = result.ruledYs.map(() => 0);
         rowSpans = result.ruledYs.map(() => null);
+        rowBends = [];
         replaceBoxes(result.boxes);
 
     } catch (error) {
@@ -2326,6 +2998,223 @@ async function detectLedgerGrid() {
 
 element('detectGridBtn', HTMLButtonElement).addEventListener('click', detectLedgerGrid);
 
+// ------------------------------------------------------- 4 corners
+// For a sample Detect cannot read (rules worn faint, broken, or curled near the
+// spine): the admin types how many rows and columns the table has and clicks
+// its four corners; the server finds the column edges between them and bends
+// the whole grid onto the page's rules (flex_grid.py). One undo step.
+
+// Each corner: which one, and of which row. The corners are those of the table,
+// or (when the page's own columns are kept) of the first and last column.
+const CORNER_STEPS = [
+    ['top-left', 'first row', 'first'],
+    ['top-right', 'first row', 'last'],
+    ['bottom-right', 'last row', 'last'],
+    ['bottom-left', 'last row', 'first'],
+];
+let cornerPicking = null;
+
+/** The page's columns, left to right, when as many as typed: kept as they are (see gridFromCorners). */
+function keptColumns() {
+    const own = marker.toJSON().filter(isColumn).sort((a, b) => a.x - b.x);
+    const wanted = Math.round(Number(element('cornersColumns', HTMLInputElement).value));
+    return own.length > 0 && own.length === wanted ? own : null;
+}
+
+function cornersBusy(busy) {
+    const button = element('cornersGridBtn', HTMLButtonElement);
+    button.disabled = busy;
+    if (busy) button.setAttribute('aria-busy', 'true');
+    else button.removeAttribute('aria-busy');
+}
+
+function showCornerStep() {
+    if (!cornerPicking) return;
+    const done = cornerPicking.points.length;
+    const step = element('cornersStep');
+    if (done >= 4) {
+        step.textContent = 'Finding the grid on the page…';
+        return;
+    }
+    // Built from nodes: a column's name is typed by people.
+    const [corner, row, end] = CORNER_STEPS[done];
+    const kept = keptColumns();
+    const strong = (text) => Object.assign(document.createElement('strong'), { textContent: text });
+    const parts = [`${done + 1} of 4: Click the `, strong(corner), ' corner of '];
+    if (kept) {
+        const column = (end === 'first' ? kept[0] : kept[kept.length - 1]).name.trim() || 'the column';
+        parts.push(strong(`“${column}”`), ` in the ${row}.`);
+    } else {
+        parts.push(`the table’s ${row}${done === 0 ? ' (just below the header)' : ''}.`);
+    }
+    const key = Object.assign(document.createElement('kbd'), { textContent: 'Esc' });
+    step.replaceChildren(...parts, ' ', key, ' cancels.');
+}
+
+function startCornerPicking() {
+    if (!sampleLoaded) {
+        showBuilderError('Choose a sample page first: the grid is bent onto its printed rules.');
+        return;
+    }
+    if (cornerPicking) return;
+    clearBuilderError();
+    const columns = marker.toJSON().filter(isColumn).length;
+    const rowsInput = element('cornersRows', HTMLInputElement);
+    const columnsInput = element('cornersColumns', HTMLInputElement);
+    rowsInput.value = String(ruledYs.length >= 2 ? ruledYs.length - 1 : 12);
+    columnsInput.value = String(columns > 0 ? columns : 8);
+
+    const picker = document.createElement('div');
+    picker.className = 'corner-picker';
+    picker.setAttribute('aria-hidden', 'true');
+    overlay.appendChild(picker);
+    cornerPicking = { points: [], picker };
+    picker.addEventListener('pointerdown', pickCorner);
+    columnsInput.oninput = showCornerStep;
+    element('cornersBar').classList.remove('d-none');
+    element('cornersGridBtn', HTMLButtonElement).classList.add('active');
+    showCornerStep();
+}
+
+function stopCornerPicking() {
+    if (!cornerPicking) return;
+    cornerPicking.picker.remove();
+    cornerPicking = null;
+    element('cornersBar').classList.add('d-none');
+    element('cornersGridBtn', HTMLButtonElement).classList.remove('active');
+}
+
+function pickCorner(event) {
+    if (!cornerPicking || event.button !== 0 || cornerPicking.points.length >= 4) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const box = overlay.getBoundingClientRect();
+    const x = Math.min(1, Math.max(0, (event.clientX - box.left) / Math.max(1, box.width)));
+    const y = Math.min(1, Math.max(0, (event.clientY - box.top) / Math.max(1, box.height)));
+    cornerPicking.points.push([x, y]);
+    const dot = document.createElement('span');
+    dot.className = 'corner-picker__dot';
+    dot.style.left = `${x * 100}%`;
+    dot.style.top = `${y * 100}%`;
+    dot.innerHTML = `<span>${cornerPicking.points.length}</span>`;
+    cornerPicking.picker.appendChild(dot);
+    showCornerStep();
+    if (cornerPicking.points.length === 4) gridFromCorners();
+}
+
+/** The four corners clicked: the grid the server bends inside them, put on this page. */
+async function gridFromCorners() {
+    const picking = cornerPicking;
+    const rows = Math.round(Number(element('cornersRows', HTMLInputElement).value));
+    const columns = Math.round(Number(element('cornersColumns', HTMLInputElement).value));
+    if (!(rows >= 1 && rows <= 200) || !(columns >= 1 && columns <= 60)) {
+        showBuilderError('Type how many rows (1 to 200) and columns (1 to 60) the table has, then click its corners again.');
+        picking.points = [];
+        picking.picker.replaceChildren();
+        showCornerStep();
+        return;
+    }
+    cornersBusy(true);
+    try {
+        const blob = await new Promise((resolve, reject) => {
+            canvas.toBlob((result) => (result ? resolve(result) : reject(new Error('The sample could not be prepared.'))), 'image/png');
+        });
+        const data = new FormData();
+        data.set('image', blob, 'sample.png');
+        picking.points.forEach(([x, y], index) => {
+            data.set(`corners[${index}][0]`, String(x));
+            data.set(`corners[${index}][1]`, String(y));
+        });
+        data.set('rows', String(rows));
+        data.set('columns', String(columns));
+        // As many columns as the page has already: those are kept (names, and gaps where
+        // printed columns are left out) and bent onto the page, not found afresh.
+        const own = keptColumns() ?? [];
+        if (own.length === columns) {
+            const left = Math.min(...own.map((column) => column.x));
+            const right = Math.max(...own.map((column) => column.x + column.w));
+            const width = Math.max(1e-6, right - left);
+            own.forEach((column, index) => {
+                data.set(`layout[${index}][0]`, String((column.x - left) / width));
+                data.set(`layout[${index}][1]`, String((column.x + column.w - left) / width));
+            });
+        }
+        const response = await window.fetch(config.gridFromCornersUrl, {
+            method: 'POST',
+            headers: { Accept: 'application/json', 'X-CSRF-TOKEN': config.csrf, 'X-Requested-With': 'XMLHttpRequest' },
+            credentials: 'same-origin',
+            body: data,
+        });
+        const payload = await response.json().catch(() => null);
+        if (!response.ok) {
+            const firstError = payload?.errors ? Object.values(payload.errors).flat()[0] : null;
+            throw new Error(firstError || payload?.message || `The grid could not be found (HTTP ${response.status}).`);
+        }
+        if (cornerPicking !== picking) return;
+        applyCornersGrid(payload);
+        stopCornerPicking();
+    } catch (error) {
+        showBuilderError(error instanceof Error ? error.message : 'The grid could not be found.');
+        if (cornerPicking === picking) {
+            picking.points = [];
+            picking.picker.replaceChildren();
+            showCornerStep();
+        }
+    } finally {
+        cornersBusy(false);
+    }
+}
+
+/**
+ * The server's grid on this page: its columns (each turned as its edges lean;
+ * columns already in the layout keep their names and settings), its row lines,
+ * each line's own turn and bends, and the faint ones shown amber.
+ */
+function applyCornersGrid(payload) {
+    const found = Array.isArray(payload?.ruled_ys) ? payload.ruled_ys.map(Number) : [];
+    const printed = Array.isArray(payload?.columns) ? payload.columns : [];
+    if (found.length < 2 || printed.length === 0) throw new Error('No grid was found between those corners.');
+    const boxes = marker.toJSON();
+    const fields = boxes.filter((box) => !isColumn(box));
+    const top = found[0];
+    const bottom = found[found.length - 1];
+    const own = boxes.filter(isColumn).sort((a, b) => a.x - b.x);
+    // The page's own columns, kept one for one (see gridFromCorners), else matched onto the found ones.
+    const placed = own.length === printed.length
+        ? own
+        : columnsOnPrinted(boxes, printed.map((column) => ({ x: column.box[0], w: column.box[2] })), top, bottom);
+    const columns = placed
+        .map((column, index) => {
+            const [x, y, w, h] = printed[index].box;
+            const { angle: _angle, ...plain } = column;
+            const angle = Number(printed[index].angle) || 0;
+            return { ...plain, x, y, w, h, ...(angle ? { angle } : {}) };
+        });
+    const estimated = Array.isArray(payload.estimated) ? payload.estimated : [];
+    estimatedYs = new Set(estimated.filter((index) => found[index] !== undefined).map((index) => ruleKey(found[index])));
+    selectedRule = null;
+    allRulesSelected = false;
+    ruledYs = found;
+    rowTilts = fitTilts(payload.tilts, found.length);
+    rowSpans = found.map(() => null);
+    rowBends = Array.isArray(payload.bends) ? payload.bends : [];
+    replaceBoxes([...fields, ...columns]);
+}
+
+element('cornersGridBtn', HTMLButtonElement).addEventListener('click', () => {
+    if (cornerPicking) stopCornerPicking();
+    else startCornerPicking();
+});
+element('cornersCancelBtn', HTMLButtonElement).addEventListener('click', stopCornerPicking);
+// Esc lets go of the corners before anything else hears it.
+window.addEventListener('keydown', (event) => {
+    if (cornerPicking && event.key === 'Escape') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        stopCornerPicking();
+    }
+}, true);
+
 element('addRuledLineBtn', HTMLButtonElement).addEventListener('click', () => {
     const inserted = insertRuledY(ruledYs, selectedRule);
     if (!inserted) {
@@ -2334,7 +3223,8 @@ element('addRuledLineBtn', HTMLButtonElement).addEventListener('click', () => {
     }
     clearBuilderError();
     applyGrid(inserted.ys, marker.toJSON(), insertTilt(fitTilts(rowTilts, ruledYs.length), inserted.index),
-        insertSpan(fitSpans(rowSpans, ruledYs.length), inserted.index, null));
+        insertSpan(fitSpans(rowSpans, ruledYs.length), inserted.index, null),
+        insertSpan(fitBends(rowBends, ruledYs.length, bendColumns().length), inserted.index, null));
     selectRule(inserted.index);
 });
 
@@ -2355,6 +3245,7 @@ function spaceRowsEvenly() {
     // Placed by the admin now, not estimated.
     estimatedYs = new Set();
     selectedRule = null;
+    allRulesSelected = false;
     applyGrid(spaced, marker.toJSON(), respaceTilts(fitTilts(rowTilts, ruledYs.length), spaced.length), spaced.map(() => null));
 }
 
@@ -2423,6 +3314,7 @@ element('mergeFieldsBtn', HTMLButtonElement).addEventListener('click', () => {
     if (!merge) return;
     clearBuilderError();
     selectedRule = null;
+    allRulesSelected = false;
     ruledYs = merge.ys;
     // Records one undo step and redraws the grid and this notice.
     replaceBoxes(merge.boxes);
@@ -2474,6 +3366,7 @@ function storeActivePage() {
         ruledYs: [...ruledYs],
         rowTilts: fitTilts(rowTilts, ruledYs.length),
         rowSpans: fitSpans(rowSpans, ruledYs.length),
+        rowBends: fitBends(rowBends, ruledYs.length, bendColumns().length),
         grouping: groupingModeInput.value === 'custom' ? 'custom' : 'auto',
         // Row lines still shown amber (guessed, not checked): they stay amber on return.
         estimated: [...estimatedYs],
@@ -2583,6 +3476,8 @@ new ResizeObserver(() => {
 // the markers under it are for working once it is in view.
 element('docMainPage').addEventListener('pointerdown', (event) => {
     if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    // Clicking the table's corners ("4 corners"): every click is a corner.
+    if (cornerPicking) return;
     // Already in focus (even where the fit lands near 100%): work on the page.
     if (!twoPage || focusedZoom !== null || Math.abs(marker.zoom - 1) > 0.01) return;
     if (event.target instanceof Element && event.target.closest('.doc-spread__label')) return;
@@ -2617,7 +3512,9 @@ async function switchPage(page, { focus = false } = {}) {
     ruledYs = [...layout.ruledYs];
     rowTilts = fitTilts(layout.rowTilts, ruledYs.length);
     rowSpans = fitSpans(layout.rowSpans, ruledYs.length);
+    rowBends = fitBends(layout.rowBends, ruledYs.length, bendColumns(layout.boxes).length);
     selectedRule = null;
+    allRulesSelected = false;
     estimatedYs = new Set(layout.estimated ?? []);
     previousMarkerCount = 0;
     replaceBoxes(layout.boxes);
@@ -2643,10 +3540,8 @@ async function setTwoPage(on) {
     }
     if (on) {
         twoPage = true;
-        // A page 2 with nothing on it starts from page 1's markers: the pages are often alike.
-        if (pageLayouts[2].boxes.length === 0 && pageLayouts[1] === null) {
-            pageLayouts[2] = { boxes: cloneBoxes(marker.toJSON()), ruledYs: [...ruledYs], rowTilts: fitTilts(rowTilts, ruledYs.length), rowSpans: fitSpans(rowSpans, ruledYs.length), grouping: groupingModeInput.value === 'custom' ? 'custom' : 'auto' };
-        }
+        // Page 2 starts empty: page 1's columns are not copied onto it (it often
+        // has other columns, or none). Detect page 2 or Add field fills it.
         pageLayouts[1] = null;
         await updateSpread();
     } else {

@@ -11,9 +11,10 @@ use App\Models\MarriageRecord;
 use App\Models\OcrModel;
 use App\Models\User;
 use App\Support\RegistryFields;
-use Database\Seeders\DocumentTemplateSeeder;
+use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
@@ -29,13 +30,13 @@ class RegistryRowsTest extends TestCase
     {
         parent::setUp();
         Storage::fake('local');
-        $this->seed(DocumentTemplateSeeder::class);
+        $this->makeStarterLayouts();
         OcrModel::firstOrCreate(['key' => 'test-model'], ['label' => 'Test model']);
     }
 
     public function test_each_row_is_saved_into_the_register_table_linked_to_the_record(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
 
         $this->actingAs($user)
             ->postJson(route('documents.store'), $this->payload(DocumentType::Birth, [
@@ -64,7 +65,7 @@ class RegistryRowsTest extends TestCase
 
     public function test_a_row_that_breaks_a_rule_saves_nothing_and_says_which_row(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
 
         $response = $this->actingAs($user)
             ->postJson(route('documents.store'), $this->payload(DocumentType::Birth, [
@@ -84,7 +85,7 @@ class RegistryRowsTest extends TestCase
 
     public function test_dates_are_saved_as_year_month_day_and_a_half_date_is_refused(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
 
         $response = $this->actingAs($user)
             ->postJson(route('documents.store'), $this->payload(DocumentType::Birth, [
@@ -104,29 +105,25 @@ class RegistryRowsTest extends TestCase
         $this->assertSame('1949-06-02', $row->parents_marriage_date);
     }
 
-    public function test_two_rows_with_one_register_number_save_nothing(): void
+    public function test_two_rows_with_one_register_number_are_both_saved(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         $second = $this->birthRow('2', 'Second Child');
         $third = $this->birthRow('2', 'Third Child');
         $third['row'] = '03';
 
-        $response = $this->actingAs($user)
+        $this->actingAs($user)
             ->postJson(route('documents.store'), $this->payload(DocumentType::Birth, [$second, $third]))
-            ->assertUnprocessable()
-            ->assertJsonValidationErrors(['registry_rows']);
+            ->assertCreated();
 
-        $this->assertStringContainsString(
-            "Row 03: reg_no 2 is row 02's register number too.",
-            implode(' ', $response->json('errors.registry_rows')),
-        );
-        // Neither replaced the other: nothing is saved.
-        $this->assertDatabaseCount('birth_records', 0);
+        // The books have repeated register numbers: neither replaces the other.
+        $this->assertDatabaseCount('birth_records', 2);
+        $this->assertSame(['Second Child', 'Third Child'], BirthRecord::orderBy('id')->pluck('name')->all());
     }
 
     public function test_a_book_and_page_already_saved_is_not_saved_again(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
 
         $this->actingAs($user)
             ->postJson(route('documents.store'), $this->payload(DocumentType::Birth, [$this->birthRow('5', 'Ariel Villanujan')]))
@@ -143,9 +140,32 @@ class RegistryRowsTest extends TestCase
         $this->assertSame('Ariel Villanujan', BirthRecord::sole()->name);
     }
 
+    public function test_a_page_saved_by_another_tab_during_this_save_is_still_refused(): void
+    {
+        $user = User::factory()->create();
+        // Another tab saves Book 7, page 83 after this save's first check has passed,
+        // just as this save starts writing: the check made again inside it refuses it.
+        $slipped = false;
+        Event::listen(TransactionBeginning::class, function () use (&$slipped) {
+            if (! $slipped) {
+                $slipped = true;
+                BirthRecord::factory()->create(['book_no' => '7', 'page_no' => '83', 'name' => 'Saved Elsewhere']);
+            }
+        });
+
+        $this->actingAs($user)
+            ->postJson(route('documents.store'), $this->payload(DocumentType::Birth, [$this->birthRow('5', 'Ariel Villanujan')]))
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['page_no']);
+
+        $this->assertTrue($slipped);
+        $this->assertDatabaseCount('records', 0);
+        $this->assertSame(0, BirthRecord::where('name', 'Ariel Villanujan')->count());
+    }
+
     public function test_book_and_page_numbers_are_whole_numbers(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
 
         $this->actingAs($user)
             ->postJson(route('documents.store'), [
@@ -167,9 +187,43 @@ class RegistryRowsTest extends TestCase
         $this->assertStringContainsString('page_no must be plain digits', implode(' ', $response->json('errors.registry_rows')));
     }
 
+    public function test_book_and_page_cannot_be_zero(): void
+    {
+        $user = User::factory()->create();
+
+        $this->actingAs($user)
+            ->postJson(route('documents.store'), $this->payload(DocumentType::Birth, null, ['book_no' => '0', 'page_no' => '00']))
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['book_no' => 'cannot be 0', 'page_no' => 'cannot be 0']);
+
+        // A row of step 4 that says page 0 is refused too.
+        $row = $this->birthRow('5', 'Ariel Villanujan');
+        $row['values']['page_no'] = '0';
+        $response = $this->actingAs($user)
+            ->postJson(route('documents.store'), $this->payload(DocumentType::Birth, [$row]))
+            ->assertUnprocessable();
+        $this->assertStringContainsString('page_no cannot be 0', implode(' ', $response->json('errors.registry_rows')));
+        $this->assertDatabaseCount('records', 0);
+
+        // A number with a 0 in it (10, 07) is still fine.
+        $this->actingAs($user)
+            ->postJson(route('documents.store'), $this->payload(DocumentType::Birth, null, ['book_no' => '10', 'page_no' => '07']))
+            ->assertCreated();
+    }
+
+    public function test_a_book_numbered_0_saved_before_is_still_listed(): void
+    {
+        $user = User::factory()->create();
+        BirthRecord::factory()->create(['book_no' => '0', 'page_no' => '1']);
+
+        $this->actingAs($user)->get(route('records.index', ['type' => 'birth']))
+            ->assertOk()
+            ->assertSee('Book 0');
+    }
+
     public function test_marriage_rows_need_both_names(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         $row = static fn (array $values) => ['row' => '01', 'values' => [
             'book_no' => '3', 'page_no' => '12', 'reg_no' => '44', ...$values,
         ]];
@@ -190,7 +244,7 @@ class RegistryRowsTest extends TestCase
 
     public function test_a_save_without_rows_still_works_as_before(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
 
         $this->actingAs($user)
             ->postJson(route('documents.store'), $this->payload(DocumentType::Birth, null))
@@ -201,7 +255,7 @@ class RegistryRowsTest extends TestCase
 
     public function test_the_column_choices_are_kept_on_the_layout_when_the_record_is_saved(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         $template = DocumentTemplate::activeFor(DocumentType::Birth);
         $rows = [$this->birthRow('5', 'Ariel P. Villanujan')];
 
@@ -243,9 +297,44 @@ class RegistryRowsTest extends TestCase
                 && array_column($registry['fields'], 'key') === RegistryFields::keys('birth'));
     }
 
+    public function test_the_column_choices_are_kept_on_the_layout_as_soon_as_they_are_made(): void
+    {
+        $user = User::factory()->create();
+        $template = DocumentTemplate::activeFor(DocumentType::Birth);
+
+        $this->actingAs($user)
+            ->putJson(route('documents.field-maps'), [
+                'doc_type' => 'birth',
+                'field_maps_json' => json_encode([$template->getKey() => ['Age of Father' => 'father_age']]),
+            ])
+            ->assertOk()
+            ->assertJson(['kept' => [$template->getKey()]]);
+        $this->assertEquals(['age of father' => 'father_age'], $template->fresh()->field_map);
+        $this->assertSame(1, AuditLog::where('action', 'template.field_map_changed')->count());
+
+        // The same choices again: nothing changes, nothing is logged.
+        $this->actingAs($user)
+            ->putJson(route('documents.field-maps'), [
+                'doc_type' => 'birth',
+                'field_maps_json' => json_encode([$template->getKey() => ['Age of Father' => 'father_age']]),
+            ])
+            ->assertOk()
+            ->assertJson(['kept' => []]);
+        $this->assertSame(1, AuditLog::where('action', 'template.field_map_changed')->count());
+
+        // A layout of another document type is refused.
+        $this->actingAs($user)
+            ->putJson(route('documents.field-maps'), [
+                'doc_type' => 'birth',
+                'field_maps_json' => json_encode([DocumentTemplate::activeFor(DocumentType::Death)->getKey() => ['Column 3' => 'name']]),
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('field_maps');
+    }
+
     public function test_a_book_downloads_as_excel_with_dates_kept_as_text(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         BirthRecord::create([
             'book_no' => '7', 'page_no' => '83', 'reg_no' => '5', 'name' => 'Ariel P. Villanujan',
             'date_of_birth' => '1957-02-11', 'date_of_reg' => '1957-03-01',
@@ -276,10 +365,10 @@ class RegistryRowsTest extends TestCase
 
     public function test_a_book_downloads_with_the_register_headers_in_order(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         BirthRecord::create([
             'book_no' => '7', 'page_no' => '83', 'reg_no' => '5', 'name' => 'Ariel P. Villanujan',
-            'mother_age' => 27, 'late_registration' => true,
+            'mother_age' => 27, 'late_registration' => true, 'date_of_birth' => '1957-02-11',
         ]);
 
         $csv = $this->actingAs($user)
@@ -292,9 +381,43 @@ class RegistryRowsTest extends TestCase
         $row = array_combine($lines[0], $lines[1]);
         $this->assertSame('ARIEL P. VILLANUJAN', $row['name']);
         $this->assertSame('27', $row['mother_age']);
-        $this->assertSame('TRUE', $row['late_registration']);
+        $this->assertSame('1', $row['late_registration']);
+        // A date stays YYYY-MM-DD when Excel opens the file (="..." keeps it as text).
+        $this->assertSame('="1957-02-11"', $row['date_of_birth']);
         $this->assertSame('', $row['father_age']);
         $this->assertSame('', $row['place_of_birth']);
+    }
+
+    public function test_each_registers_book_csv_has_the_agreed_column_order(): void
+    {
+        $this->assertSame([
+            'name', 'date_of_birth', 'sex', 'book_no', 'page_no', 'reg_no', 'date_of_reg', 'place_of_birth',
+            'name_of_mother', 'nationality_mother', 'name_of_father', 'nationality_father', 'parents_marriage_date',
+            'parents_marriage_place', 'attendant', 'type_of_birth', 'mother_age', 'father_age', 'late_registration',
+        ], RegistryFields::keys('birth'));
+        $this->assertSame([
+            'name', 'date_of_death', 'sex', 'book_no', 'page_no', 'reg_no', 'date_of_reg', 'age_years', 'age_months',
+            'age_days', 'age_hours', 'age_mins', 'civil_status', 'nationality', 'place_of_death', 'cause_of_death',
+            'corpse_disposal', 'attendant', 'residence', 'date_of_birth', 'late_registration',
+        ], RegistryFields::keys('death'));
+        $this->assertSame([
+            'husband_name', 'wife_name', 'date_of_marriage', 'book_no', 'page_no', 'reg_no', 'husband_age', 'wife_age',
+            'husb_nationality', 'wife_nationality', 'husb_civil_status', 'wife_civil_status', 'husb_mother', 'wife_mother',
+            'husb_father', 'wife_father', 'date_of_reg', 'place_of_marriage', 'ceremony_type', 'late_registration',
+        ], RegistryFields::keys('marriage'));
+    }
+
+    public function test_saved_records_offers_one_book_as_csv_by_type_and_book_number(): void
+    {
+        $user = User::factory()->create();
+        BirthRecord::create(['book_no' => '7', 'page_no' => '83', 'reg_no' => '5', 'name' => 'Ariel P. Villanujan']);
+
+        $this->actingAs($user)
+            ->get(route('records.index'))
+            ->assertOk()
+            ->assertSee('Download one book as CSV')
+            ->assertSee('id="bookDownload"', false)
+            ->assertViewHas('booksByType', fn ($books) => $books['birth'] === ['7'] && $books['death'] === [] && $books['marriage'] === []);
     }
 
     /** A birth row as step 4 sends it. */

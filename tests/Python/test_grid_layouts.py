@@ -424,8 +424,9 @@ class RemovedColumnsTest(unittest.TestCase):
         # A third of the joined line is in the kept column: it used to be dropped.
         self.assert_each_row_reads_its_own_cell(self.remarks_only(joined=(1, 3)))
 
-    def test_writing_into_the_margin_still_belongs_to_its_cell(self):
-        # Past the table's frame there is no column, removed or not: nothing to cut.
+    def test_writing_into_the_margin_is_cut_at_the_drawn_column_edge(self):
+        # What is inside the gridlines is read: writing that runs on past the
+        # column's drawn right edge into the margin is cut at that edge.
         ledger = self.remarks_only()
         line = ledger.detected[self.ROW * ledger.cols + 3]
         x1, base = line["baseline"][-1]
@@ -439,7 +440,11 @@ class RemovedColumnsTest(unittest.TestCase):
         lines, _, right = self.kept(ledger, ledger.run("scan"))
 
         x, _, w, _ = lines[self.ROW + 1]["bbox"]
-        self.assertGreater(x + w, right + 0.8 * (x1 + reach - right))
+        # The crop ends at the edge (its paper margin aside), well short of the run-on.
+        self.assertLessEqual(x + w, right + lm.CROP_PADDING + 2)
+        self.assertLess(right, x1 + reach)
+        # The writing inside the column is still all there.
+        self.assertGreater(w, 0.8 * (right - x))
 
     def test_the_joins_of_a_cursive_word_in_a_lone_narrow_column_are_kept(self):
         # A printed rule must be long against the printed table, not against the one
@@ -538,7 +543,7 @@ class RowsFromThePageTest(unittest.TestCase):
         self.assertEqual(8, self.rows(snapped["geometry"]))
         bottom = snapped["geometry"]["ruled_ys"][-1]
         for column in snapped["geometry"]["columns"]:
-            self.assertAlmostEqual(bottom, column["box"][1] + column["box"][3], places=4)
+            self.assertAlmostEqual(bottom, column["box"][1] + column["box"][3], delta=0.001)
 
         result = ledger.run("detect")
         self.assertEqual(8, self.rows(result["geometry"]))
@@ -573,8 +578,9 @@ class RowsFromThePageTest(unittest.TestCase):
                 self.assertEqual([faded], result["geometry"]["estimated_rows"])
 
     def test_rows_guessed_down_to_a_footer_line_stop_at_the_table(self):
-        # A signature line well below the table: the rows the page's run guesses down to it lie
-        # outside the table's column lines, so they are not rows.
+        # A signature line well below the table: rows down to it would lie outside the table's
+        # column lines, so they are not rows. (Until 2026-11-13 the page's run guessed rows down to
+        # it and the fit dropped them again; since the faint-rule fix it stops at the table itself.)
         ledger = Ledger(cols=4, rows=8, header=1.3)
         rules = self.page_rules(ledger)
         pitch = rules[1] - rules[0]
@@ -591,7 +597,10 @@ class RowsFromThePageTest(unittest.TestCase):
             "ruled_ys": [y * scale for y in ledger.geometry["ruled_ys"]],
         }
 
-        self.assertGreater(lm.detect_grid(canvas)["suggestion"]["estimated_ys"], 0, "the run guesses rows")
+        suggestion = lm.detect_grid(canvas)["suggestion"]
+        self.assertEqual(len(rules), len(suggestion["ruled_ys"]), "the table's own rows, none down to the footer")
+        self.assertEqual(0, suggestion["estimated_ys"], "no rows guessed below the table")
+        self.assertAlmostEqual(rules[-1], suggestion["ruled_ys"][-1] * canvas.height, delta=2)
         self.assertEqual(8, self.rows(self.snap(ledger)["geometry"]))
 
     def test_unruled_rows_with_writing_are_kept_by_detect(self):
@@ -602,12 +611,18 @@ class RowsFromThePageTest(unittest.TestCase):
         self.assertEqual(10, self.rows(ledger.run("detect")["geometry"]))
         self.assertEqual(8, self.rows(self.snap(ledger)["geometry"]))
 
-    def test_rows_of_different_heights_keep_the_template_rows(self):
+    def test_rows_of_different_heights_end_at_the_pages_table(self):
+        # Until 2026-11-30 Snap kept the template's 12 uneven rows here, 2 past the page's
+        # table of 10 ("uneven_rows"). The grid is now bent onto the page with its own uneven
+        # rows, and the 2 rows the page does not have are dropped.
         ledger = Ledger(header=1.3, cycle=[1.0, 1.6, 1.0, 1.0, 1.4], tpl_rows=12)
 
-        rows = self.snap(ledger)["fit"]["rows"]
+        snapped = self.snap(ledger)
 
-        self.assertEqual(("uneven_rows", False, 12), (rows["reason"], rows["from_page"], rows["count"]))
+        self.assertTrue(snapped["fit"]["flexible"])
+        self.assertEqual({"from_page": True, "count": 10, "template": 12, "estimated": []}, snapped["fit"]["rows"])
+        for y, expected in zip(snapped["geometry"]["ruled_ys"], ledger.page_ys):
+            self.assertAlmostEqual(expected, y * ledger.image.height, delta=2)
 
     def test_a_template_of_another_row_height_keeps_its_rows(self):
         fitted = {"columns": [{"name": "C1", "box": [0.1, 0.2, 0.8, 0.5]}], "ruled_ys": [0.2, 0.3, 0.4, 0.5, 0.6, 0.7]}

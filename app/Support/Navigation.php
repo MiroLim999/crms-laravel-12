@@ -2,17 +2,13 @@
 
 namespace App\Support;
 
-use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Route;
 
 /**
- * Sidebar definition, filtered by ability.
+ * Sidebar definition. Replaces SNEAT's static verticalMenu.json.
  *
- * Replaces SNEAT's static verticalMenu.json: the menu is derived from the same
- * gates that guard the routes, so a user can never see a link they cannot follow.
- *
- * Hiding a nav item is presentation only. The route still carries its own
- * `can:` middleware - this is not a security boundary.
+ * CRMS has one account, which may open every page, so nothing is filtered by
+ * permission: an item is left out only when its route does not exist.
  */
 class Navigation
 {
@@ -31,26 +27,26 @@ class Navigation
             [
                 'header' => 'Digitization',
                 'items' => [
-                    self::item('New Document', 'documents.create', 'bx-scan', 'documents.process'),
-                    self::item('Saved Records', 'records.index', 'bx-folder-open', 'records.view'),
+                    self::item('New Document', 'documents.create', 'bx-scan'),
+                    self::item('Saved Records', 'records.index', 'bx-folder-open'),
                 ],
             ],
             [
                 'header' => 'History',
                 'items' => [
-                    self::item('Audit Log', 'audit.index', 'bx-history', 'audit.view'),
+                    self::item('Audit Log', 'audit.index', 'bx-history'),
                 ],
             ],
             [
                 'header' => 'System',
                 'items' => [
-                    self::item('OCR Workspace', 'ocr.index', 'bx-brain', 'ocr.manage'),
-                    self::item('Template Builder', 'templates.index', 'bx-layout', 'templates.manage'),
+                    self::item('OCR Workspace', 'ocr.index', 'bx-brain'),
+                    self::item('Template Builder', 'templates.index', 'bx-layout'),
                 ],
             ],
         ];
 
-        // Drop items the user cannot reach, then drop any section left empty.
+        // Drop items whose route does not exist, then any section left empty.
         return collect($sections)
             ->map(fn (array $section) => [
                 ...$section,
@@ -62,28 +58,15 @@ class Navigation
     }
 
     /**
-     * @param  string|null  $ability  Single required ability.
-     * @param  list<string>  $anyOf  Visible if the user has at least one of these.
      * @return array<string, mixed>
      */
-    private static function item(
-        string $label,
-        string $route,
-        string $icon,
-        ?string $ability = null,
-        array $anyOf = [],
-    ): array {
-        $visible = match (true) {
-            $anyOf !== [] => collect($anyOf)->contains(fn (string $a) => Gate::allows($a)),
-            $ability !== null => Gate::allows($ability),
-            default => true,
-        };
-
+    private static function item(string $label, string $route, string $icon): array
+    {
         return [
             'label' => $label,
             'route' => $route,
             'icon' => $icon,
-            'visible' => $visible && Route::has($route),
+            'visible' => Route::has($route),
             'active' => self::isActive($route),
             'badge' => null,
         ];

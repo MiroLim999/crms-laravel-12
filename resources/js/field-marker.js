@@ -28,6 +28,53 @@ import {
 // Vite's build.
 pdfjsLib.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/pdf.worker.min.mjs';
 
+// A PDF page is drawn at least twice its size in points (144 dpi), and as sharp
+// as the scan inside it when that is sharper, up to PDF_MAX_SIDE pixels on its
+// longer side. A scanner's PDF holds each page as one picture: drawn at 2x, a
+// 300-dpi scan lost half its detail each way, and the faint rules of an old
+// register with it. Measured on a 2,800-px synthetic register page: Kraken found
+// the same 153 lines in the same 9.7 s (GPU) at 2,803 px as at 2,016.
+const PDF_MIN_SCALE = 2;
+const PDF_MAX_SIDE = 3200;
+// How long to wait for a picture's size before drawing at PDF_MIN_SCALE.
+const PDF_IMAGE_WAIT_MS = 1500;
+
+/**
+ * The scale to draw `page` at (see PDF_MIN_SCALE): the resolution of the
+ * largest picture on it, between PDF_MIN_SCALE and PDF_MAX_SIDE.
+ */
+export async function pdfRenderScale(page) {
+    const size = page.getViewport({ scale: 1 });
+    const most = Math.max(PDF_MIN_SCALE, PDF_MAX_SIDE / Math.max(size.width, size.height));
+    let native = 0;
+    try {
+        const { fnArray, argsArray } = await page.getOperatorList();
+        const names = fnArray
+            .map((fn, index) => (fn === pdfjsLib.OPS.paintImageXObject ? argsArray[index]?.[0] : null))
+            .filter((name) => typeof name === 'string');
+        for (const name of names) {
+            const store = name.startsWith('g_') ? page.commonObjs : page.objs;
+            // eslint-disable-next-line no-await-in-loop
+            const picture = await Promise.race([
+                new Promise((resolve) => {
+                    try {
+                        store.get(name, resolve);
+                    } catch {
+                        resolve(null);
+                    }
+                }),
+                new Promise((resolve) => { window.setTimeout(() => resolve(null), PDF_IMAGE_WAIT_MS); }),
+            ]);
+            if (picture?.width > 0 && picture?.height > 0) {
+                native = Math.max(native, Math.min(picture.width / size.width, picture.height / size.height));
+            }
+        }
+    } catch {
+        // Drawn at the least scale.
+    }
+    return Math.min(most, Math.max(PDF_MIN_SCALE, native));
+}
+
 const HANDLE_SIZE = 10;
 const MIN_FRACTION = 0.01;
 // A resize stops at this many screen pixels too: smaller, the handles cover the
@@ -271,9 +318,9 @@ export class FieldMarker {
         this.pageMeasurement = null;
         this.zoom = 1;
         this.minZoom = 0.5;
-        // Up to 500%: small handwriting on low-resolution scans needs a close
-        // look when outlines are adjusted stroke by stroke.
-        this.maxZoom = 5;
+        // Up to 1000%: small handwriting on low-resolution scans needs a close
+        // look when values are checked and outlines adjusted stroke by stroke.
+        this.maxZoom = 10;
 
         this._panning = false;
         this._panX = 0;
@@ -442,7 +489,7 @@ export class FieldMarker {
     async loadFromUrl(url, isPdf = false) {
         if (isPdf) {
             this._closePdf();
-            this.pdfDoc = await pdfjsLib.getDocument({ url }).promise;
+            this.pdfDoc = await pdfjsLib.getDocument({ url, isEvalSupported: false }).promise;
             await this.renderPdfPage(1);
         } else {
             await this._drawImage(url);
@@ -457,10 +504,13 @@ export class FieldMarker {
         // PDF viewport units at scale 1 are points (1/72 inch), so this is a
         // real physical page measurement rather than an estimate from pixels.
         const physicalViewport = page.getViewport({ scale: 1 });
+        // As sharp as the scan inside (see PDF_MIN_SCALE), so the crops handed to
+        // the model and the faint printed rules keep their detail.
+        const scale = await pdfRenderScale(page);
         this.pageMeasurement = {
             kind: 'pdf',
-            widthPx: Math.round(physicalViewport.width * 2),
-            heightPx: Math.round(physicalViewport.height * 2),
+            widthPx: Math.round(physicalViewport.width * scale),
+            heightPx: Math.round(physicalViewport.height * scale),
             widthMm: physicalViewport.width * 25.4 / 72,
             heightMm: physicalViewport.height * 25.4 / 72,
             pageCount: this.pdfDoc.numPages,
@@ -468,8 +518,7 @@ export class FieldMarker {
             physicalSource: 'PDF page box',
         };
 
-        // Render at 2x so the crops handed to the model keep their detail.
-        const viewport = page.getViewport({ scale: 2 });
+        const viewport = page.getViewport({ scale });
         this.canvas.width = viewport.width;
         this.canvas.height = viewport.height;
 
@@ -756,9 +805,9 @@ export class FieldMarker {
 
     /**
      * The page's printed lines, as page fractions: { vertical: [x...],
-     * horizontal: [y...] }. While a marker is moved or resized, an edge
-     * within a few screen pixels of one snaps onto it (hold Alt to place
-     * freely). null turns snapping off.
+     * horizontal: [y...] }. A marker moves and resizes freely; with Alt held,
+     * an edge within a few screen pixels of one snaps onto it. null turns
+     * snapping off.
      */
     setSnapLines(lines) {
         this.snapLines = lines && (lines.vertical?.length || lines.horizontal?.length) ? lines : null;
@@ -1072,8 +1121,12 @@ export class FieldMarker {
         this._applyZoom();
     }
 
+    /**
+     * One zoom step (the wheel, + and −). Past 100% a step grows with the zoom,
+     * so 1000% is a few steps away, not fifty: 10% at 100%, 50% at 500%.
+     */
     zoomBy(amount, focalEvent = null) {
-        this.setZoom(this.zoom + amount, focalEvent);
+        this.setZoom(this.zoom + amount * Math.max(1, this.zoom), focalEvent);
     }
 
     setZoom(value, focalEvent = null) {
@@ -1316,7 +1369,9 @@ export class FieldMarker {
                 let boundedY = clamp(dy, minDy, maxDy);
 
                 const grabbed = origins.find((origin) => origin.box === box);
-                if (this.snapLines && grabbed && !event.altKey) {
+                // Free by default: the marker stays exactly where it is let go. Alt: snap
+                // an edge onto a printed line (as row lines do).
+                if (this.snapLines && grabbed && event.altKey) {
                     const snapX = magnetShift(
                         [grabbed.x + boundedX, grabbed.x + grabbed.w + boundedX], this.snapLines.vertical, 8 / width,
                     );
@@ -1342,9 +1397,9 @@ export class FieldMarker {
                 let sx = east || west ? dx : 0;
                 let sy = north || south ? dy : 0;
 
-                // The dragged side of the grabbed marker snaps to a printed line.
+                // Alt: the dragged side of the grabbed marker snaps to a printed line (free otherwise).
                 const grabbed = origins.find((origin) => origin.box === box);
-                if (this.snapLines && grabbed && !event.altKey) {
+                if (this.snapLines && grabbed && event.altKey) {
                     const snapX = east || west
                         ? magnetShift([west ? grabbed.x + sx : grabbed.x + grabbed.w + sx], this.snapLines.vertical, 8 / width)
                         : { shift: 0, line: null };

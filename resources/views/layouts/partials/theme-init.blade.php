@@ -1,5 +1,5 @@
 {{-- Apply the saved colour mode before first paint so a dark-mode user never sees a white flash. --}}
-<script>
+<script @nonce>
     (function () {
         var mode = 'light';
         try {

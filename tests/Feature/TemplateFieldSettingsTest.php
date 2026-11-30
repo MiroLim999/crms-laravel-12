@@ -29,7 +29,7 @@ class TemplateFieldSettingsTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->admin = User::factory()->superAdmin()->create();
+        $this->admin = User::factory()->create();
     }
 
     /** @param  array<string, mixed>  $overrides */
@@ -134,7 +134,7 @@ class TemplateFieldSettingsTest extends TestCase
             'sample_document' => UploadedFile::fake()->image('register.png', 1200, 900),
         ]));
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->get(route('documents.workspace', ['type' => DocumentType::Death->value]))
             ->assertOk()
             ->assertSee('"role":"name"', escape: false)
@@ -163,7 +163,7 @@ class TemplateFieldSettingsTest extends TestCase
             'verified' => '1', 'name' => $name, 'ocr_text' => $value, 'ocr_confidence' => 90,
             'verified_value' => $value, 'x' => 0.1, 'y' => 0.1, 'width' => 0.3, 'height' => 0.05,
         ];
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->withHeader('Accept', 'application/json')
             ->post(route('documents.store'), [
                 'doc_type' => DocumentType::Death->value,

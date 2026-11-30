@@ -29,7 +29,7 @@ class TemplatePublishFlowTest extends TestCase
     {
         parent::setUp();
         Storage::fake('local');
-        $this->admin = User::factory()->superAdmin()->create();
+        $this->admin = User::factory()->create();
     }
 
     /** @param  array<string, mixed>  $overrides */
@@ -78,6 +78,71 @@ class TemplatePublishFlowTest extends TestCase
     }
 
     // ------------------------------------------------------------ 1. own page 2
+
+    public function test_an_empty_page_two_of_a_two_page_layout_is_kept_and_published(): void
+    {
+        $blank = json_encode([
+            'fields' => [], 'columns' => [], 'ruled_ys' => [], 'grouping_mode' => 'auto', 'blank' => true,
+        ], JSON_THROW_ON_ERROR);
+
+        $layout = $this->layout(['page_two_json' => $blank, 'publish' => 1]);
+
+        // Page 2 stays a page of its own, with nothing on it: page 1's columns are not used there.
+        $this->assertTrue($layout->is_active);
+        $pageTwo = $layout->pageTwoTemplate;
+        $this->assertNotNull($pageTwo);
+        $this->assertTrue($pageTwo->is_page_two);
+        $this->assertSame([], $pageTwo->columns ?? []);
+        $this->assertSame(0, $pageTwo->fields()->count());
+
+        // The scan workspace gets that empty page 2, not page 1's markers.
+        $this->actingAs($this->admin)
+            ->get(route('documents.workspace', ['type' => DocumentType::Birth->value]))
+            ->assertOk()
+            ->assertViewHas('pageTwo', fn ($pageTwo) => is_array($pageTwo) && $pageTwo['boxes'] === []);
+    }
+
+    public function test_the_builder_offers_other_layouts_of_the_book_as_column_presets(): void
+    {
+        // A two-page birth layout: its columns are what another layout can take.
+        $source = $this->layout(['name' => 'Birth register 1957', 'page_two_json' => $this->pageTwo('Name of Father')]);
+        $other = $this->layout(['name' => 'Birth register new']);
+
+        $this->actingAs($this->admin)
+            ->get(route('templates.edit', $other))
+            ->assertOk()
+            ->assertViewHas('columnPresets', function (array $presets) use ($source, $other) {
+                $ids = array_column($presets, 'id');
+                $preset = collect($presets)->firstWhere('id', $source->id);
+
+                return ! in_array($other->id, $ids, true)
+                    && $preset !== null
+                    && array_column($preset['pages'][0]['columns'], 'name') === ['Entry No.', "Child's Name"]
+                    && $preset['pages'][0]['columns'][0]['role'] === 'entry'
+                    && array_column($preset['pages'][1]['columns'], 'name') === ['Name of Father']
+                    && count($preset['pages'][1]['ruledYs']) === 5
+                    && str_contains($preset['label'], 'page 2: 1 columns');
+            });
+
+        // A new layout of the same book is offered the same presets.
+        $this->actingAs($this->admin)
+            ->get(route('templates.create', ['type' => DocumentType::Birth->value]))
+            ->assertOk()
+            ->assertViewHas('columnPresets', fn (array $presets) => count($presets) === 2);
+    }
+
+    public function test_an_empty_page_two_without_blank_still_removes_page_two(): void
+    {
+        $layout = $this->layout(['page_two_json' => $this->pageTwo()]);
+        $this->assertNotNull($layout->pageTwoTemplate);
+
+        $this->actingAs($this->admin)->put(route('templates.update', $layout), $this->payload([
+            'page_two_json' => json_encode(['fields' => [], 'columns' => [], 'ruled_ys' => [], 'grouping_mode' => 'auto'], JSON_THROW_ON_ERROR),
+            'revision' => $layout->revision,
+        ]))->assertSessionHasNoErrors();
+
+        $this->assertNull($layout->refresh()->page_two_template_id);
+    }
 
     public function test_a_duplicate_gets_its_own_page_two(): void
     {
@@ -368,7 +433,7 @@ class TemplatePublishFlowTest extends TestCase
         $this->assertTrue($second->refresh()->is_active);
         $this->assertSame(1, DocumentTemplate::where('document_type_id', $second->document_type_id)->where('is_active', true)->count());
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->get(route('documents.workspace', ['type' => 'birth']))
             ->assertOk()
             ->assertSee('templateId: '.$second->getKey().',', escape: false)

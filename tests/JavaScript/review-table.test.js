@@ -13,8 +13,11 @@ import {
     csvSafe,
     exportFileName,
     fieldKeyOf,
+    fieldLabelOf,
+    fieldsFilledBy,
     joinTables,
     matchField,
+    matchPair,
     nextCellPosition,
     parseClipboard,
     registryColumnType,
@@ -25,6 +28,66 @@ import {
     toCsv,
     toSheetData,
 } from '../../resources/js/review-table.js';
+
+// The register fields as App\Support\RegistryFields has them (manual ones flagged).
+const REGISTER_KEYS = {
+    birth: ['name', 'date_of_birth', 'sex', 'book_no', 'page_no', 'reg_no', 'date_of_reg', 'place_of_birth',
+        'name_of_mother', 'nationality_mother', 'name_of_father', 'nationality_father',
+        'parents_marriage_date', 'parents_marriage_place', 'attendant', 'type_of_birth',
+        'mother_age', 'father_age', 'late_registration'],
+    death: ['name', 'date_of_death', 'sex', 'book_no', 'page_no', 'reg_no', 'date_of_reg',
+        'age_years', 'age_months', 'age_days', 'age_hours', 'age_mins',
+        'civil_status', 'nationality', 'place_of_death', 'cause_of_death', 'corpse_disposal',
+        'attendant', 'residence', 'date_of_birth', 'late_registration'],
+    marriage: ['husband_name', 'wife_name', 'date_of_marriage', 'book_no', 'page_no', 'reg_no',
+        'husband_age', 'wife_age', 'husb_nationality', 'wife_nationality',
+        'husb_civil_status', 'wife_civil_status', 'husb_mother', 'wife_mother',
+        'husb_father', 'wife_father', 'date_of_reg', 'place_of_marriage', 'ceremony_type',
+        'late_registration'],
+};
+const MANUAL = new Set(['late_registration', 'attendant', 'corpse_disposal', 'ceremony_type']);
+const MARRIAGE_PAIRS = [['husband_name', 'wife_name'], ['husband_age', 'wife_age'], ['husb_nationality', 'wife_nationality'],
+    ['husb_civil_status', 'wife_civil_status'], ['husb_mother', 'wife_mother'], ['husb_father', 'wife_father']];
+const registerFields = (type) => REGISTER_KEYS[type].map((key) => ({ key, manual: MANUAL.has(key) }));
+
+test('a column the builder adds for a needed field is matched back to that field', () => {
+    Object.keys(REGISTER_KEYS).forEach((type) => {
+        const fields = registerFields(type);
+        const pairs = type === 'marriage' ? MARRIAGE_PAIRS : [];
+        fields.filter((field) => !field.manual).forEach((field) => {
+            const label = fieldLabelOf(field.key);
+            assert.ok(
+                fieldsFilledBy([label], fields, pairs).has(field.key),
+                `${type}: a column named "${label}" fills ${field.key}`,
+            );
+        });
+        // Every needed column, added by its label, fills every needed field.
+        const all = fields.filter((field) => !field.manual).map((field) => fieldLabelOf(field.key));
+        const filled = fieldsFilledBy(all, fields, pairs);
+        fields.filter((field) => !field.manual).forEach((field) => assert.ok(filled.has(field.key), `${type}: ${field.key}`));
+    });
+});
+
+test('a marriage column named for both ("husband and wife age") fills the husband and the wife', () => {
+    const fields = registerFields('marriage');
+    const names = ['husband and wife name', 'husband and wife age', 'husband and wife nationality',
+        'husband and wife civil status', 'husband and wife mother', 'husband and wife father'];
+    const filled = fieldsFilledBy(names, fields, MARRIAGE_PAIRS);
+    MARRIAGE_PAIRS.flat().forEach((key) => assert.ok(filled.has(key), `${key} is filled`));
+    // Each is read as its pair's first field: the wife comes from the line under the husband.
+    names.forEach((name, index) => assert.equal(matchPair(name, MARRIAGE_PAIRS), MARRIAGE_PAIRS[index][0], name));
+});
+
+test('needed columns: the second line of a pair comes with the first, manual fields never', () => {
+    const fields = registerFields('marriage');
+    const filled = fieldsFilledBy(['Husband Name', 'Place of Mirriage', 'Ceremony type'], fields, MARRIAGE_PAIRS);
+    assert.ok(filled.has('husband_name'));
+    assert.ok(filled.has('wife_name'), 'the wife is written under the husband');
+    assert.ok(filled.has('place_of_marriage'), 'a slip of the pen still matches');
+    assert.ok(!filled.has('ceremony_type'), 'a manual field is picked in Review & Export, not read');
+    assert.equal(fieldLabelOf('husb_nationality'), 'husband nationality');
+    assert.equal(fieldLabelOf('reg_no'), 'registration number');
+});
 
 test('Sex is a dropdown of M and F whatever the layout says', () => {
     assert.deepEqual(columnType('Sex').options, ['M', 'F']);
@@ -111,6 +174,8 @@ test('CSV is UTF-8 with a byte-order mark, quoted where needed, formulas made te
     assert.equal(csv, '﻿Row,Name\r\n01,"Peña, José"\r\n02,"\'=HYPERLINK(""x"")"\r\n03,"Line ""one"""\r\n');
     assert.equal(csvSafe('-5'), "'-5");
     assert.equal(csvSafe('Ñino'), 'Ñino');
+    // A date stays YYYY-MM-DD in Excel: ="1957-02-11", quoted for the CSV.
+    assert.equal(toCsv([['date_of_birth'], ['1957-02-11']]), '﻿date_of_birth\r\n"=""1957-02-11"""\r\n');
 });
 
 test('the Excel sheet keeps every value as text with a bold header', () => {
@@ -221,6 +286,189 @@ test('a value not ticked Verified is shown but left out of the download, as it i
     assert.deepEqual(table.exportTable(), [['Row', 'Name', 'Sex'], ['01', 'ANA CRUZ', 'F']]);
 });
 
+test('a person with nothing checked is shown but not downloaded, saved or checked for missing values', () => {
+    const ticked = new Set([0]);
+    const values = ['Ana Cruz', 'F', 'Ben Reyes', 'M'];
+    const kept = (row) => row.id === 'person-1' ? [0, 1].some((index) => ticked.has(index)) : [2, 3].some((index) => ticked.has(index));
+    const table = new ReviewTable({
+        container: { addEventListener() {} },
+        valueOf: (cell) => cell.refs.map((index) => values[index]).join(' '),
+        onChange: () => {},
+        isUnverified: (cell) => cell.refs.length > 0 && cell.refs.every((index) => !ticked.has(index)),
+        isRowLeftOut: (row) => !kept(row),
+    });
+    table.model = {
+        columns: [{ key: 'name', header: 'Name' }, { key: 'sex', header: 'Sex' }],
+        rows: [
+            { id: 'person-1', label: '01', cells: { name: { refs: [0] }, sex: { refs: [1] } } },
+            { id: 'person-2', label: '02', cells: { name: { refs: [2] }, sex: { refs: [3] } } },
+        ],
+    };
+    assert.deepEqual(table.exportTable(), [['Row', 'Name', 'Sex'], ['01', 'ANA CRUZ', '']]);
+    // Once one of its values is checked, the row is in.
+    ticked.add(2);
+    assert.deepEqual(table.exportTable(), [['Row', 'Name', 'Sex'], ['01', 'ANA CRUZ', ''], ['02', 'BEN REYES', '']]);
+});
+
+test('Space checks the picked cell through onToggle and goes on to the next cell on the right (the next row at the end of a row); it never starts an edit', () => {
+    // No DOM here: the key handler only asks whether the target is an element.
+    const hadElement = 'Element' in globalThis;
+    if (!hadElement) globalThis.Element = class {};
+    const toggled = [];
+    let refused = false;
+    const listeners = {};
+    const node = () => ({ focus() {}, classList: { add() {}, remove() {}, toggle() {}, contains: () => false }, parentElement: null, offsetTop: 0, offsetHeight: 0, offsetLeft: 0, offsetWidth: 0 });
+    const table = new ReviewTable({
+        container: {
+            addEventListener(type, handler) { listeners[type] = handler; },
+            querySelectorAll: () => [],
+            querySelector: () => null,
+            scrollTop: 0, scrollLeft: 0, clientHeight: 100, clientWidth: 100,
+        },
+        valueOf: () => 'x',
+        onChange: () => {},
+        // Row 1's second column is checked already: skipped.
+        isUnverified: (cell) => !(cell.row.id === 'person-1' && cell.column.key === 'sex'),
+        onToggle: (cells) => {
+            toggled.push(cells.map((cell) => cell.row.id));
+            return refused ? null : true;
+        },
+    });
+    table.model = {
+        columns: [{ key: 'name', header: 'Name', type: {} }, { key: 'sex', header: 'Sex', type: {} }],
+        rows: [
+            { id: 'person-1', cells: { name: { refs: [0] }, sex: { refs: [1] } } },
+            { id: 'person-2', cells: { name: { refs: [2] }, sex: { refs: [3] } } },
+        ],
+    };
+    table.cellNodes = [[node(), node()], [node(), node()]];
+    table.active = { row: 0, column: 0 };
+    let edited = false;
+    table.edit = () => { edited = true; };
+    listeners.keydown({ key: ' ', target: null, preventDefault() {}, stopPropagation() {} });
+    assert.deepEqual(toggled, [['person-1']]);
+    assert.equal(edited, false);
+    // On to the next cell to the right: not down, not up.
+    assert.deepEqual(table.active, { row: 0, column: 1 });
+    // At the end of the row: the first cell of the next row.
+    listeners.keydown({ key: ' ', target: null, preventDefault() {}, stopPropagation() {} });
+    assert.deepEqual(table.active, { row: 1, column: 0 });
+    // An empty value is refused: the pick stays so it can be fixed.
+    refused = true;
+    listeners.keydown({ key: ' ', target: null, preventDefault() {}, stopPropagation() {} });
+    assert.deepEqual(table.active, { row: 1, column: 0 });
+    refused = false;
+    // The last cell of the last row has nowhere to go.
+    table.active = { row: 1, column: 1 };
+    listeners.keydown({ key: ' ', target: null, preventDefault() {}, stopPropagation() {} });
+    assert.deepEqual(table.active, { row: 1, column: 1 });
+    if (!hadElement) delete globalThis.Element;
+});
+
+test('checking passes over a fixed cell nothing was read for (book, page) and puts the next cell in the middle', () => {
+    const hadElement = 'Element' in globalThis;
+    if (!hadElement) globalThis.Element = class {};
+    const toggled = [];
+    const listeners = {};
+    const node = (row, column) => ({
+        focus() {},
+        classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+        parentElement: null,
+        offsetTop: 300 + row * 40, offsetHeight: 40, offsetLeft: column * 200, offsetWidth: 200,
+    });
+    const container = {
+        addEventListener(type, handler) { listeners[type] = handler; },
+        querySelectorAll: () => [],
+        querySelector: () => null,
+        scrollTop: 0, scrollLeft: 0, clientHeight: 100, clientWidth: 400,
+    };
+    const table = new ReviewTable({
+        container,
+        valueOf: () => 'x',
+        onChange: () => {},
+        isReadOnly: (cell) => (['book_no', 'page_no'].includes(cell.column.field) ? 'From step 1' : null),
+        onToggle: (cells) => { toggled.push(cells.length); return true; },
+    });
+    const space = () => listeners.keydown({ key: ' ', target: null, preventDefault() {}, stopPropagation() {} });
+    const cells = (book = []) => ({ sex: { refs: [0] }, book: { refs: book }, page: { refs: [] }, reg: { refs: [1] } });
+    table.model = {
+        columns: [
+            { key: 'sex', header: 'sex', type: {} },
+            { key: 'book', header: 'book_no', field: 'book_no', type: {} },
+            { key: 'page', header: 'page_no', field: 'page_no', type: {} },
+            { key: 'reg', header: 'reg_no', type: {} },
+        ],
+        rows: [{ id: 'person-1', cells: cells() }, { id: 'person-2', cells: cells([7]) }],
+    };
+    table.cellNodes = [0, 1].map((row) => [0, 1, 2, 3].map((column) => node(row, column)));
+    table.active = { row: 0, column: 0 };
+    space();
+    assert.deepEqual(table.active, { row: 0, column: 3 });
+    // reg_no (600–800 across, 300–340 down) in the middle of the 400 × 100 view.
+    assert.equal(container.scrollLeft, 500);
+    assert.equal(container.scrollTop, 270);
+    // Picked by hand, the book has nothing to check: Space only goes on.
+    table.active = { row: 0, column: 1 };
+    space();
+    assert.deepEqual(toggled, [1]);
+    assert.deepEqual(table.active, { row: 0, column: 3 });
+    // A book read from a scanned column is not saved until checked: it is stopped on.
+    table.active = { row: 1, column: 0 };
+    space();
+    assert.deepEqual(table.active, { row: 1, column: 1 });
+    if (!hadElement) delete globalThis.Element;
+});
+
+test('a cell whose crop was deleted shows red while it is empty, and not once a value is typed in', () => {
+    const classes = new Set();
+    const td = {
+        classList: { contains: () => false, toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)) },
+        setAttribute() {},
+        textContent: '',
+    };
+    let value = '';
+    const table = new ReviewTable({
+        container: { addEventListener() {}, querySelectorAll: () => [] },
+        valueOf: () => value,
+        onChange() {},
+        isCropDeleted: (cell) => cell.row.id === 'person-1',
+    });
+    table.model = {
+        columns: [{ key: '0|name', header: 'name', type: {} }],
+        rows: [{ id: 'person-1', cells: { '0|name': { refs: [] } } }],
+    };
+    table.cellNodes = [[td]];
+    table._paint(0, 0);
+    assert.equal(classes.has('is-crop-deleted'), true);
+    // Typed in by hand: it is a value now.
+    value = 'Ana Cruz';
+    table._paint(0, 0);
+    assert.equal(classes.has('is-crop-deleted'), false);
+});
+
+test('a checked date is written as it is saved: 2-18-57 becomes 1957-02-18, one change for undo', () => {
+    const values = ['2-18-57', 'Male'];
+    const table = new ReviewTable({
+        container: { addEventListener() {}, querySelectorAll: () => [] },
+        valueOf: (cell) => cell.refs.map((index) => values[index]).join(' '),
+        onChange: (cell, value) => { values[cell.refs[0]] = value; },
+    });
+    table.refresh = () => {};
+    // Undo picks the changed cell again: no DOM here.
+    table.select = () => {};
+    table.model = {
+        columns: [{ key: 'dob', header: 'date_of_birth', type: { date: true } }, { key: 'sex', header: 'sex', type: {} }],
+        rows: [{ id: 'person-1', cells: { dob: { refs: [0] }, sex: { refs: [1] } } }],
+    };
+    const cells = [table.cell(0, 0), table.cell(0, 1)];
+    assert.equal(table.writeDates(cells), 1);
+    assert.deepEqual(values, ['1957-02-18', 'Male']);
+    // Already written so: nothing to change.
+    assert.equal(table.writeDates(cells), 0);
+    table.undo();
+    assert.equal(values[0], '2-18-57');
+});
+
 // ------------------------------------------------- a register's own columns
 
 const BIRTH = [
@@ -289,7 +537,7 @@ test('a register downloads with its field names and no Row column, and saves eac
     table.model = applyRegistry(scanned(), BIRTH, () => ({ 'column 1': 'reg_no', name: 'name' }));
     assert.deepEqual(table.exportTable(), [
         ['name', 'sex', 'reg_no', 'mother_age', 'attendant', 'late_registration'],
-        ['ARIEL VILLANUJAN', '', '5', '', 'MIDWIFE', 'FALSE'],
+        ['ARIEL VILLANUJAN', '', '5', '', 'MIDWIFE', '0'],
     ]);
     assert.deepEqual(table.fieldRows(), [{ row: '01', values: {
         name: 'Ariel Villanujan', sex: '', reg_no: '5', mother_age: '', attendant: 'MIDWIFE', late_registration: 'false',
@@ -499,7 +747,7 @@ test('a register downloads its fields in its own order, whatever the columns wer
     assert.deepEqual(table.exportTable(), [['name', 'sex', 'reg_no'], ['ANA CRUZ', 'FEMALE', '5']]);
 });
 
-test('two rows of one page with the same register number cannot be saved', () => {
+test('two rows of one page with the same register number can be saved', () => {
     const regs = ['1', '2', '2'];
     const table = new ReviewTable({
         container: { addEventListener() {} },
@@ -511,11 +759,6 @@ test('two rows of one page with the same register number cannot be saved', () =>
         columns: fields.map((field) => ({ key: `m|${field}`, field, header: field, type: null })),
         rows: ['1', '2', '3'].map((n) => ({ id: `person-${n}`, label: n, cells: Object.fromEntries(fields.map((f) => [`m|${f}`, { refs: [] }])) })),
     };
-    const issue = table.firstFieldIssue();
-    assert.equal(issue.row, 2);
-    assert.equal(issue.column, 3);
-    assert.match(issue.message, /^Row 3, reg_no: 2 is Row 2's register number too\./);
-
-    regs[2] = '3';
+    // The books have repeated register numbers: a repeat is no problem.
     assert.equal(table.firstFieldIssue(), null);
 });

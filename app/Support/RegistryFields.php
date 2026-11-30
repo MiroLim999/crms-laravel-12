@@ -151,6 +151,9 @@ final class RegistryFields
             }
             if ($field['kind'] === 'integer' && ! preg_match('/^\d{1,9}$/', $value)) {
                 $problems[$field['key']] = 'must be plain digits';
+            } elseif (in_array($field['key'], ['book_no', 'page_no'], true) && preg_match('/^0+$/', $value)) {
+                // Register books and pages start at 1.
+                $problems[$field['key']] = 'cannot be 0';
             } elseif ($field['kind'] === 'date' && self::isoDate($value) === null) {
                 $problems[$field['key']] = 'is not a whole date (write it as YYYY-MM-DD)';
             } elseif (isset($field['options']) && ! in_array($value, $field['options'], true)) {
@@ -180,7 +183,6 @@ final class RegistryFields
 
         $messages = [];
         $clean = [];
-        $firstRow = [];
         foreach ($rows as $index => $row) {
             $label = is_array($row) && is_scalar($row['row'] ?? null) ? (string) $row['row'] : (string) ($index + 1);
             $values = is_array($row) && is_array($row['values'] ?? null) ? $row['values'] : [];
@@ -188,14 +190,8 @@ final class RegistryFields
             foreach (self::problems($type, $values) as $field => $problem) {
                 $messages[] = "Row {$label}: {$field} {$problem}.";
             }
-            $attributes = self::attributes($type, $values);
-            // One entry per register number on a page: a repeat would replace the first row.
-            $entry = mb_strtolower("{$attributes['book_no']}|{$attributes['page_no']}|{$attributes['reg_no']}");
-            if (($attributes['reg_no'] ?? '') !== '' && isset($firstRow[$entry])) {
-                $messages[] = "Row {$label}: reg_no {$attributes['reg_no']} is row {$firstRow[$entry]}'s register number too. Each entry of a page has its own number.";
-            }
-            $firstRow[$entry] ??= $label;
-            $clean[] = $attributes;
+            // A register number may repeat on a page: the books have repeats.
+            $clean[] = self::attributes($type, $values);
         }
         if ($messages !== []) {
             throw ValidationException::withMessages(['registry_rows' => $messages]);
@@ -301,10 +297,11 @@ final class RegistryFields
     /** A value as the downloads write it: true / false, plain digits, blank for none. */
     public static function cell(mixed $value): string
     {
-        // Downloads are all capitals, as the registers are kept (TRUE / FALSE too).
+        // Downloads are all capitals, as the registers are kept; a yes / no
+        // (late_registration) is 1 or 0, as the database keeps it.
         return mb_strtoupper(match (true) {
             $value === null => '',
-            is_bool($value) => $value ? 'true' : 'false',
+            is_bool($value) => $value ? '1' : '0',
             default => (string) $value,
         });
     }
@@ -538,7 +535,31 @@ final class RegistryFields
     {
         $fields = self::for($type);
 
-        return $fields === [] ? null : ['type' => $type, 'fields' => $fields, 'pairs' => self::pairs($type)];
+        return $fields === [] ? null : [
+            'type' => $type,
+            'fields' => $fields,
+            'pairs' => self::pairs($type),
+            'pageOrder' => self::pageOrder($type),
+        ];
+    }
+
+    /**
+     * The fields in the order their columns run across the printed register page,
+     * left to right (the Template Builder lists the columns still to add in it).
+     * Not the download order (for()). A pair is listed by its first field. Fields
+     * not named here follow in the download order.
+     *
+     * @return list<string>
+     */
+    public static function pageOrder(string $type): array
+    {
+        return match ($type) {
+            'marriage' => [
+                'date_of_reg', 'reg_no', 'husband_name', 'husband_age', 'husb_nationality',
+                'husb_civil_status', 'husb_father', 'husb_mother', 'place_of_marriage', 'date_of_marriage',
+            ],
+            default => [],
+        };
     }
 
     /**

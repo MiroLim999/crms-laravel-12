@@ -4,9 +4,9 @@
 [![PHP](https://img.shields.io/badge/PHP-8.2%2B-777BB4?style=flat&logo=php&logoColor=white)](https://www.php.net/)
 [![PyTorch](https://img.shields.io/badge/PyTorch-TrOCR-EE4C2C?style=flat&logo=pytorch&logoColor=white)](https://huggingface.co/microsoft/trocr-base-handwritten)
 [![Docker](https://img.shields.io/badge/Docker-Windows%20%C2%B7%20Linux%20%C2%B7%20Mac-2496ED?style=flat&logo=docker&logoColor=white)](#installation-docker)
-[![Tests](https://img.shields.io/badge/Tests-477%20passed-success)](#tests)
+[![Tests](https://img.shields.io/badge/Tests-781%20passed-success)](#tests)
 
-CRMS turns handwritten civil registry pages (birth, death and marriage certificates, and register ledgers) into searchable digital records. You scan a page, CRMS finds every handwritten line and reads it with a fine-tuned **TrOCR** model, a person checks every value, reviews the result as a table (one row per person) that downloads as CSV or Excel, and the record is archived with a full audit trail.
+CRMS turns handwritten civil registry pages (birth, death and marriage register books and certificates) into searchable digital records. You scan a page and type its book and page number, CRMS finds every handwritten line and reads it with a fine-tuned **TrOCR** model, a person checks every value, reviews the result as the register's own table (one row per person) that downloads as CSV or Excel, and the record is archived with a full audit trail. Each person is also saved as one row of the book's register table, and a whole book downloads as one CSV.
 
 **Everything runs on the computer itself.** Scans and their text are never sent to the internet or a cloud service, because the records are covered by the Data Privacy Act.
 
@@ -46,9 +46,9 @@ mkdir ml\models
 
 ### Step 2: Add the OCR model
 
-The models are not in the repository (1.3 GB each). Copy the folder `TrOcr-50k-broken-samples` into `ml/models/`.
+The models are not in the repository (1.3 GB each). Copy the model folder into `ml/models/`. The model in use is `trocr-finetuned-final` (trained on real ledger lines; see [docs/TRAINING-DATA.md](docs/TRAINING-DATA.md)).
 
-Check that this file exists: `ml/models/TrOcr-50k-broken-samples/config.json` (if there is an extra folder level, move the inner folder up one level).
+Check that this file exists: `ml/models/trocr-finetuned-final/config.json` (if there is an extra folder level, move the inner folder up one level).
 
 > **No fine-tuned model?** Download the base model instead: `python ml/download_trocr.py`. It goes to `ml/models/base`.
 >
@@ -60,8 +60,7 @@ Check that this file exists: `ml/models/TrOcr-50k-broken-samples/config.json` (i
 
 ```bash
 sh docker-start.sh
-docker compose exec web php artisan key:generate
-docker compose exec web php artisan migrate --seed
+docker compose run --rm migrate
 docker compose restart
 ```
 
@@ -69,12 +68,11 @@ docker compose restart
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\docker-start.ps1
-docker compose exec web php artisan key:generate
-docker compose exec web php artisan migrate --seed
+docker compose run --rm migrate
 docker compose restart
 ```
 
-The first start takes **10 to 45 minutes** (Docker downloads several GB). Run `key:generate` only once. An NVIDIA GPU is used automatically if the computer has one that works; otherwise the processor is used.
+The first start takes **10 to 45 minutes** (Docker downloads several GB). The start script writes Laravel's `APP_KEY` into `.env` the first time (the containers can only read `.env`), and makes the database passwords (in `docker-data/secrets`) and encrypts the database; see [Database security](docs/DOCKER-SETUP.md#database-security). An NVIDIA GPU is used automatically if the computer has one that works; otherwise the processor is used.
 
 ### Step 4: Open CRMS
 
@@ -98,26 +96,47 @@ Updates, backups, the NVIDIA GPU and troubleshooting: **[docs/DOCKER-SETUP.md](d
 
 ## First Login
 
-CRMS has **one account**, the Super Admin. It runs on one offline PC, so there are no other users to add.
+CRMS has **one account**, the Super Admin. There is **no default password**: the first time CRMS is opened, it shows
+**Set up CRMS**, where you type your name, the username you will sign in with, and your own password. This page works
+**once**, and only on the CRMS computer itself, so nobody else on the network can make the account first.
+In Docker the page also asks for a **setup token**; see it with `docker compose exec web php artisan crms:setup-token`.
 
-| Account | Email | First password |
-| :--- | :--- | :--- |
-| Super Admin | `superadmin@admin.com` | `superadmin@admin.com` |
+Next, CRMS asks you to set up **two-factor sign-in** (required): install **Google Authenticator** (or Microsoft
+Authenticator, Authy) on your phone, scan the QR code, and type the 6-digit code it shows. From then on, signing in
+needs your password **and** the code the app shows. It works offline: the phone and CRMS each work the code out from
+the time, so the CRMS computer's clock must be right (within about a minute).
 
-At the first sign-in CRMS asks you to **choose your own password**. Change your name and email in
-**Account Settings** (initials badge at the top right → **Account Settings** → **Your details**).
-Running `php artisan db:seed` again never resets an existing account.
+Then, in **Account Settings** (CRMS opens it right after that; later: initials badge at the top right →
+**Account Settings**):
+
+- **Recovery codes**: make your 10 one-time codes and keep them somewhere safe. They are shown only once. They are
+  also the way in when the phone is lost: on the code page, choose **Use a recovery code**.
+- **Two-factor sign-in → Set up on a new phone**: for a new or lost phone (needs your password).
+
+Signing out happens by itself after **4 hours** without a click (`SESSION_LIFETIME`, in minutes).
+- **Your details**: your name and username. They can be changed **once**; after that they are locked
+  (`php artisan crms:unlock-details` on the CRMS computer allows one more change).
+
+CRMS has no seeders: nothing ever makes an account, a default password or a scanning layout for you.
+
+**Before the first scan**, build the scanning layouts (Book of Birth, Book of Death, Book of Marriage) in the
+template builder: a new install starts with none.
 
 ### Forgot the password?
 
-Nobody else can reset it, and there is no email when offline. On the CRMS computer, in the project folder, run:
+There is no email when offline. Two ways back in:
 
-```powershell
-php artisan crms:reset-password
-```
+1. On the sign-in page, click **Forgot password?**, type your username and one of your **recovery codes**, then choose a
+   new password. Each code works once.
+2. On the CRMS computer, in the project folder, run:
 
-It prints a new temporary password once. Sign in with it, and CRMS asks you to choose a new one.
-(With Docker: `docker compose exec web php artisan crms:reset-password`.)
+   ```powershell
+   php artisan crms:reset-password
+   ```
+
+   It prints a new temporary password once. Sign in with it, and CRMS asks you to choose a new one, then to set up
+   the authenticator app again (the command resets it, in case the phone was lost too).
+   (With Docker: `docker compose exec web php artisan crms:reset-password`.)
 
 ---
 
@@ -125,30 +144,30 @@ It prints a new temporary password once. Sign in with it, and CRMS asks you to c
 
 | Feature | What it means |
 | :--- | :--- |
-| **Scan and align** | Upload a PDF or image and place the template's markers on it. A PDF of many pages is read one page at a time. |
-| **Batch mode** | Queue several files, or a whole register book, read them all with **Scan all**, then check and save them one record at a time. The batch ends with **Download all** as one CSV or Excel file. |
-| **Find the handwriting** | Kraken outlines every handwritten line and straightens a tilted page. |
+| **Scan and align** | Upload a PDF or image, place the layout's markers on it, and type the page's **Book No.** and **Page No.** (a page of a book is saved once). A PDF of many pages is read one page at a time. |
+| **Batch mode** | Queue several files, or a whole register book, read them all with **Scan all**, then check and save them one record at a time. A batch survives a reload and can be resumed. It ends with **Download all** as one CSV or Excel file. |
+| **Find the handwriting** | Kraken outlines every handwritten line, following the page's tilt. |
 | **Read it** | A fine-tuned TrOCR model reads each line and gives a confidence score. Low scores are flagged. |
-| **Verify** | Check every value beside the page. Only checked values are saved. |
-| **Review & Export** | Step 4: the document as a table, one row per person, beside the scan. Edit cells (fill several at once, paste from Excel, undo), then **Download** as CSV or Excel, and **Save record**. |
-| **Archive** | Submitted records are locked. **Edit in Review & Export** changes a saved record's values on the same table, and every old and new value goes to the Audit Log. **Download CSV** gives one document's values, one row per person, for import into another system. |
-| **Template Builder** | Design the layout of each document type. |
+| **Check & Save** | Step 3: the document as the register's own table (for birth, death and marriage books: name, dates, sex, book, page, register number, and so on), one row per person, beside the scan. Pick a cell to see the exact handwriting TrOCR read above the table, compare, and press **Space** to check it (or edit it). Only checked values are saved. Edit cells (fill several at once, paste from Excel, undo), then **Download** as CSV or Excel, and **Save record**. |
+| **Saved Records** | Saved records are locked. **Edit in Review & Export** changes a saved record's values on the same table, and every old and new value goes to the Audit Log. **Download CSV** gives one document's values; **Download one book as CSV** gives a whole register book, one row per entry, for import into another system. |
+| **Template Builder** | Design the layout of each document type (one or two pages, columns, row lines). |
 | **OCR Workspace** | Install models, choose the active one, and compare benchmarks (CER, WER, exact match). |
 | **Audit log** | Every action is recorded: who, when, and what changed. |
-| **Dashboard** | Volume, document types, OCR quality and throughput. |
+| **Dashboard** | Volume, document types, OCR quality and processing times. |
 
 ---
 
 ## How It Works
 
 ```
-Browser ──> Laravel website ──> queue worker ──> Kraken: finds and outlines the lines (processor)
+Browser ──> Laravel website ──> queue worker ──> Kraken: finds and outlines the lines
+                │                     │            (line finder service keeps it loaded, optional)
                 │                     └─────────> OCR service: TrOCR reads each line (NVIDIA GPU or processor)
-                └──> MySQL: records, users, audit log
-                     scheduler: deletes pages nobody submitted, every hour
+                └──> MySQL: records, register tables, batches, audit log
+                     scheduler: deletes pages nobody saved, and old batches, every hour
 ```
 
-Slow work (15–60 s a page) runs on the queue worker, so the website stays responsive.
+Slow work (about 15–30 s a page with a GPU) runs on the queue worker, so the website stays responsive.
 
 ---
 
@@ -167,7 +186,7 @@ pip install uv
 .\ml\setup_kraken.ps1
 copy .env.example .env
 php artisan key:generate
-php artisan migrate --seed
+php artisan migrate
 .\serve.ps1
 ```
 
@@ -175,7 +194,7 @@ Open **http://127.0.0.1:8000**. See the [Developer Guide](docs/DEVELOPER-GUIDE.m
 
 ## Tests
 
-**477 tests, all passing** (2026-10-24): PHP 312 · JavaScript 86 · Python line detection 66 · Python OCR service 13.
+**783 tests: 781 pass, 2 skipped, none fail** (2026-11-27): PHP 436 · JavaScript 194 · Python line detection 123 · Python OCR service 30.
 
 Run them all with `.\tools\test-all.ps1`. MySQL must be running; PHP tests use their own `crms_test` database.
 
@@ -186,6 +205,7 @@ Run them all with `.\tools\test-all.ps1`. MySQL must be running; PHP tests use t
 | [docs/DOCKER-SETUP.md](docs/DOCKER-SETUP.md) | Docker prep per OS, updates, backups, NVIDIA GPU, troubleshooting |
 | [docs/DEVELOPER-GUIDE.md](docs/DEVELOPER-GUIDE.md) | Architecture, features, commands, `.env` settings, ML pipeline, OCR API |
 | [docs/SYSTEM-OVERVIEW.md](docs/SYSTEM-OVERVIEW.md) | The whole system in one document: screens, work flows, database, security, testing, review |
+| [docs/TRAINING-DATA.md](docs/TRAINING-DATA.md) | What the AI model in use was trained and tested on, and the open privacy question |
 | [docs/MULTI-PAGE-PDF-BATCH-NOTE.md](docs/MULTI-PAGE-PDF-BATCH-NOTE.md) | How batch mode saves multi-page PDFs and page pairs |
 
 ## Technology

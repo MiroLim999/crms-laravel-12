@@ -15,22 +15,38 @@ ENV PIP_NO_CACHE_DIR=1 \
     PIP_RETRIES=10 \
     PYTHONUNBUFFERED=1
 
-# torch 2.6, the version the service runs on Windows. A CPU build unless told
-# otherwise: Docker cannot use an Apple GPU, and a Mac has no NVIDIA card.
-# docker-compose.gpu.yml builds it with TORCH_BUILD=cu124, the CUDA 12.4 build
-# the Windows environment uses, for computers with an NVIDIA card.
+# torch 2.14, the version Kraken uses in the app image (2.6 had 23 known
+# security advisories; pip-audit, 2026-11-29). Before switching, 200 real line
+# crops were read with both and compared. A CPU build unless told otherwise:
+# Docker cannot use an Apple GPU, and a Mac has no NVIDIA card.
+# docker-compose.gpu.yml builds it with TORCH_BUILD=cu126 (CUDA 12.6), for
+# computers with an NVIDIA card.
 ARG TORCH_BUILD=cpu
-RUN pip install torch==2.6.0 torchvision==0.21.0 \
+ARG TORCH_VERSION=2.14.0
+ARG TORCHVISION_VERSION=0.29.0
+RUN pip install torch==${TORCH_VERSION} torchvision==${TORCHVISION_VERSION} \
     --index-url https://download.pytorch.org/whl/${TORCH_BUILD}
 
 COPY docker/ocr/requirements.txt /tmp/requirements.txt
 RUN pip install -r /tmp/requirements.txt
 
+# The user the service runs as, never root. The same number as the app image's
+# crms, so both can read the model folders shared with this computer.
+ARG APP_UID=1000
+RUN groupadd --gid ${APP_UID} crms \
+    && useradd --uid ${APP_UID} --gid crms --create-home --shell /usr/sbin/nologin crms
+
 # Same layout as the repository, so ml/api/main.py finds its neighbours
 # (trocr_common.py, dataset_registry.py) and ml/models where it expects them.
+# The code belongs to root and the service can only read it; it writes only
+# into ml/models (shared with this computer) and the temporary folder.
 WORKDIR /app
 COPY ml/api ml/api
 COPY ml/*.py ml/
+RUN mkdir -p ml/models && chown crms:crms ml/models
+
+ENV HOME=/home/crms
+USER crms
 
 EXPOSE 8001
 

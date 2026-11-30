@@ -35,7 +35,7 @@ class ScanBatchTest extends TestCase
         Storage::fake('local');
         OcrModel::create(['key' => 'test-model', 'label' => 'Test model']);
 
-        $this->actingAs(User::factory()->superAdmin()->create())->post(route('templates.store'), [
+        $this->actingAs(User::factory()->create())->post(route('templates.store'), [
             'name' => 'Death register',
             'doc_type' => DocumentType::Death->value,
             'page_ratio' => 11 / 8.5,
@@ -50,7 +50,7 @@ class ScanBatchTest extends TestCase
         ])->assertSessionHasNoErrors();
 
         $this->template = DocumentTemplate::firstOrFail();
-        $this->owner = User::factory()->superAdmin()->create();
+        $this->owner = User::factory()->create();
     }
 
     private function createBatch(string $key = 'batch_1_abc', string $tab = 'tab-a'): ScanBatch
@@ -105,7 +105,7 @@ class ScanBatchTest extends TestCase
     {
         $batch = $this->createBatch();
         $own = $this->documentPage($this->owner);
-        $someoneElses = $this->documentPage(User::factory()->superAdmin()->create());
+        $someoneElses = $this->documentPage(User::factory()->create());
 
         $this->actingAs($this->owner)
             ->putJson(route('documents.batches.pages', $batch), [
@@ -190,10 +190,51 @@ class ScanBatchTest extends TestCase
         $this->assertSame(4, $offer['pages']);
     }
 
+    public function test_the_resume_offer_says_which_step_the_batch_was_left_on(): void
+    {
+        $batch = $this->createBatch();
+        $read = $this->documentPage($this->owner);
+        $this->actingAs($this->owner)
+            ->putJson(route('documents.batches.pages', $batch), [
+                'version' => 0,
+                'tab' => 'tab-a',
+                'pages' => [
+                    $this->page('p1', 1, ['status' => 'ready', 'document_page_id' => $read->getKey(), 'flags' => ['lastOpen' => true]]),
+                    $this->page('p2', 2),
+                ],
+            ])
+            ->assertOk();
+        $this->assertSame('Check & Save', ScanBatchController::openBatchesFor($this->owner->getKey())[0]['leftOn']);
+
+        // A draft from before the steps were one (left on Review & Export): Check & Save too.
+        $this->actingAs($this->owner)
+            ->putJson(route('documents.batches.draft', $batch), [
+                'version' => 1,
+                'tab' => 'tab-a',
+                'record_key' => 'g1#1',
+                'draft' => ['verify' => [], 'review' => [], 'step' => 'review'],
+            ])
+            ->assertOk();
+        $this->assertSame('Check & Save', ScanBatchController::openBatchesFor($this->owner->getKey())[0]['leftOn']);
+
+        // Left on a page still to align.
+        $this->actingAs($this->owner)
+            ->putJson(route('documents.batches.pages', $batch), [
+                'version' => 2,
+                'tab' => 'tab-a',
+                'pages' => [
+                    $this->page('p1', 1, ['status' => 'ready', 'document_page_id' => $read->getKey()]),
+                    $this->page('p2', 2, ['flags' => ['lastOpen' => true]]),
+                ],
+            ])
+            ->assertOk();
+        $this->assertSame('Align', ScanBatchController::openBatchesFor($this->owner->getKey())[0]['leftOn']);
+    }
+
     public function test_a_batch_is_its_owners_alone(): void
     {
         $batch = $this->createBatch();
-        $other = User::factory()->superAdmin()->create();
+        $other = User::factory()->create();
         $change = ['version' => 0, 'tab' => 'tab-b'];
 
         $this->actingAs($other)->getJson(route('documents.batches.show', $batch))->assertNotFound();
@@ -267,7 +308,7 @@ class ScanBatchTest extends TestCase
             ])
             ->assertOk();
 
-        $other = User::factory()->superAdmin()->create();
+        $other = User::factory()->create();
         $this->actingAs($other)
             ->postJson(route('documents.batches.release', $batch), ['tab' => 'tab-a'])
             ->assertNotFound();

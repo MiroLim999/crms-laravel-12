@@ -20,6 +20,7 @@ use App\Models\ScanBatch;
 use App\Services\AuditLogger;
 use App\Services\Ocr\OcrClient;
 use App\Services\Ocr\ScanModelChoice;
+use App\Support\FileVault;
 use App\Support\Limits;
 use App\Support\RegistryFields;
 use Illuminate\Http\JsonResponse;
@@ -158,6 +159,9 @@ class DocumentScanController extends Controller
             'boxes' => $template->markerBoxes(),
             'ruledYs' => $template->isLedger() ? array_values($template->ruled_ys) : [],
             'ruledTilts' => $template->isLedger() ? array_values($template->ruled_tilts ?? []) : [],
+            // The template's row lines as drawn in the Template Builder (on screen only): Align starts from them.
+            'ruledSpans' => $template->isLedger() ? array_values($template->ruled_spans ?? []) : [],
+            'ruledBends' => $template->isLedger() ? array_values($template->ruled_bends ?? []) : [],
             // A spread's page 2 laid out differently: its own layout, or null.
             'pageTwo' => $this->pageTwoLayout($template),
             'activeModel' => OcrModel::active(),
@@ -200,6 +204,8 @@ class DocumentScanController extends Controller
             'boxes' => $pageTwo->markerBoxes(),
             'ruledYs' => $pageTwo->isLedger() ? array_values($pageTwo->ruled_ys) : [],
             'ruledTilts' => $pageTwo->isLedger() ? array_values($pageTwo->ruled_tilts ?? []) : [],
+            'ruledSpans' => $pageTwo->isLedger() ? array_values($pageTwo->ruled_spans ?? []) : [],
+            'ruledBends' => $pageTwo->isLedger() ? array_values($pageTwo->ruled_bends ?? []) : [],
             'groupingMode' => $pageTwo->grouping_mode instanceof \BackedEnum
                 ? $pageTwo->grouping_mode->value
                 : ($pageTwo->grouping_mode ?? 'auto'),
@@ -221,15 +227,17 @@ class DocumentScanController extends Controller
                 app()->runningUnitTests() && ! $request->has('book_no') ? 'nullable' : 'required',
                 'string',
                 'max:9',
-                // A book or page number is a whole number.
+                // A book or page number is a whole number, from 1 (0 is not a book or page).
                 'regex:/^\d+$/',
+                'not_regex:/^0+$/',
             ],
             'page_no' => [
                 app()->runningUnitTests() && ! $request->has('page_no') ? 'nullable' : 'required',
                 'string',
                 'max:9',
-                // A book or page number is a whole number.
+                // A book or page number is a whole number, from 1 (0 is not a book or page).
                 'regex:/^\d+$/',
+                'not_regex:/^0+$/',
             ],
             'ocr_model_key' => [
                 'required',
@@ -263,7 +271,6 @@ class DocumentScanController extends Controller
             'source_page_count' => ['nullable', 'integer', 'min:1', 'max:' . self::MAX_SOURCE_PAGES],
             'source_hash' => ['nullable', 'string', 'regex:/^[0-9a-f]{64}$/'],
             // The user chose "Save again" when told this page is already saved.
-            'allow_duplicate' => ['sometimes', 'boolean'],
             // A batch kept on the server: the pages of it this record is saved from.
             'scan_batch_id' => ['nullable', 'integer'],
             'scan_batch_pages' => ['nullable', 'array', 'max:' . (self::MAX_EXTRA_PAGES + 1)],
@@ -296,6 +303,8 @@ class DocumentScanController extends Controller
             'source_hash.regex' => 'The file fingerprint is not valid. Open the file again.',
             'book_no.regex' => 'The book number must be a whole number (digits only).',
             'page_no.regex' => 'The page number must be a whole number (digits only).',
+            'book_no.not_regex' => 'The book number cannot be 0: books start at 1.',
+            'page_no.not_regex' => 'The page number cannot be 0: pages start at 1.',
         ]);
 
         $source = $this->sourceOf($request, $validated);
@@ -341,31 +350,6 @@ class DocumentScanController extends Controller
             throw ValidationException::withMessages($coordinateErrors);
         }
 
-        // This page of this exact file is saved already (on its own, or as a page
-        // of a spread): say so first. The user may save it again ("Save again"),
-        // which the audit log notes. A spread asks about each of its pages.
-        $extraSourcePages = collect($validated['extra_pages'] ?? [])
-            ->pluck('source_page')->filter()->map(fn($page) => (int) $page)->values()->all();
-        // Only when the account has the duplicate file check on (account settings).
-        [$savedBefore, $savedPage] = $request->user()?->duplicate_file_check
-            ? $this->savedSourcePage($source, $extraSourcePages)
-            : [null, null];
-        if ($savedBefore !== null && !$request->boolean('allow_duplicate')) {
-            $message = ($source['page_count'] ?? 1) > 1
-                ? "Page {$savedPage} of this file is already saved as record #{$savedBefore->getKey()}."
-                : "This file is already saved as record #{$savedBefore->getKey()}.";
-
-            if ($request->expectsJson()) {
-                return response()->json([
-                    'duplicate_page' => true,
-                    'message' => $message,
-                    'record' => [...$this->sourcePagePayload($savedBefore), 'page' => $savedPage],
-                ], 409);
-            }
-
-            throw ValidationException::withMessages(['scan' => $message]);
-        }
-
         [$page, $linesById] = $this->pageLinesFor($request, $validated, $templateId);
 
         // The pages after the first, when a spread is saved as one record.
@@ -409,9 +393,9 @@ class DocumentScanController extends Controller
         }
 
         // Flowchart step "Is it existing?" is asked when the page is read (the
-        // page's existingRecord, with Continue anyway in Verify) and, for the same
-        // page of the same file, by savedSourcePage() above. Values alone are not
-        // refused here: two pages, or two people, may well read the same.
+        // page's existingRecord, with Continue anyway in Verify). A page of a file
+        // saved before is not refused (the duplicate file check was taken out), and
+        // values alone are not either: two pages, or two people, may well read the same.
 
         $disk = Storage::disk('local');
         $scan = $request->file('scan');
@@ -447,7 +431,15 @@ class DocumentScanController extends Controller
         ]))));
 
         try {
-            $record = DB::transaction(function () use ($request, $scan, $scanMime, $validated, $path, $documentType, $settingsByName, $page, $linesById, $missingRequired, $gridChanges, $source, $savedBefore, $extraPages, $pageTwoTemplate, $registryRows, $fieldMaps, &$copiedFiles) {
+            $record = DB::transaction(function () use ($request, $scan, $scanMime, $validated, $path, $documentType, $settingsByName, $page, $linesById, $missingRequired, $gridChanges, $source, $extraPages, $pageTwoTemplate, $registryRows, $fieldMaps, &$copiedFiles) {
+
+                // The register tables have no unique key (a register number may repeat), so
+                // "already saved" is asked again here, one save of the book type at a time:
+                // two tabs saving the same book and page at the same moment cannot both pass.
+                if ($registryRows !== null) {
+                    DocumentTypeDefinition::whereKey($documentType->getKey())->lockForUpdate()->first();
+                    $this->refuseSavedPages($documentType->key, $registryRows, locking: true);
+                }
 
                 $record = CivilRecord::create([
                     'doc_type' => $documentType->legacyType()->value,
@@ -584,8 +576,6 @@ class DocumentScanController extends Controller
                             'source_page' => $source['page'],
                             'source_page_count' => $source['page_count'],
                         ] : []),
-                        // Saved although this page was saved before ("Save again").
-                        ...($savedBefore !== null ? ['saved_again_after_record' => $savedBefore->getKey()] : []),
                     ],
                     description: "Submitted and locked a {$record->typeShortLabel()} record.",
                 );
@@ -595,6 +585,15 @@ class DocumentScanController extends Controller
         } catch (Throwable $exception) {
             Storage::disk('local')->delete([$path, ...$copiedFiles]);
             throw $exception;
+        }
+
+        // The record's own files (its scans, page images and crops) are
+        // encrypted on disk. Should this fail, they stay readable as they are,
+        // and crms:encrypt-files (daily) encrypts them later.
+        try {
+            FileVault::encryptStored([$path, ...$copiedFiles]);
+        } catch (Throwable $exception) {
+            report($exception);
         }
 
         // The record now holds its own copies of every crop it kept, and of the
@@ -619,7 +618,7 @@ class DocumentScanController extends Controller
         $this->linkBatchPages($request, $validated, $record);
 
         $redirect = route('records.show', $record);
-        $message = 'Record submitted and locked. Change it later with Correct record.';
+        $message = 'Record submitted and locked. Change it later with Edit in Check & Save.';
 
         if ($request->expectsJson()) {
             return response()->json([
@@ -661,46 +660,6 @@ class DocumentScanController extends Controller
     }
 
     /**
-     * The pages of one scanned file that are already saved, by the file's
-     * SHA-256: the workspace ticks them, opens the file at the first page not
-     * saved yet, and warns on a page saved before. The newest record per page.
-     */
-    public function sourcePages(string $hash): JsonResponse
-    {
-        $records = CivilRecord::withTitleField()
-            ->where('source_hash', $hash)
-            ->whereNotNull('source_page')
-            ->orderByDesc('id')
-            ->get();
-
-        // A spread saved as one record holds its other pages too.
-        $spreadPages = RecordPage::query()
-            ->whereNotNull('source_page')
-            ->whereHas('record', fn($record) => $record->where('source_hash', $hash))
-            ->with(['record' => fn($record) => $record->withTitleField()])
-            ->get();
-
-        // The newest record per page.
-        $byPage = [];
-        foreach ($records as $record) {
-            $byPage[$record->source_page] ??= $record;
-        }
-        foreach ($spreadPages as $spreadPage) {
-            $current = $byPage[$spreadPage->source_page] ?? null;
-            if ($current === null || $spreadPage->record->getKey() > $current->getKey()) {
-                $byPage[$spreadPage->source_page] = $spreadPage->record;
-            }
-        }
-        ksort($byPage);
-
-        return response()->json([
-            'pages' => collect($byPage)
-                ->map(fn(CivilRecord $record, int $page) => [...$this->sourcePagePayload($record), 'page' => $page])
-                ->values(),
-        ]);
-    }
-
-    /**
      * The file this scan came from, as the workspace sent it. An older
      * workspace sends none of it: the uploaded file's own name is kept then.
      *
@@ -729,36 +688,6 @@ class DocumentScanController extends Controller
             'page_count' => $pageCount ?? ($page !== null ? max($page, 1) : null),
             'hash' => $validated['source_hash'] ?? null,
         ];
-    }
-
-    /**
-     * The newest record already holding one of these pages of the file (as its
-     * own page, or as a page of a spread), and which page that is.
-     *
-     * @param  array{name: ?string, page: ?int, page_count: ?int, hash: ?string}  $source
-     * @param  list<int>  $extraPages  The source pages of a spread's other pages.
-     * @return array{0: ?CivilRecord, 1: ?int}
-     */
-    private function savedSourcePage(array $source, array $extraPages = []): array
-    {
-        if ($source['hash'] === null || $source['page'] === null) {
-            return [null, null];
-        }
-
-        foreach ([$source['page'], ...$extraPages] as $page) {
-            $record = CivilRecord::withTitleField()
-                ->where('source_hash', $source['hash'])
-                ->where(fn($query) => $query
-                    ->where('source_page', $page)
-                    ->orWhereHas('extraPages', fn($pages) => $pages->where('source_page', $page)))
-                ->latest('id')
-                ->first();
-            if ($record !== null) {
-                return [$record, $page];
-            }
-        }
-
-        return [null, null];
     }
 
     /** @return array{page: ?int, recordId: int, title: string, url: string, submittedAt: ?string} */
@@ -930,7 +859,7 @@ class DocumentScanController extends Controller
         try {
             $rows = json_decode((string) $request->input('registry_rows_json'), true, 64, JSON_THROW_ON_ERROR);
         } catch (\JsonException) {
-            throw ValidationException::withMessages(['registry_rows' => 'The table could not be read. Open Review & Export again and save.']);
+            throw ValidationException::withMessages(['registry_rows' => 'The table could not be read. Open Check & Save again and save.']);
         }
         return RegistryFields::checkedRows($type, $rows);
     }
@@ -938,10 +867,11 @@ class DocumentScanController extends Controller
     /**
      * A register page is saved once: a book and page that already have rows in
      * the type's register table stops the save, saying which record has them.
+     * `locking`: inside the save's transaction, read what is committed now.
      *
      * @param  list<array<string, mixed>>  $rows
      */
-    private function refuseSavedPages(string $type, array $rows): void
+    private function refuseSavedPages(string $type, array $rows, bool $locking = false): void
     {
         $model = RegistryFields::model($type);
         $pages = collect($rows)
@@ -949,7 +879,9 @@ class DocumentScanController extends Controller
             ->unique(fn (array $page) => $page['book_no'] . '|' . $page['page_no']);
 
         foreach ($pages as $page) {
-            $saved = $model::where('book_no', $page['book_no'])->where('page_no', $page['page_no'])->first();
+            $saved = $model::where('book_no', $page['book_no'])->where('page_no', $page['page_no'])
+                ->when($locking, fn ($query) => $query->lockForUpdate())
+                ->first();
             if ($saved === null) {
                 continue;
             }
@@ -962,8 +894,8 @@ class DocumentScanController extends Controller
 
     /**
      * Each row into the type's register table, linked to the saved record. A
-     * row whose book, page and register number are there already (the page
-     * saved again) is replaced, so a register entry is never there twice.
+     * register number may repeat on a page (the books have repeats), so every
+     * row is its own entry; a page saved already was refused before this.
      *
      * @param  list<array<string, mixed>>  $rows
      */
@@ -971,14 +903,7 @@ class DocumentScanController extends Controller
     {
         $model = RegistryFields::model($type);
         foreach ($rows as $attributes) {
-            $model::updateOrCreate(
-                [
-                    'book_no' => $attributes['book_no'],
-                    'page_no' => $attributes['page_no'],
-                    'reg_no' => $attributes['reg_no'],
-                ],
-                [...$attributes, 'civil_record_id' => $record->getKey()],
-            );
+            $model::create([...$attributes, 'civil_record_id' => $record->getKey()]);
         }
     }
 
@@ -1018,6 +943,34 @@ class DocumentScanController extends Controller
         }
 
         return $keep;
+    }
+
+    /**
+     * Step 4's "Columns → fields" choices, kept on the layout(s) as soon as they
+     * are made: the next page (and a resumed batch) starts with them, without
+     * waiting for a record to be saved. Only layouts of this document type.
+     */
+    public function saveFieldMaps(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'doc_type' => ['required', 'string', 'exists:document_types,key'],
+            'field_maps_json' => ['required', 'string', 'max:20000'],
+        ]);
+        $documentType = DocumentTypeDefinition::where('key', $validated['doc_type'])->firstOrFail();
+        $templates = DocumentTemplate::query()
+            ->where('document_type_id', $documentType->getKey())
+            ->get(['id', 'page_two_template_id']);
+        $allowed = $templates->pluck('id')
+            ->merge($templates->pluck('page_two_template_id')->filter())
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+
+        $maps = $this->fieldMapsToKeep($request, $documentType->key, $allowed);
+        $this->keepFieldMaps($maps);
+
+        return response()->json(['kept' => array_keys($maps)]);
     }
 
     /**

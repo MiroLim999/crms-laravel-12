@@ -11,7 +11,6 @@
              which has its own search beside its filters. Never filled in from the
              address bar: other pages use ?q= for their own searches. The "/" key
              and the empty-search check are in resources/js/record-search.js. --}}
-        @can('records.view')
             @unless (request()->routeIs('records.index'))
                 <div class="navbar-nav align-items-center">
                     <form action="{{ route('records.index') }}" method="GET"
@@ -26,7 +25,6 @@
                     </form>
                 </div>
             @endunless
-        @endcan
 
         <ul class="navbar-nav flex-row align-items-center ms-auto">
             {{-- Colour mode: handled by resources/js/theme.js --}}
@@ -54,7 +52,7 @@
                 </ul>
             </li>
             <li class="nav-item navbar-dropdown dropdown-user dropdown">
-                <a class="nav-link dropdown-toggle hide-arrow p-0" href="javascript:void(0);"
+                <a class="nav-link dropdown-toggle hide-arrow p-0" href="#"
                    data-bs-toggle="dropdown" aria-expanded="false">
                     <div class="avatar avatar-online">
                         <span class="avatar-initial rounded-circle bg-label-primary">

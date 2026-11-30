@@ -4,20 +4,39 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | Bootstrap Super Admin
+    | First-run setup
     |--------------------------------------------------------------------------
     |
-    | The one CRMS account, made by `php artisan db:seed`. This password is only
-    | the first one: the account must choose its own at the first sign-in, and
-    | running the seeder again never resets an existing account.
+    | There is no default account. While no account exists, every page leads to
+    | the Set up CRMS page, where the Super Admin's name, email and password are
+    | chosen once. By default that page only opens on the CRMS computer itself,
+    | so another PC on the network cannot claim the account first. Docker turns
+    | this off, since requests arrive from Docker's own network address: the
+    | page then asks for a one-time token that only the CRMS computer can read
+    | (php artisan crms:setup-token).
     |
     */
 
-    'super_admin' => [
-        'name' => env('CRMS_SUPER_ADMIN_NAME', 'Super Admin'),
-        'email' => env('CRMS_SUPER_ADMIN_EMAIL', 'superadmin@admin.com'),
-        'password' => env('CRMS_SUPER_ADMIN_PASSWORD', 'superadmin@admin.com'),
+    'setup' => [
+        'local_only' => (bool) env('CRMS_SETUP_LOCAL_ONLY', true),
     ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Trusted host names
+    |--------------------------------------------------------------------------
+    |
+    | Outside APP_ENV=local, a request whose Host header is not APP_URL's host
+    | (or a subdomain of it) or one of these names is refused, so links Laravel
+    | builds cannot be pointed at another site. Comma-separated host names or
+    | IP addresses, e.g. "localhost,127.0.0.1,192.168.1.20".
+    |
+    */
+
+    'trusted_hosts' => array_values(array_filter(array_map(
+        'trim',
+        explode(',', (string) env('CRMS_TRUSTED_HOSTS', 'localhost,127.0.0.1')),
+    ))),
 
     /*
     |--------------------------------------------------------------------------
@@ -59,5 +78,19 @@ return [
     'scan_batches' => [
         'keep_days' => (int) env('CRMS_SCAN_BATCH_KEEP_DAYS', 7),
     ],
+
+    /*
+    | Content-Security-Policy (App\Http\Middleware\SecurityHeaders): "enforce"
+    | (the browser blocks what the policy does not allow), "report-only" (it
+    | only warns in the console, for checking a change) or "off".
+    */
+    'csp' => env('CRMS_CSP', 'enforce'),
+
+    /*
+    | Saved records' files (scans, page images, line crops) are encrypted on
+    | disk with a key made from APP_KEY (App\Support\FileVault). Losing APP_KEY
+    | loses them: keep a copy of .env with the backups' passphrase.
+    */
+    'encrypt_files' => (bool) env('CRMS_ENCRYPT_FILES', true),
 
 ];

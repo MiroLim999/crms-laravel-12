@@ -1,44 +1,18 @@
 import { setDisclosureExpanded } from './disclosure-motion.js';
 
-export const RECORD_SPLIT_MIN = 35;
-export const RECORD_SPLIT_MAX = 75;
-export const RECORD_SPLIT_DEFAULT = 58;
 export const RECORD_SCAN_ZOOM_MIN = 1;
-export const RECORD_SCAN_ZOOM_MAX = 3;
+export const RECORD_SCAN_ZOOM_MAX = 10;
 export const RECORD_SCAN_WHEEL_STEP = 0.1;
+// A picked field's writing: 700%, as in the scan workspace's Check & Save.
+export const RECORD_SCAN_PICK_ZOOM = 7;
 
-export function clampRecordSplit(value) {
-    if (value === null || value === undefined || value === '') return RECORD_SPLIT_DEFAULT;
-
-    const numeric = Number(value);
-    if (!Number.isFinite(numeric)) return RECORD_SPLIT_DEFAULT;
-
-    return Math.min(RECORD_SPLIT_MAX, Math.max(RECORD_SPLIT_MIN, Math.round(numeric)));
-}
-
-export function recordSplitFromPointer(clientX, left, width) {
-    if (!Number.isFinite(width) || width <= 0) return RECORD_SPLIT_DEFAULT;
-
-    return clampRecordSplit(((clientX - left) / width) * 100);
-}
-
-export function recordSplitFromKey(key, current, largeStep = false) {
-    const step = largeStep ? 5 : 2;
-
-    return {
-        ArrowLeft: clampRecordSplit(current - step),
-        ArrowRight: clampRecordSplit(current + step),
-        Home: RECORD_SPLIT_MIN,
-        End: RECORD_SPLIT_MAX,
-    }[key] ?? null;
-}
-
-export function recordComparisonFrames(visible, stacked = false) {
-    const offset = stacked ? 'translateY(-1rem)' : 'translateX(-1.5rem)';
-    const hidden = { opacity: 0, transform: offset };
-    const shown = { opacity: 1, transform: 'translate(0, 0)' };
-
-    return visible ? [hidden, shown] : [shown, hidden];
+/**
+ * The zoom a picked field opens at. The workspace fits a two-page document's pages
+ * side by side (its 100% is half the width a page); here a page has the whole width,
+ * so half the zoom shows the writing at the same size.
+ */
+export function recordScanPickZoom(pages = 1) {
+    return clampRecordScanZoom(pages > 1 ? RECORD_SCAN_PICK_ZOOM / 2 : RECORD_SCAN_PICK_ZOOM);
 }
 
 export function clampRecordScanZoom(value) {
@@ -67,152 +41,11 @@ export function recordScanPanPosition(scrollLeft, scrollTop, movementX, movement
 }
 
 /**
- * The record page's scan and values: the split, the scan's zoom and pan, and
- * a value picked showing its box on the scan. Review & Export for a saved
- * record uses the same scan card, so it calls this too: `onActivate(fieldId)`
- * hears a box clicked on the scan, and the returned activateField(fieldId)
- * shows one.
+ * The record page's people (open, close, find), and the scan card of a saved
+ * record's Check & Save (zoom, pan, pages): there `onActivate(fieldId)` hears a
+ * box clicked on the scan, and the returned activateField(fieldId) shows one.
  */
 export function initRecordDetail(root, { onActivate = () => {} } = {}) {
-    const split = root.querySelector('[data-record-split]');
-    const splitter = root.querySelector('[data-record-splitter]');
-    const storageKey = 'crms.record-detail.scan-width';
-
-    if (split instanceof HTMLElement && splitter instanceof HTMLElement) {
-        let percentage = RECORD_SPLIT_DEFAULT;
-        let dragging = false;
-
-        try {
-            percentage = clampRecordSplit(window.localStorage.getItem(storageKey));
-        } catch {
-            // Storage may be unavailable in private or locked-down browsers.
-        }
-
-        const updateSplit = (nextPercentage, persist = false) => {
-            percentage = clampRecordSplit(nextPercentage);
-            split.style.setProperty('--record-scan-width', `${percentage}%`);
-            splitter.setAttribute('aria-valuenow', String(percentage));
-            splitter.setAttribute(
-                'aria-valuetext',
-                `Original scan ${percentage}%, verified data ${100 - percentage}%`,
-            );
-
-            if (!persist) return;
-            try {
-                window.localStorage.setItem(storageKey, String(percentage));
-            } catch {
-                // The live resize still works when persistence is unavailable.
-            }
-        };
-
-        const updateFromPointer = (event) => {
-            const bounds = split.getBoundingClientRect();
-            updateSplit(recordSplitFromPointer(event.clientX, bounds.left, bounds.width));
-        };
-
-        splitter.addEventListener('pointerdown', (event) => {
-            if (event.button !== 0 || !window.matchMedia('(min-width: 1200px)').matches) return;
-
-            event.preventDefault();
-            dragging = true;
-            splitter.setPointerCapture?.(event.pointerId);
-            split.classList.add('is-resizing');
-            updateFromPointer(event);
-        });
-
-        splitter.addEventListener('pointermove', (event) => {
-            if (dragging) updateFromPointer(event);
-        });
-
-        const finishResize = (event) => {
-            if (!dragging) return;
-
-            dragging = false;
-            split.classList.remove('is-resizing');
-            if (splitter.hasPointerCapture?.(event.pointerId)) {
-                splitter.releasePointerCapture(event.pointerId);
-            }
-            updateSplit(percentage, true);
-        };
-
-        splitter.addEventListener('pointerup', finishResize);
-        splitter.addEventListener('pointercancel', finishResize);
-        splitter.addEventListener('dblclick', () => updateSplit(RECORD_SPLIT_DEFAULT, true));
-        splitter.addEventListener('keydown', (event) => {
-            const nextPercentage = recordSplitFromKey(event.key, percentage, event.shiftKey);
-            if (nextPercentage === null) return;
-
-            event.preventDefault();
-            updateSplit(nextPercentage, true);
-        });
-
-        updateSplit(percentage);
-    }
-
-    const originalToggle = root.querySelector('[data-original-toggle]');
-    const originalToggleLabel = root.querySelector('[data-original-toggle-label]');
-    const scanCard = root.querySelector('.record-scan-card');
-    let comparisonVisible = false;
-    let comparisonAnimation = null;
-    let comparisonSequence = 0;
-
-    const setOriginalComparison = (visible) => {
-        if (!(split instanceof HTMLElement)) return;
-        if (visible === comparisonVisible && !split.classList.contains('is-closing-comparison')) return;
-
-        comparisonVisible = visible;
-        const sequence = ++comparisonSequence;
-        comparisonAnimation?.cancel();
-        comparisonAnimation = null;
-
-        originalToggle?.setAttribute('aria-pressed', String(visible));
-        if (originalToggleLabel) {
-            originalToggleLabel.textContent = visible ? 'Hide original' : 'Compare original';
-        }
-
-        const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        const canAnimate = scanCard instanceof HTMLElement
-            && typeof scanCard.animate === 'function'
-            && !reducedMotion;
-
-        if (visible) {
-            split.classList.remove('is-closing-comparison');
-            split.classList.add('is-comparing');
-            if (!canAnimate) return;
-
-            comparisonAnimation = scanCard.animate(
-                recordComparisonFrames(true, window.matchMedia('(max-width: 1199.98px)').matches),
-                { duration: 260, easing: 'cubic-bezier(.2, .72, .2, 1)' },
-            );
-            comparisonAnimation.finished.catch(() => undefined).then(() => {
-                if (comparisonSequence === sequence) comparisonAnimation = null;
-            });
-            return;
-        }
-
-        if (!split.classList.contains('is-comparing')) return;
-        if (!canAnimate) {
-            split.classList.remove('is-comparing', 'is-closing-comparison');
-            return;
-        }
-
-        split.classList.add('is-closing-comparison');
-        comparisonAnimation = scanCard.animate(
-            recordComparisonFrames(false, window.matchMedia('(max-width: 1199.98px)').matches),
-            { duration: 210, easing: 'cubic-bezier(.4, 0, 1, 1)' },
-        );
-        comparisonAnimation.finished.catch(() => undefined).then(() => {
-            if (comparisonSequence !== sequence) return;
-
-            comparisonAnimation = null;
-            split.classList.remove('is-comparing', 'is-closing-comparison');
-        });
-    };
-
-    originalToggle?.addEventListener('click', () => {
-        setOriginalComparison(!comparisonVisible);
-    });
-
     const setGroupExpanded = (group, expanded) => {
         const body = group.querySelector('.record-field-group__body');
         if (!(body instanceof HTMLElement)) return;
@@ -280,42 +113,101 @@ export function initRecordDetail(root, { onActivate = () => {} } = {}) {
     const viewport = root.querySelector('[data-scan-viewport]');
     const stage = root.querySelector('[data-scan-stage]');
     const zoomLabel = root.querySelector('[data-scan-zoom-reset]');
+    const scanImage = root.querySelector('[data-scan-image]');
     let zoom = 1;
 
-    const setZoom = (nextZoom, focalEvent = null) => {
-        const canKeepFocalPoint = viewport instanceof HTMLElement
-            && stage instanceof HTMLElement
-            && focalEvent !== null;
-        let focalPoint = null;
+    // Stops the glide to a picked field, while one moves.
+    let stopGlide = () => {};
 
-        if (canKeepFocalPoint) {
-            const bounds = viewport.getBoundingClientRect();
-            const stageWidth = stage.offsetWidth || 1;
-            const stageHeight = stage.offsetHeight || 1;
-            const localX = focalEvent.clientX - bounds.left;
-            const localY = focalEvent.clientY - bounds.top;
-            focalPoint = {
-                localX,
-                localY,
-                documentX: (viewport.scrollLeft + localX) / stageWidth,
-                documentY: (viewport.scrollTop + localY) / stageHeight,
-            };
-        }
-
-        const previousTransition = canKeepFocalPoint ? stage.style.transition : null;
-        if (canKeepFocalPoint) stage.style.transition = 'none';
-
-        zoom = clampRecordScanZoom(nextZoom);
+    const applyZoom = (nextZoom) => {
+        zoom = nextZoom;
         if (stage instanceof HTMLElement) stage.style.inlineSize = `${zoom * 100}%`;
         if (zoomLabel instanceof HTMLButtonElement) zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+    };
 
-        if (focalPoint && viewport instanceof HTMLElement && stage instanceof HTMLElement) {
-            viewport.scrollLeft = focalPoint.documentX * stage.offsetWidth - focalPoint.localX;
-            viewport.scrollTop = focalPoint.documentY * stage.offsetHeight - focalPoint.localY;
-            window.requestAnimationFrame(() => {
-                stage.style.transition = previousTransition ?? '';
-            });
-        }
+    /** Zoom by hand, about the pointer (or the middle of the view). */
+    const setZoom = (nextZoom, focalEvent = null) => {
+        stopGlide();
+        if (!(viewport instanceof HTMLElement) || !(stage instanceof HTMLElement)) return;
+
+        const bounds = viewport.getBoundingClientRect();
+        const localX = focalEvent ? focalEvent.clientX - bounds.left : viewport.clientWidth / 2;
+        const localY = focalEvent ? focalEvent.clientY - bounds.top : viewport.clientHeight / 2;
+        const documentX = (viewport.scrollLeft + localX) / (stage.offsetWidth || 1);
+        const documentY = (viewport.scrollTop + localY) / (stage.offsetHeight || 1);
+
+        applyZoom(clampRecordScanZoom(nextZoom));
+        viewport.scrollLeft = documentX * stage.offsetWidth - localX;
+        viewport.scrollTop = documentY * stage.offsetHeight - localY;
+    };
+
+    /**
+     * Glide to a picked field: zoomed in on its writing as the scan workspace's
+     * Check & Save does, with its box in the middle of the view.
+     */
+    const glideTo = (marker) => {
+        stopGlide();
+        if (!(viewport instanceof HTMLElement) || !(stage instanceof HTMLElement)) return;
+
+        const pages = Math.max(1, root.querySelectorAll('[data-scan-page-tab]').length);
+        const target = Math.max(zoom, recordScanPickZoom(pages));
+        const startZoom = zoom;
+        // What is in the middle of the view now, as fractions of the page.
+        const stageNow = stage.getBoundingClientRect();
+        const viewNow = viewport.getBoundingClientRect();
+        const anchor = {
+            x: (viewNow.left + viewport.clientWidth / 2 - stageNow.left) / Math.max(1, stageNow.width),
+            y: (viewNow.top + viewport.clientHeight / 2 - stageNow.top) / Math.max(1, stageNow.height),
+        };
+
+        const apply = (progress) => {
+            const eased = 1 - (1 - progress) ** 3;
+            applyZoom(startZoom * (target / startZoom) ** eased);
+
+            const view = viewport.getBoundingClientRect();
+            const page = stage.getBoundingClientRect();
+            const box = marker.getBoundingClientRect();
+            const middle = viewport.clientHeight / 2;
+            const from = {
+                left: viewport.scrollLeft + page.left + anchor.x * page.width - view.left - viewport.clientWidth / 2,
+                top: viewport.scrollTop + page.top + anchor.y * page.height - view.top - middle,
+            };
+            const to = {
+                left: viewport.scrollLeft + box.left + box.width / 2 - view.left - viewport.clientWidth / 2,
+                top: viewport.scrollTop + box.top + box.height / 2 - view.top - middle,
+            };
+            viewport.scrollLeft = from.left + (to.left - from.left) * eased;
+            viewport.scrollTop = from.top + (to.top - from.top) * eased;
+        };
+
+        let frame = 0;
+        const loading = scanImage instanceof HTMLImageElement && !scanImage.complete;
+        const finish = () => {
+            window.cancelAnimationFrame(frame);
+            viewport.removeEventListener('wheel', finish);
+            viewport.removeEventListener('pointerdown', finish);
+            scanImage?.removeEventListener('load', settle);
+            stopGlide = () => {};
+        };
+        // The other page's image came in after the glide began: its shape can differ.
+        const settle = () => {
+            finish();
+            apply(1);
+        };
+        stopGlide = finish;
+        if (loading) scanImage.addEventListener('load', settle);
+        viewport.addEventListener('wheel', finish, { passive: true });
+        viewport.addEventListener('pointerdown', finish);
+
+        const duration = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 420;
+        const began = performance.now();
+        const step = (now) => {
+            const progress = duration === 0 ? 1 : Math.min(1, Math.max(0, (now - began) / duration));
+            apply(progress);
+            if (progress < 1) frame = window.requestAnimationFrame(step);
+            else if (!loading) finish();
+        };
+        frame = window.requestAnimationFrame(step);
     };
 
     root.querySelector('[data-scan-zoom-out]')?.addEventListener('click', () => setZoom(zoom - 0.25));
@@ -390,13 +282,13 @@ export function initRecordDetail(root, { onActivate = () => {} } = {}) {
     }, true);
 
     // A record saved from a spread: one image at a time, with only its page's boxes.
-    const scanImage = root.querySelector('[data-scan-image]');
     const fullSizeLink = root.querySelector('[data-scan-full]');
     let shownPage = '1';
     const showScanPage = (page) => {
         const tab = root.querySelector(`[data-scan-page-tab="${page}"]`);
         if (!(tab instanceof HTMLElement) || !(scanImage instanceof HTMLImageElement)) return;
 
+        stopGlide();
         shownPage = String(page);
         scanImage.src = tab.dataset.src ?? scanImage.src;
         if (fullSizeLink instanceof HTMLAnchorElement && tab.dataset.full) fullSizeLink.href = tab.dataset.full;
@@ -409,49 +301,20 @@ export function initRecordDetail(root, { onActivate = () => {} } = {}) {
         tab.addEventListener('click', () => showScanPage(tab.dataset.scanPageTab));
     });
 
-    const activateField = (fieldId, scrollRow = false) => {
-        // Review & Export has no value rows: the box on the scan is enough.
-        const row = root.querySelector(`[data-record-field="${fieldId}"]`);
+    const activateField = (fieldId) => {
         const marker = root.querySelector(`[data-scan-marker="${fieldId}"]`);
         if (!(marker instanceof HTMLElement)) return;
         if ((marker.dataset.scanPage ?? '1') !== shownPage) showScanPage(marker.dataset.scanPage ?? '1');
 
-        setOriginalComparison(true);
-        root.querySelectorAll('.record-field-row.is-active, .record-scan-marker.is-active')
+        root.querySelectorAll('.record-scan-marker.is-active')
             .forEach((element) => element.classList.remove('is-active'));
-        row?.classList.add('is-active');
         marker.classList.add('is-active');
-        const group = row?.closest('.record-field-group');
-        if (group instanceof HTMLDetailsElement && !group.classList.contains('is-expanded')) {
-            setGroupExpanded(group, true);
-        }
-        setZoom(Math.max(zoom, 1.6));
-
-        window.requestAnimationFrame(() => {
-            if (viewport instanceof HTMLElement) {
-                viewport.scrollTo({
-                    left: Math.max(0, marker.offsetLeft + marker.offsetWidth / 2 - viewport.clientWidth / 2),
-                    top: Math.max(0, marker.offsetTop + marker.offsetHeight / 2 - viewport.clientHeight / 2),
-                    behavior: 'smooth',
-                });
-            }
-            if (scrollRow) row?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-        });
+        glideTo(marker);
     };
-
-    root.querySelectorAll('[data-record-field]').forEach((row) => {
-        const activate = () => activateField(row.dataset.recordField);
-        row.addEventListener('click', activate);
-        row.addEventListener('keydown', (event) => {
-            if (!['Enter', ' '].includes(event.key)) return;
-            event.preventDefault();
-            activate();
-        });
-    });
 
     root.querySelectorAll('[data-scan-marker]').forEach((marker) => {
         marker.addEventListener('click', () => {
-            activateField(marker.dataset.scanMarker, true);
+            activateField(marker.dataset.scanMarker);
             onActivate(marker.dataset.scanMarker);
         });
     });

@@ -1,0 +1,38 @@
+# Optional: lets other computers on the office network open CRMS, over HTTPS only.
+#
+# Without this file CRMS answers only on this computer (127.0.0.1). Before using
+# it, do every step of docs/DOCKER-SETUP.md, "Open CRMS to the office network":
+# a certificate in docker-data/tls, CRMS_LAN_IP and CRMS_TRUSTED_HOSTS in .env,
+# and a firewall rule that lets in the office network and nobody else.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.lan.yml up -d --build
+#
+# Use the same two -f flags for every later command (up, ps, logs). A plain
+# "docker compose up -d" puts CRMS back on this computer only.
+
+services:
+  nginx:
+    # HTTPS on 443 (and 80, which only redirects to it), on this computer's
+    # office-network address only, not on every network it is connected to.
+    # This computer itself keeps https://localhost.
+    ports: !override
+      - "${CRMS_LAN_IP:?Set CRMS_LAN_IP in .env: this computer's office-network address}:443:8443"
+      - "${CRMS_LAN_IP}:80:8080"
+      - "127.0.0.1:443:8443"
+    volumes:
+      # lan.conf: HTTPS with the certificate below; HTTP only redirects.
+      - ./docker/nginx/lan.conf:/etc/nginx/conf.d/default.conf:ro
+      # crms.crt and crms.key, made as docs/DOCKER-SETUP.md shows.
+      - type: bind
+        source: ./docker-data/tls
+        target: /etc/nginx/tls
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--no-check-certificate", "-O", "/dev/null", "https://127.0.0.1:8443/build/manifest.json"]
+
+  web:
+    environment:
+      # The sign-in cookie is sent over HTTPS only, never in the clear.
+      SESSION_SECURE_COOKIE: "true"

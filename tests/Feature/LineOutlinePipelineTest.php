@@ -17,7 +17,6 @@ use App\Services\Lines\LineMarkersException;
 use App\Services\Lines\PageLineReader;
 use App\Services\Ocr\OcrServiceException;
 use Closure;
-use Database\Seeders\DocumentTemplateSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Http\Client\Request as HttpRequest;
@@ -48,7 +47,7 @@ class LineOutlinePipelineTest extends TestCase
         parent::setUp();
 
         Storage::fake('local');
-        $this->seed(DocumentTemplateSeeder::class);
+        $this->makeStarterLayouts();
         OcrModel::create(['key' => 'test-model', 'label' => 'Test model']);
 
         $this->ocrCalls = [];
@@ -72,7 +71,7 @@ class LineOutlinePipelineTest extends TestCase
     public function test_finishing_align_stores_the_page_and_queues_line_detection(): void
     {
         Queue::fake();
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         $template = $this->ledgerTemplate();
 
         $response = $this->actingAs($user)
@@ -103,7 +102,7 @@ class LineOutlinePipelineTest extends TestCase
             ['name' => 'Page', 'box' => [0.6, 0.8, 0.1, 0.05], 'angle' => 0],
         ];
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->withHeader('Accept', 'application/json')
             ->post(route('documents.pages.store'), [
                 'document_template_id' => $this->ledgerTemplate()->getKey(),
@@ -126,7 +125,7 @@ class LineOutlinePipelineTest extends TestCase
             ['name' => 'Remarks', 'box' => [0.1, 0.8, 0.3, 0.05], 'person_group' => 451, 'person_field_order' => 0],
         ];
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->withHeader('Accept', 'application/json')
             ->post(route('documents.pages.store'), [
                 'document_template_id' => $this->ledgerTemplate()->getKey(),
@@ -219,7 +218,7 @@ class LineOutlinePipelineTest extends TestCase
         // No scan yet: the defaults.
         $this->assertSame(['find' => 20.0, 'read' => 5.0, 'detect' => 20.0], PageRun::typicalSeconds());
 
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         $run = fn (string $mode, string $outcome, ?int $ms, ?int $readMs = null) => PageRun::create([
             'user_id' => $user->getKey(), 'mode' => $mode, 'outcome' => $outcome,
             'duration_ms' => $ms, 'read_ms' => $readMs,
@@ -333,7 +332,7 @@ class LineOutlinePipelineTest extends TestCase
     public function test_a_page_queued_again_without_its_file_gets_its_own_copy_of_the_original(): void
     {
         Queue::fake();
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         $template = $this->ledgerTemplate();
         $disk = Storage::disk('local');
         $upload = fn (array $extra) => $this->actingAs($user)
@@ -372,7 +371,7 @@ class LineOutlinePipelineTest extends TestCase
         $this->assertSame($before, DocumentPage::count());
 
         // Another account's page is never copied from.
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->withHeader('Accept', 'application/json')
             ->post(route('documents.pages.store'), [
                 'document_template_id' => $template->getKey(),
@@ -467,7 +466,7 @@ class LineOutlinePipelineTest extends TestCase
             ->assertStatus(409);
 
         $detected = $this->detectedPage();
-        $this->actingAs(User::factory()->superAdmin()->create())->withHeader('Accept', 'application/json')
+        $this->actingAs(User::factory()->create())->withHeader('Accept', 'application/json')
             ->post(route('documents.pages.queue', $detected), $scan())
             ->assertNotFound();
         $this->actingAs($detected->creator)->withHeader('Accept', 'application/json')
@@ -484,7 +483,7 @@ class LineOutlinePipelineTest extends TestCase
             ->postJson(route('documents.pages.cancel', $page))
             ->assertOk()
             ->assertJsonPath('status', DocumentPage::STATUS_READY);
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->postJson(route('documents.pages.cancel', $page))
             ->assertNotFound();
     }
@@ -494,7 +493,7 @@ class LineOutlinePipelineTest extends TestCase
         Queue::fake();
         $this->app->instance(LineMarkers::class, $this->stubMarkers());
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->withHeader('Accept', 'application/json')
             ->post(route('documents.pages.snap'), [
                 'page' => UploadedFile::fake()->image('page.png', 800, 600),
@@ -511,17 +510,236 @@ class LineOutlinePipelineTest extends TestCase
         $this->assertSame(0, DocumentPage::count());
         Queue::assertNothingPushed();
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->postJson(route('documents.pages.snap'), ['geometry_json' => json_encode($this->geometry())])
             ->assertUnprocessable()
             ->assertJsonValidationErrors('page');
+    }
+
+    public function test_column_edges_a_square_moved_sideways_reach_the_scan_as_points_top_to_bottom(): void
+    {
+        $markers = new class extends LineMarkers
+        {
+            /** @var list<array<string, mixed>> */
+            public array $calls = [];
+
+            public function __construct() {}
+
+            public function snap(string $imagePath, array $geometry, bool $linesOnly = false): array
+            {
+                $this->calls[] = $geometry;
+
+                return ['fit' => ['fitted' => false], 'geometry' => $geometry, 'size' => [800, 600],
+                    'lines' => ['vertical' => [], 'horizontal' => []]];
+            }
+        };
+        $this->app->instance(LineMarkers::class, $markers);
+        $user = User::factory()->create();
+        // Column 1's right edge and column 2's left edge are one square: both get the same points (given
+        // here bottom to top: they are sent top to bottom). Nothing else moved.
+        $edge = [[0.55, 0.4], [0.5, 0.1]];
+        $post = fn (array $edges) => $this->actingAs($user)->withHeader('Accept', 'application/json')
+            ->post(route('documents.pages.snap'), [
+                'page' => UploadedFile::fake()->image('page.png', 800, 600),
+                'geometry_json' => json_encode($this->geometry() + ['column_edges' => $edges], JSON_THROW_ON_ERROR),
+            ]);
+
+        $post([[null, $edge], [$edge, null]])->assertOk();
+        $this->assertSame([[null, [[0.5, 0.1], [0.55, 0.4]]], [[[0.5, 0.1], [0.55, 0.4]], null]],
+            $markers->calls[0]['column_edges']);
+
+        // One pair per column or they are left out (the edges are found on the page), and so are empty ones.
+        $post([[null, $edge]])->assertOk();
+        $this->assertArrayNotHasKey('column_edges', $markers->calls[1]);
+        $post([[null, null], [null, null]])->assertOk();
+        $this->assertArrayNotHasKey('column_edges', $markers->calls[2]);
+        // A point off the page is refused.
+        $post([[null, [[0.5, 0.1], [1.4, 0.4]]], [null, null]])->assertUnprocessable();
+    }
+
+    public function test_four_corners_clicked_in_align_snap_the_grid_from_there(): void
+    {
+        $markers = new class extends LineMarkers
+        {
+            /** @var list<array<string, mixed>> */
+            public array $calls = [];
+
+            public function __construct() {}
+
+            public function snap(string $imagePath, array $geometry, bool $linesOnly = false): array
+            {
+                $this->calls[] = ['snap' => true];
+
+                return ['fit' => ['fitted' => false], 'geometry' => $geometry, 'size' => [800, 600],
+                    'lines' => ['vertical' => [], 'horizontal' => []]];
+            }
+
+            public function snapFromCorners(string $imagePath, array $geometry, array $corners, ?int $rows = null, ?int $columns = null, array $edgePoints = []): array
+            {
+                $this->calls[] = ['corners' => $corners, 'rows' => $rows, ...($columns !== null ? ['columns' => $columns] : []),
+                    ...($edgePoints !== [] ? ['edge_points' => $edgePoints] : [])];
+                if ($corners[0] === [0.5, 0.5]) {
+                    throw new LineMarkersException('Line detection failed: ValueError: The four corners are too close together: click the corners of the whole table.');
+                }
+
+                return ['fit' => ['fitted' => true, 'flexible' => true, 'corners' => true,
+                    'rows' => ['from_page' => true, 'count' => 3, 'template' => 3, 'estimated' => [2]],
+                    'ruled_tilts' => [0.0, 0.0, 0.0, 0.0], 'ruled_bends' => [null, null, null, null]],
+                    'geometry' => $geometry, 'size' => [800, 600],
+                    'lines' => ['vertical' => [0.05, 0.8], 'horizontal' => [0.1, 0.4]]];
+            }
+        };
+        $this->app->instance(LineMarkers::class, $markers);
+        $user = User::factory()->create();
+        $post = fn (array $extra) => $this->actingAs($user)->withHeader('Accept', 'application/json')
+            ->post(route('documents.pages.snap'), [
+                'page' => UploadedFile::fake()->image('page.png', 800, 600),
+                'geometry_json' => json_encode($this->geometry(), JSON_THROW_ON_ERROR),
+                ...$extra,
+            ]);
+        $corners = [[0.05, 0.1], [0.8, 0.1], [0.8, 0.4], [0.05, 0.4]];
+
+        $post(['corners' => $corners, 'rows' => 3])
+            ->assertOk()
+            ->assertJsonPath('fitted', true)
+            ->assertJsonPath('rows.estimated', [2])
+            ->assertJsonPath('lines.vertical', [0.05, 0.8]);
+        // The corners reach line_markers.py as clicked, with the rows; Snap's own search is not run.
+        $this->assertSame([['corners' => $corners, 'rows' => 3]], $markers->calls);
+
+        // Without rows the markers' own are kept.
+        $post(['corners' => $corners])->assertOk();
+        $this->assertNull($markers->calls[1]['rows']);
+
+        // A page whose columns were all deleted: the columns typed for its new grid reach the script too.
+        $post(['corners' => $corners, 'rows' => 20, 'columns' => 11])->assertOk();
+        $this->assertSame(['corners' => $corners, 'rows' => 20, 'columns' => 11], array_pop($markers->calls));
+
+        // Extra dots double-clicked onto a curled outline reach the script too.
+        $edgePoints = [[0.4, 0.12], [0.81, 0.25]];
+        $post(['corners' => $corners, 'rows' => 3, 'edge_points' => $edgePoints])->assertOk();
+        $this->assertSame(['corners' => $corners, 'rows' => 3, 'edge_points' => $edgePoints], array_pop($markers->calls));
+
+        // Corners too close together: the reason in plain words, without the script's prefix.
+        $post(['corners' => [[0.5, 0.5], [0.51, 0.5], [0.51, 0.51], [0.5, 0.51]]])
+            ->assertUnprocessable()
+            ->assertJsonPath('message', 'The four corners are too close together: click the corners of the whole table.');
+
+        // Three corners, or one off the page, are refused before anything runs.
+        $post(['corners' => array_slice($corners, 0, 3)])->assertUnprocessable()->assertJsonValidationErrors('corners');
+        $post(['corners' => [[0.05, 0.1], [1.3, 0.1], [0.8, 0.4], [0.05, 0.4]]])
+            ->assertUnprocessable()->assertJsonValidationErrors('corners.1.0');
+        $post(['corners' => $corners, 'rows' => 0])->assertUnprocessable()->assertJsonValidationErrors('rows');
+        $this->assertCount(3, $markers->calls);
+
+        // No corners: Snap to table as before.
+        $post([])->assertOk()->assertJsonPath('fitted', false);
+        $this->assertSame(['snap' => true], $markers->calls[3]);
+    }
+
+    public function test_snap_to_table_sends_bent_row_lines_and_returns_the_grid_bent_onto_the_page(): void
+    {
+        $markers = new class extends LineMarkers
+        {
+            /** @var list<array{geometry: array<string, mixed>, linesOnly: bool}> */
+            public array $calls = [];
+
+            public function __construct() {}
+
+            public function snap(string $imagePath, array $geometry, bool $linesOnly = false): array
+            {
+                $this->calls[] = ['geometry' => $geometry, 'linesOnly' => $linesOnly];
+                $fit = $linesOnly ? ['fitted' => false] : [
+                    'fitted' => true, 'flexible' => true,
+                    'rows' => ['from_page' => true, 'count' => 3, 'template' => 3, 'estimated' => []],
+                    'ruled_tilts' => [0.0, 0.4, 0.0, 0.0],
+                    'ruled_bends' => [null, [[0.0, 0.004], [0.004, 0.0]], null, null],
+                ];
+
+                return ['fit' => $fit, 'geometry' => $geometry, 'size' => [800, 600],
+                    'lines' => ['vertical' => [0.05], 'horizontal' => [0.1]]];
+            }
+        };
+        $this->app->instance(LineMarkers::class, $markers);
+        $bent = [[0.05, 0.2], [0.5, 0.21], [0.8, 0.2]];
+        $geometry = $this->geometry() + ['ruled_paths' => [
+            [[0.05, 0.1], [0.8, 0.1]], $bent, [[0.8, 0.3], [0.05, 0.3]], [[0.05, 0.4], [0.8, 0.4]],
+        ]];
+        $user = User::factory()->create();
+
+        $this->actingAs($user)->withHeader('Accept', 'application/json')
+            ->post(route('documents.pages.snap'), [
+                'page' => UploadedFile::fake()->image('page.png', 800, 600),
+                'geometry_json' => json_encode($geometry, JSON_THROW_ON_ERROR),
+            ])
+            ->assertOk()
+            ->assertJsonPath('flexible', true)
+            ->assertJsonPath('tilts', [0, 0.4, 0, 0])
+            ->assertJsonPath('bends.1', [[0, 0.004], [0.004, 0]]);
+
+        // The bent lines reach line_markers.py, each one left to right.
+        $sent = $markers->calls[0]['geometry']['ruled_paths'];
+        $this->assertSame($bent, $sent[1]);
+        $this->assertSame([[0.05, 0.3], [0.8, 0.3]], $sent[2]);
+        $this->assertFalse($markers->calls[0]['linesOnly']);
+
+        // As a page opens only its printed lines are asked for.
+        $this->actingAs($user)->withHeader('Accept', 'application/json')
+            ->post(route('documents.pages.snap'), [
+                'page' => UploadedFile::fake()->image('page.png', 800, 600),
+                'geometry_json' => json_encode($this->geometry(), JSON_THROW_ON_ERROR),
+                'lines_only' => '1',
+            ])
+            ->assertOk()
+            ->assertJsonPath('fitted', false)
+            ->assertJsonPath('lines.horizontal', [0.1]);
+        $this->assertTrue($markers->calls[1]['linesOnly']);
+        $this->assertArrayNotHasKey('ruled_paths', $markers->calls[1]['geometry']);
+
+        // The same page again (a page switch, a spread): its lines are remembered, Python is not started again.
+        $this->actingAs($user)->withHeader('Accept', 'application/json')
+            ->post(route('documents.pages.snap'), [
+                'page' => UploadedFile::fake()->image('page.png', 800, 600),
+                'geometry_json' => json_encode($this->geometry(), JSON_THROW_ON_ERROR),
+                'lines_only' => '1',
+            ])
+            ->assertOk()
+            ->assertJsonPath('lines.horizontal', [0.1]);
+        $this->assertCount(2, $markers->calls);
+
+        // Paths that do not match the row lines one for one are left out: the rows are read straight.
+        $this->actingAs($user)->withHeader('Accept', 'application/json')
+            ->post(route('documents.pages.snap'), [
+                'page' => UploadedFile::fake()->image('page.png', 800, 600),
+                'geometry_json' => json_encode($this->geometry() + ['ruled_paths' => [$bent]], JSON_THROW_ON_ERROR),
+            ])
+            ->assertOk();
+        $this->assertArrayNotHasKey('ruled_paths', $markers->calls[2]['geometry']);
+
+        // A point off the page is refused.
+        $this->actingAs($user)->withHeader('Accept', 'application/json')
+            ->post(route('documents.pages.snap'), [
+                'page' => UploadedFile::fake()->image('page.png', 800, 600),
+                'geometry_json' => json_encode(['ruled_paths' => [[[0.05, 1.4], [0.8, 0.1]], $bent, $bent, $bent]] + $this->geometry(), JSON_THROW_ON_ERROR),
+            ])
+            ->assertUnprocessable();
+
+        // Every field deleted: Snap still runs, and finds the page's table from scratch.
+        $this->actingAs($user)->withHeader('Accept', 'application/json')
+            ->post(route('documents.pages.snap'), [
+                'page' => UploadedFile::fake()->image('page.png', 800, 600),
+                'geometry_json' => json_encode(['columns' => [], 'ruled_ys' => [], 'fields' => []], JSON_THROW_ON_ERROR),
+            ])
+            ->assertOk();
+        $this->assertSame([], $markers->calls[3]['geometry']['columns']);
+        $this->assertSame([], $markers->calls[3]['geometry']['fields']);
     }
 
     public function test_detect_is_queued_as_detection_only(): void
     {
         Queue::fake();
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->withHeader('Accept', 'application/json')
             ->post(route('documents.pages.store'), [
                 'document_template_id' => $this->ledgerTemplate()->getKey(),
@@ -537,7 +755,7 @@ class LineOutlinePipelineTest extends TestCase
     public function test_row_lines_set_by_hand_are_marked_so_detect_keeps_them(): void
     {
         Queue::fake();
-        $account = User::factory()->superAdmin()->create();
+        $account = User::factory()->create();
         $send = fn (array $geometry) => $this->actingAs($account)
             ->withHeader('Accept', 'application/json')
             ->post(route('documents.pages.store'), [
@@ -621,7 +839,7 @@ class LineOutlinePipelineTest extends TestCase
             ->get(route('documents.pages.image', $page))
             ->assertOk()
             ->assertHeader('Content-Type', 'image/png');
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->get(route('documents.pages.image', $page))
             ->assertNotFound();
     }
@@ -659,7 +877,7 @@ class LineOutlinePipelineTest extends TestCase
         $geometry = $this->geometry();
         $geometry['ruled_ys'] = [];
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->withHeader('Accept', 'application/json')
             ->post(route('documents.pages.store'), [
                 'document_template_id' => $this->ledgerTemplate()->getKey(),
@@ -783,7 +1001,7 @@ class LineOutlinePipelineTest extends TestCase
     {
         $page = $this->processedPage();
         $line = $page->lines->first();
-        $stranger = User::factory()->superAdmin()->create();
+        $stranger = User::factory()->create();
 
         $this->actingAs($stranger)->getJson(route('documents.pages.show', $page))->assertNotFound();
         $this->actingAs($stranger)
@@ -960,7 +1178,7 @@ class LineOutlinePipelineTest extends TestCase
             ->assertJsonPath('line.text', $name->ocr_text);
 
         // Someone else's page, or a page still being outlined, is refused.
-        $this->actingAs(User::factory()->superAdmin()->create())->postJson($route, ['needed' => true])->assertNotFound();
+        $this->actingAs(User::factory()->create())->postJson($route, ['needed' => true])->assertNotFound();
         $page->forceFill(['status' => DocumentPage::STATUS_DETECTED])->save();
         $this->actingAs($page->creator)->postJson($route, ['needed' => true])->assertStatus(409);
         $this->assertSame([], $name->fresh()->flags);
@@ -1084,12 +1302,17 @@ class LineOutlinePipelineTest extends TestCase
         $this->assertSame(1, $field->line_row);
         $this->assertSame([], $field->line_flags);
         $this->assertEqualsWithDelta(0.05, $field->polygon[0][0], 0.00001);
-        $this->assertSame($cropBytes, Storage::disk('local')->get($field->crop_path));
+        // Kept byte for byte, and encrypted on disk (App\Support\FileVault).
+        $cropFile = Storage::disk('local')->path($field->crop_path);
+        $this->assertTrue(\App\Support\FileVault::isEncrypted($cropFile));
+        $this->assertSame($cropBytes, \App\Support\FileVault::contents($cropFile));
 
         // The outlines are fractions of this page, which Detect may have
         // straightened, so the record keeps it, byte for byte.
         $this->assertSame('records/'.$record->getKey().'/page.png', $record->page_image_path);
-        $this->assertSame($pageBytes, Storage::disk('local')->get($record->page_image_path));
+        $pageFile = Storage::disk('local')->path($record->page_image_path);
+        $this->assertTrue(\App\Support\FileVault::isEncrypted($pageFile));
+        $this->assertSame($pageBytes, \App\Support\FileVault::contents($pageFile));
 
         $this->assertDatabaseCount('document_pages', 0);
         $this->assertDatabaseCount('page_lines', 0);
@@ -1128,7 +1351,7 @@ class LineOutlinePipelineTest extends TestCase
         $page = $this->processedPage();
         $line = $page->lines->first();
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->withHeader('Accept', 'application/json')
             ->post(route('documents.store'), [
                 'doc_type' => DocumentType::Birth->value,
@@ -1291,7 +1514,7 @@ class LineOutlinePipelineTest extends TestCase
 
     public function test_scan_all_can_ask_whether_the_ocr_service_is_up(): void
     {
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         Http::swap(new HttpFactory);
         Http::fake(['*/health' => Http::failedConnection()]);
         $this->actingAs($user)->getJson(route('documents.ocr-status'))
@@ -1310,7 +1533,7 @@ class LineOutlinePipelineTest extends TestCase
 
     public function test_workspace_offers_ledger_columns_as_markers_and_legacy_rectangles_unchanged(): void
     {
-        $account = User::factory()->superAdmin()->create();
+        $account = User::factory()->create();
         $legacy = DocumentTemplate::activeFor(DocumentType::Birth);
         $legacyBoxes = $legacy->fields->map->toBox()->values()->all();
 
@@ -1637,7 +1860,7 @@ class LineOutlinePipelineTest extends TestCase
             ->assertJsonValidationErrors('geometry.ruled_ys');
 
         // Another user's unsubmitted page does not exist for them.
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->withHeader('Accept', 'application/json')
             ->putJson(route('documents.pages.reoutline', $page), [
                 'geometry_json' => json_encode($this->geometry(), JSON_THROW_ON_ERROR),
@@ -1848,7 +2071,7 @@ class LineOutlinePipelineTest extends TestCase
             ->assertJsonValidationErrors(['column_index', 'row']);
 
         // Not another user's page.
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->patchJson(route('documents.pages.lines.place', ['page' => $page, 'line' => $between]), [
                 'column_index' => 0,
                 'row' => 2,
@@ -1921,7 +2144,7 @@ class LineOutlinePipelineTest extends TestCase
         $this->actingAs($page->creator)
             ->patchJson(route('documents.pages.rows', $page), ['moves' => [['from' => 1, 'to' => 2], ['from' => 1, 'to' => 3]]])
             ->assertUnprocessable();
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->patchJson(route('documents.pages.rows', $page), ['moves' => [['from' => 1, 'to' => 2]]])
             ->assertNotFound();
     }
@@ -2107,7 +2330,7 @@ class LineOutlinePipelineTest extends TestCase
             ->assertStatus(409);
         $page->forceFill(['status' => DocumentPage::STATUS_READY])->save();
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->postJson(route('documents.pages.lines.store', $page), [
                 'polygon' => [[10, 10], [50, 10], [50, 30]],
             ])
@@ -2126,7 +2349,7 @@ class LineOutlinePipelineTest extends TestCase
             ->assertNotFound();
 
         // Another user's unsubmitted page does not exist for them.
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->deleteJson(route('documents.pages.lines.destroy', ['page' => $page, 'line' => $line]))
             ->assertNotFound();
 
@@ -2201,7 +2424,7 @@ class LineOutlinePipelineTest extends TestCase
         $template = $this->ledgerTemplate();
         $page = DocumentPage::create([
             'document_template_id' => $template->getKey(),
-            'created_by' => User::factory()->superAdmin()->create()->getKey(),
+            'created_by' => User::factory()->create()->getKey(),
             'status' => DocumentPage::STATUS_QUEUED,
             'image_path' => '',
             'width' => 800,
@@ -2288,7 +2511,7 @@ class LineOutlinePipelineTest extends TestCase
                     'fit' => ['fitted' => true]]);
             }
 
-            public function snap(string $imagePath, array $geometry): array
+            public function snap(string $imagePath, array $geometry, bool $linesOnly = false): array
             {
                 // Fitted to the page's table, whose rows go one further than the
                 // template's; the last line has no printed rule (estimated).

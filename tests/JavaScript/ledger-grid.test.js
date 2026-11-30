@@ -2,13 +2,19 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+    columnsSideBySide,
     addColumn,
+    addColumnWhereRoom,
     clampRuledY,
     columnBand,
+    columnEdgePaths,
+    columnsOnLines,
     distributeRuledYs,
     fieldsOverLedger,
     fieldsToColumns,
+    fitBends,
     fitColumnsToPrinted,
+    MAX_BEND_POINTS,
     clampRowAngle,
     fitTilts,
     followFirstAndLastLine,
@@ -21,6 +27,7 @@ import {
     nearestLine,
     remapRuledYs,
     respaceTilts,
+    rowLinePaths,
     rowLineY,
     shiftRuledYs,
     tiltColumns,
@@ -137,6 +144,30 @@ test('with no room at the right, an added column takes half of the last column',
     close([added.boxes[1].x, added.boxes[1].w, added.boxes[2].x, added.boxes[2].w], [0.75, 0.12, 0.87, 0.12]);
     assert.equal(addColumn([column('A', 0.5, 0.2, 0.6, 0.015)], { name: 'B', kind: 'column' }, 0), null, 'too narrow to split');
     assert.equal(addColumn([{ name: 'Field', x: 0.1, y: 0.1, w: 0.2, h: 0.1 }], { name: 'C' }), null, 'no table');
+});
+
+test('columns added one after another never lie on top of each other', () => {
+    // A table reaching near the right edge, then many columns added (as the builder's "+" does).
+    let boxes = [column('A', 0.05, 0.2, 0.6, 0.3), column('B', 0.35, 0.2, 0.6, 0.3), column('C', 0.65, 0.2, 0.6, 0.3)];
+    for (let n = 0; n < 8; n += 1) {
+        const added = addColumnWhereRoom(boxes, { name: `New ${n}`, kind: 'column' });
+        assert.ok(added, `column ${n} found room`);
+        boxes = added.boxes;
+    }
+
+    const columns = boxes.filter((box) => box.kind === 'column').sort((a, b) => a.x - b.x);
+    assert.equal(columns.length, 11);
+    columns.forEach((box) => assert.ok(box.x >= 0 && box.x + box.w <= 1 + 1e-9, `${box.name} is on the page`));
+    columns.slice(1).forEach((box, index) => {
+        const before = columns[index];
+        assert.ok(box.x >= before.x + before.w - 1e-9, `${box.name} starts where ${before.name} ends, not on it`);
+    });
+    // The room is shared: no column is squeezed far thinner than the rest.
+    const widths = columns.map((box) => box.w);
+    assert.ok(Math.min(...widths) >= Math.max(...widths) / 2 - 1e-9, `widths stay even: ${widths.map((w) => w.toFixed(3))}`);
+    // With room at the right, a column still goes there, the others untouched.
+    const roomy = addColumnWhereRoom([column('A', 0.05, 0.2, 0.6, 0.1)], { name: 'B', kind: 'column' });
+    close([roomy.boxes[1].x, roomy.boxes[1].w], [0.15, 0.1]);
 });
 
 test('with no columns left, the first one goes where it is told', () => {
@@ -405,4 +436,138 @@ test('after a missed row is added, the other fields on it merge into their colum
     assert.equal(result.added, 0);
     assert.deepEqual(result.ys, ys);
     assert.deepEqual(result.boxes.map((box) => box.kind), ['column', 'column']);
+});
+
+test('columns sit on the first and last row lines where a tilted line crosses them', () => {
+    const column = (x) => ({ kind: 'column', name: `c${x}`, x, y: 0.2, w: 0.1, h: 0.6 });
+    const boxes = [column(0.1), column(0.8), { kind: 'field', name: 'date', x: 0.1, y: 0.05, w: 0.2, h: 0.05 }];
+    const ys = [0.21, 0.5, 0.79];
+    // The first line slopes down 1° to the right (on a square page), the others are level.
+    const fitted = columnsOnLines(boxes, ys, [1, 0, 0], 1);
+    const slope = Math.tan(Math.PI / 180);
+    assert.ok(Math.abs(fitted[0].y - (0.21 + slope * (0.15 - 0.5))) < 1e-4);
+    assert.ok(Math.abs(fitted[1].y - (0.21 + slope * (0.85 - 0.5))) < 1e-4);
+    assert.ok(fitted[1].y > fitted[0].y);
+    assert.ok(Math.abs(fitted[0].y + fitted[0].h - 0.79) < 1e-4);
+    // A field is not a column: left alone.
+    assert.equal(fitted[2], boxes[2]);
+    // On the lines already: nothing changes.
+    assert.equal(columnsOnLines(fitted, ys, [1, 0, 0], 1), fitted);
+    // A column set well apart from the lines (more than a row away) stays where it is.
+    const apart = [{ ...column(0.1), y: 0.02, h: 0.9 }];
+    const rows = [0.3, 0.35, 0.4, 0.45, 0.5];
+    assert.equal(columnsOnLines(apart, rows, rows.map(() => 0), 1), apart);
+});
+
+test('a bent line is followed too: the column top is the middle of its bent ends', () => {
+    const boxes = [{ kind: 'column', name: 'a', x: 0.2, y: 0.2, w: 0.2, h: 0.6 }];
+    const fitted = columnsOnLines(boxes, [0.2, 0.8], [0, 0], 1, [[[0.01, 0.03]], null]);
+    assert.ok(Math.abs(fitted[0].y - 0.22) < 1e-4);
+    assert.ok(Math.abs(fitted[0].y + fitted[0].h - 0.8) < 1e-4);
+});
+
+test('Align lines every column up on the first and last row lines, however far off it was', () => {
+    const boxes = [
+        { kind: 'column', name: 'A', x: 0.1, y: 0.05, w: 0.2, h: 0.9 },
+        { kind: 'column', name: 'B', x: 0.3, y: 0.2, w: 0.2, h: 0.5 },
+    ];
+    const ys = [0.3, 0.35, 0.4, 0.45, 0.5];
+    // Further off than a row: left alone unless asked.
+    assert.equal(columnsOnLines(boxes, ys), boxes);
+    const tidy = columnsOnLines(boxes, ys, [], 1, null, { always: true });
+    tidy.forEach((box) => {
+        assert.ok(Math.abs(box.y - 0.3) < 1e-6);
+        assert.ok(Math.abs(box.y + box.h - 0.5) < 1e-6);
+    });
+});
+
+test('overlapping neighbour columns meet half way; a sliver of a gap closes; a real gap stays', () => {
+    const boxes = [
+        { kind: 'column', name: 'A', x: 0.10, y: 0.1, w: 0.22, h: 0.8 },
+        { kind: 'column', name: 'B', x: 0.30, y: 0.1, w: 0.20, h: 0.8 },
+        { kind: 'column', name: 'C', x: 0.503, y: 0.1, w: 0.1, h: 0.8 },
+        { kind: 'column', name: 'D', x: 0.70, y: 0.1, w: 0.1, h: 0.8 },
+        { kind: 'field', name: 'Year', x: 0.2, y: 0.0, w: 0.5, h: 0.05 },
+    ];
+    const next = columnsSideBySide(boxes);
+    const [a, b, c, d, field] = next;
+    // A and B overlapped by 0.02: they share the middle, 0.31.
+    assert.ok(Math.abs(a.x + a.w - 0.31) < 1e-6);
+    assert.ok(Math.abs(b.x - 0.31) < 1e-6);
+    assert.ok(Math.abs(b.x + b.w - 0.5) < 1e-6 || Math.abs(b.x + b.w - c.x) < 1e-6);
+    // B and C: a 0.003 sliver closed.
+    assert.ok(Math.abs(b.x + b.w - c.x) < 1e-6);
+    // C and D: a real gap (a column left out) stays.
+    assert.ok(Math.abs(d.x - 0.70) < 1e-6);
+    assert.equal(field, boxes[4]);
+    // Already side by side: nothing moves.
+    assert.equal(columnsSideBySide(next), next);
+});
+
+test('points added inside a column are kept with a line’s bends, sorted, at most MAX_BEND_POINTS', () => {
+    const many = [[0.9, 0.01], [0.1, 0.01], [0.5, -0.01], [0.3, 0], [0.7, 0], [0.8, 0]];
+    const [curved, straight, plain] = fitBends([
+        [[0, 0, [[0.6, 0.01], [0.2, -0.02], [1.5, 0.01], [0, 0.01]]], [0, 0]],
+        [[0, 0], [0, 0]],
+        [[0.01, 0], [0, 0, many]],
+    ], 3, 2);
+    // Only those across the column (0 < t < 1), left to right.
+    assert.deepEqual(curved, [[0, 0, [[0.2, -0.02], [0.6, 0.01]]], [0, 0]]);
+    assert.equal(straight, null);
+    // A column without points keeps its plain [left, right]; too many are cut to the first ones.
+    assert.deepEqual(plain[0], [0.01, 0]);
+    assert.equal(plain[1][2].length, MAX_BEND_POINTS);
+    assert.deepEqual(plain[1][2].map(([t]) => t), [0.1, 0.3, 0.5, 0.7]);
+    // A point that leaves the line where it was still counts: the line keeps it.
+    assert.deepEqual(fitBends([[[0, 0, [[0.5, 0]]]]], 1, 1), [[[0, 0, [[0.5, 0]]]]]);
+});
+
+test('a row line is read through the points added inside a column, and one point where two columns meet', () => {
+    const columns = [{ x: 0.1, y: 0.1, w: 0.4, h: 0.8 }, { x: 0.5, y: 0.1, w: 0.4, h: 0.8 }];
+    const bends = [
+        null,
+        [[0, 0.01, [[0.5, 0.03]]], [0.01, 0]],
+    ];
+    const paths = rowLinePaths([0.3, 0.6], columns, { bends });
+    // Line 2: its left end, the point half across column 1, both columns' ends at x = 0.5 at one height, its right end.
+    assert.deepEqual(paths[1], [[0.1, 0.6], [0.3, 0.63], [0.5, 0.61], [0.5, 0.61], [0.9, 0.6]]);
+    assert.deepEqual(paths[0], [[0.1, 0.3], [0.5, 0.3], [0.5, 0.3], [0.9, 0.3]]);
+});
+
+test('a column edge moved sideways is kept with the bends, within MAX_EDGE_SHIFT, and a line is read through it', () => {
+    const columns = [{ x: 0.1, y: 0.1, w: 0.4, h: 0.8 }, { x: 0.5, y: 0.1, w: 0.4, h: 0.8 }];
+    // Line 2: the square where the columns meet is 0.05 to the right of the boxes' edge (and 0.01 lower).
+    const bends = [null, [[0, 0.01, [], [0, 0.05]], [0.01, 0, [], [0.05, 0]]]];
+
+    const [straight, moved] = fitBends(bends, 2, 2);
+    assert.equal(straight, null);
+    assert.deepEqual(moved[0], [0, 0.01, [], [0, 0.05]]);
+    // Absurd shifts are held to the limit; a column with none keeps its plain entry.
+    assert.deepEqual(fitBends([[[0, 0, [], [9, -9]], [0, 0]]], 1, 2)[0], [[0, 0, [], [0.5, -0.5]], [0, 0]]);
+
+    const paths = rowLinePaths([0.3, 0.6], columns, { bends });
+    // Both columns' ends are at x = 0.55 now, at one height.
+    assert.deepEqual(paths[1], [[0.1, 0.6], [0.55, 0.61], [0.55, 0.61], [0.9, 0.6]]);
+    assert.deepEqual(paths[0], [[0.1, 0.3], [0.5, 0.3], [0.5, 0.3], [0.9, 0.3]]);
+});
+
+test('columnEdgePaths gives the edges a square moved as points top to bottom, and null when none moved', () => {
+    const columns = [{ x: 0.1, y: 0.1, w: 0.4, h: 0.8 }, { x: 0.5, y: 0.1, w: 0.4, h: 0.8 }];
+    assert.equal(columnEdgePaths([0.3, 0.6], columns, { bends: null }), null);
+
+    const bends = [null, [[0, 0.01, [], [0, 0.05]], [0.01, 0, [], [0.05, 0]]]];
+    const edges = columnEdgePaths([0.3, 0.6], columns, { bends });
+    // Column 1's right edge and column 2's left edge are the same points: one per row line.
+    assert.deepEqual(edges[0][1], [[0.5, 0.3], [0.55, 0.61]]);
+    assert.deepEqual(edges[1][0], edges[0][1]);
+    // Nothing else moved: the server finds those on the page.
+    assert.equal(edges[0][0], null);
+    assert.equal(edges[1][1], null);
+    // Columns given in another order get theirs back in that order.
+    const swapped = columnEdgePaths([0.3, 0.6], [columns[1], columns[0]], { bends });
+    assert.deepEqual(swapped[1][1], edges[0][1]);
+    assert.deepEqual(swapped[0][0], edges[1][0]);
+    // The table's own outer edges are not moved sideways, whatever the data says.
+    const outer = [[[0, 0, [], [0.05, 0]], [0, 0]], null];
+    assert.equal(columnEdgePaths([0.3, 0.6], columns, { bends: outer }), null);
 });

@@ -31,7 +31,7 @@ class TemplateVersioningTest extends TestCase
     {
         parent::setUp();
         Storage::fake('local');
-        $this->admin = User::factory()->superAdmin()->create();
+        $this->admin = User::factory()->create();
     }
 
     /** @param  array<string, mixed>  $overrides */
@@ -174,7 +174,7 @@ class TemplateVersioningTest extends TestCase
         ]))->assertSessionHasNoErrors();
 
         // ...then another, whose editor opened revision 1 as well.
-        $this->actingAs(User::factory()->superAdmin()->create())->put(route('templates.update', $draft), $this->payload([
+        $this->actingAs(User::factory()->create())->put(route('templates.update', $draft), $this->payload([
             'name' => 'Saved second',
             'columns_json' => $this->movedColumns(),
             'revision' => 1,

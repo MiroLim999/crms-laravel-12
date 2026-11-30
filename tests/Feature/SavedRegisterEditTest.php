@@ -10,9 +10,10 @@ use App\Models\DocumentTemplate;
 use App\Models\OcrModel;
 use App\Models\User;
 use App\Services\RecordCsv;
-use Database\Seeders\DocumentTemplateSeeder;
+use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
@@ -32,9 +33,9 @@ class SavedRegisterEditTest extends TestCase
     {
         parent::setUp();
         Storage::fake('local');
-        $this->seed(DocumentTemplateSeeder::class);
+        $this->makeStarterLayouts();
         OcrModel::firstOrCreate(['key' => 'test-model'], ['label' => 'Test model']);
-        $this->user = User::factory()->superAdmin()->create();
+        $this->user = User::factory()->create();
     }
 
     public function test_the_saved_records_review_page_holds_the_register_rows(): void
@@ -121,6 +122,34 @@ class SavedRegisterEditTest extends TestCase
         $this->assertSame('Ana Crus', BirthRecord::where('reg_no', '5')->where('page_no', '83')->sole()->name);
     }
 
+    public function test_a_page_taken_by_another_tab_while_an_edit_saves_is_still_refused(): void
+    {
+        $record = $this->savedRecord();
+        // The edit moves the page to 84; another tab saves Book 7, page 84 after this edit's
+        // first check has passed, just as it starts writing: the check made again refuses it.
+        $slipped = false;
+        Event::listen(TransactionBeginning::class, function () use (&$slipped) {
+            if (! $slipped) {
+                $slipped = true;
+                BirthRecord::factory()->create(['book_no' => '7', 'page_no' => '84', 'name' => 'Saved Elsewhere']);
+            }
+        });
+
+        $this->actingAs($this->user)
+            ->patchJson(route('records.review.update', $record), [
+                'registry_rows' => [
+                    $this->row('5', 'Ana Crus', ['attendant' => 'MIDWIFE', 'page_no' => '84']),
+                    $this->row('6', 'Ben Santos', ['page_no' => '84']),
+                ],
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['registry_rows']);
+
+        $this->assertTrue($slipped);
+        $this->assertSame(['83', '83'], BirthRecord::where('civil_record_id', $record->getKey())->orderBy('id')->pluck('page_no')->all());
+        $this->assertSame(0, AuditLog::where('action', 'record.edited')->count());
+    }
+
     public function test_a_book_downloads_page_2_before_page_10_with_formulas_kept_as_text(): void
     {
         foreach ([['10', '1', 'Page ten'], ['2', '10', 'Page two, ten'], ['2', '9', '=HYPERLINK("x")']] as [$page, $reg, $name]) {
@@ -154,7 +183,7 @@ class SavedRegisterEditTest extends TestCase
             ->assertSee('id="book"', false);
     }
 
-    public function test_a_picked_book_lists_its_records_and_downloads_as_that_book(): void
+    public function test_a_picked_book_lists_only_its_records(): void
     {
         $record = $this->savedRecord();
         $other = CivilRecord::factory()->create(['doc_type' => DocumentType::Birth->value, 'document_type_id' => $record->document_type_id]);
@@ -165,13 +194,12 @@ class SavedRegisterEditTest extends TestCase
             ->assertOk();
 
         $this->assertSame([$record->getKey()], $response->viewData('records')->pluck('id')->all());
-        $response->assertSee('Download Book 7')
-            ->assertSee(route('records.books.download', ['type' => 'birth', 'book_no' => '7', 'format' => 'xlsx']));
+        // The book is downloaded from "Download one book as CSV", not from the list.
+        $response->assertSee('id="bookDownload"', false)->assertDontSee('Download Book 7');
 
-        // Without a book: every birth record, and the usual Download.
-        $this->actingAs($this->user)->get(route('records.index', ['type' => 'birth']))->assertOk()
-            ->assertSee('Download these 2')
-            ->assertDontSee('Download Book');
+        // Without a book: every birth record.
+        $all = $this->actingAs($this->user)->get(route('records.index', ['type' => 'birth']))->assertOk();
+        $this->assertCount(2, $all->viewData('records'));
     }
 
     /** A birth record saved through step 4 with two register rows (book 7, page 83). */

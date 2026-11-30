@@ -22,6 +22,10 @@
                             <div class="batch-queue-banner__top">
                                 {{-- What to do now, and how far the batch is: "Align each page · 3 of 36 queued". --}}
                                 <div class="batch-queue-banner__info">
+                                    {{-- Shown in Check & Save only (the bar is its own card there). --}}
+                                    <span class="batch-queue-banner__icon" aria-hidden="true">
+                                        <i class="icon-base bx bx-check-shield"></i>
+                                    </span>
                                     <strong class="batch-queue-banner__heading" id="batchQueuePhaseTitle">Preparing the batch</strong>
                                     <span class="batch-queue-banner__sub" id="batchQueueCounter"></span>
                                 </div>
@@ -172,8 +176,7 @@
                                     <div><span><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></span><small>Nudge selected fields
                                             (<kbd>Shift</kbd>: 10 px)</small></div>
                                     <div><span>Drag resize handle</span><small>Resize selected fields</small></div>
-                                    <div><span><kbd>Alt</kbd> / <kbd>⌥</kbd> + drag</span><small>Place without snapping to
-                                            printed lines</small></div>
+                                    <div><span><kbd>Alt</kbd> / <kbd>⌥</kbd> + drag</span><small>Snap an edge onto a printed line (markers move freely without)</small></div>
                                     <div><span>Drag the rotate knob below a field</span><small>Tilt that field
                                             (<kbd>Shift</kbd>: 5° steps)</small></div>
                                     <div><span><kbd>[</kbd> or <kbd>]</kbd></span><small>Tilt selected 0.5°
@@ -191,9 +194,18 @@
                                                 all lines)</small></div>
                                         <div><span>Click a dot, then <kbd>↑</kbd> or <kbd>↓</kbd></span><small>Nudge it
                                                 (<kbd>Shift</kbd>: 10 px)</small></div>
-                                        <div><span><kbd>Del</kbd> or double-click a dot</span><small>Remove that line</small>
+                                        <div><span><kbd>Del</kbd></span><small>Remove that line</small>
                                         </div>
                                         <div><span><kbd>Esc</kbd></span><small>Let go of the line</small></div>
+                                        <div><span>Point at a line</span><small>Show its squares (one on each column
+                                                edge)</small></div>
+                                        <div><span>Drag a square</span><small>Move the line there (<kbd>Shift</kbd>: on
+                                                every line)</small></div>
+                                        <div><span>Click a square, then <kbd>↑</kbd> or <kbd>↓</kbd></span><small>Nudge it
+                                                (<kbd>Shift</kbd>: 10 px); <kbd>Del</kbd> puts it back</small></div>
+                                        <div><span>Double-click a line in a column</span><small>Add a point to curve it round
+                                                a capital or tail</small></div>
+                                        <div><span>Double-click a round point</span><small>Take it away</small></div>
                                     @endif
 
                                     <div class="marker-shortcuts-menu__title">Line crops, after Detect</div>
@@ -216,8 +228,15 @@
                                 id="snapTableBtn"
                                 title="Fit the column and row markers onto the page's printed table lines">
                                 <i class="icon-base bx bx-grid-alt icon-sm me-1" aria-hidden="true"></i>
-                                <span>Snap to table</span>
-                                <span class="spinner-border marker-snap-spinner" aria-hidden="true"></span>
+                                <span id="snapTableLabel">Snap to table</span>
+                            </button>
+                            {{-- When Snap to table cannot find the table: its four corners clicked by hand,
+                                 then Set scan area bends the columns and row lines onto the page from there. --}}
+                            <button type="button" class="btn btn-sm btn-outline-primary marker-corners-button d-none"
+                                id="cornersSnapBtn"
+                                title="Snap not working? Click the table's 4 corners yourself, then Set scan area: only the area inside is scanned">
+                                <i class="icon-base bx bx-border-outer icon-sm me-1" aria-hidden="true"></i>
+                                <span>4 corners</span>
                             </button>
 
                             <button type="button" class="btn btn-sm btn-outline-secondary marker-reset-button"
@@ -226,6 +245,32 @@
                                 <span>Reset</span>
                             </button>
                             {{-- Selecting and deleting fields: Select all and Delete in the Fields card. --}}
+                        </div>
+                    </div>
+
+                    {{-- "4 corners": the table's corners clicked one by one on the page; then Set scan area. --}}
+                    <div class="template-corners-bar align-corners-bar d-none" id="cornersBar" role="group"
+                        aria-label="Place the grid from four corners">
+                        <i class="icon-base bx bx-border-outer" aria-hidden="true"></i>
+                        <label for="cornersRows">Rows</label>
+                        {{-- Empty ("Auto"): the rows are counted on the page, as Snap to table does. --}}
+                        <input type="number" class="form-control form-control-sm" id="cornersRows" min="1" max="200"
+                            step="1" inputmode="numeric" placeholder="Auto"
+                            title="Leave on Auto to count the rows on the page, or type how many the table has (header not counted)">
+                        {{-- Only for a page whose columns were all deleted: the new grid's columns. --}}
+                        <label for="cornersColumns" class="d-none" id="cornersColumnsLabel">Columns</label>
+                        <input type="number" class="form-control form-control-sm d-none" id="cornersColumns" min="1" max="60"
+                            step="1" inputmode="numeric" title="How many columns the table has">
+                        <span class="template-corners-bar__step" id="cornersStep" aria-live="polite"></span>
+                        <div class="align-corners-bar__actions ms-auto">
+                            <button type="button" class="btn btn-sm btn-outline-secondary" id="cornersClearBtn"
+                                title="Take the dots away and click the corners again">Start over</button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" id="cornersCancelBtn">Cancel</button>
+                            <button type="button" class="btn btn-sm btn-primary" id="cornersFitBtn" disabled
+                                title="Make the area inside the outline the only part scanned: its rows and columns are placed on the printed lines inside it">
+                                <i class="icon-base bx bx-grid-alt icon-sm me-1" aria-hidden="true"></i>
+                                <span id="cornersFitLabel">Set scan area</span>
+                            </button>
                         </div>
                     </div>
 
@@ -385,7 +430,9 @@
                     <div class="card-body">
                         @if (count($ruledYs) >= 2)
                             <div class="document-grid-card document-rows-control">
-                                <div class="document-grid-card__line">
+                                {{-- Rows, Tilt, then Gridlines: the lines share one two-column grid, so
+                                     "All lines" is as wide as the controls above it. --}}
+                                <div class="document-grid-card__line document-grid-card__rows">
                                     <span class="document-grid-card__label" id="gridRowsLabel">Rows</span>
                                     <div class="btn-group btn-group-sm" role="group" aria-labelledby="gridRowsLabel">
                                         <button type="button" class="btn btn-outline-secondary" id="removeRowBtn"
@@ -424,6 +471,14 @@
                                             <i class="icon-base bx bx-rotate-right icon-sm" aria-hidden="true"></i>
                                         </button>
                                     </div>
+                                </div>
+                                {{-- Every row line at once: dragged or nudged together. --}}
+                                <div class="document-grid-card__line">
+                                    <span class="document-grid-card__label" id="gridLinesLabel">Gridlines</span>
+                                    <button type="button" class="btn btn-sm btn-outline-secondary" id="selectAllRowsBtn"
+                                        aria-labelledby="gridLinesLabel selectAllRowsBtn" aria-pressed="false" title="Select every row line, to move them all together (Ctrl+A on a line)">
+                                        <i class="icon-base bx bx-select-multiple icon-sm me-1" aria-hidden="true"></i>All lines
+                                    </button>
                                 </div>
                                 {{-- Only when a row line has no printed line under it. --}}
                                 <p class="document-grid-card__source d-none" id="gridSource" aria-live="polite"></p>
@@ -594,9 +649,9 @@
                         <i class="icon-base bx bx-scan icon-sm me-1"></i> <span id="scanNowBtnLabel">Scan with OCR</span>
                     </button>
                     {{-- A page sent back from Verify: keep the reading it had and go back to Verify. --}}
-                    <button class="btn btn-label-secondary d-none" type="button" id="cancelRealignBtn"
-                        title="Keep the reading this page had and go back to Verify">
-                        <i class="icon-base bx bx-chevron-left icon-sm me-1" aria-hidden="true"></i>Cancel re-align
+                    <button class="btn btn-outline-secondary btn-lg d-none" type="button" id="cancelRealignBtn"
+                        title="Keep the reading this page had and go back to Check &amp; Save">
+                        <i class="icon-base bx bx-undo icon-sm" aria-hidden="true"></i><span>Cancel re-align</span>
                     </button>
                 </div>
             </div>
@@ -942,11 +997,17 @@
                 <section class="card validation-pane review-pane" id="reviewPane" aria-labelledby="reviewPaneTitle">
                     <header class="validation-pane__header review-pane__header">
                         <div class="min-w-0">
-                            <span class="validation-pane__eyebrow">Review &amp; Export</span>
+                            <span class="validation-pane__eyebrow">Check &amp; Save</span>
                             <h3 class="h5 mb-0" id="reviewPaneTitle">Records table</h3>
                             <p class="small text-muted mb-0" id="reviewPaneSummary"></p>
                         </div>
                         <div class="review-pane__tools">
+                            {{-- Every value of every person checked at once (blank ones stay unchecked). --}}
+                            <label class="review-check-all" for="reviewCheckAll"
+                                   title="Check every value of every person at once">
+                                <input class="form-check-input" type="checkbox" id="reviewCheckAll">
+                                <span>Check all</span>
+                            </label>
                             @include('records.partials.review-shortcuts')
                             @if ($registry)
                                 {{-- Which scanned column fills each register field (kept for the layout). --}}
@@ -959,7 +1020,7 @@
                                     <div class="dropdown-menu dropdown-menu-end p-3 review-field-map" aria-labelledby="reviewFieldMapBtn">
                                         <p class="small text-muted mb-2">
                                             Which scanned column fills each field of <strong>{{ $registry['type'] }}_records</strong>.
-                                            Kept for this layout when you save this document: the next one starts the same way.
+                                            Kept for this layout as soon as you choose: the next page starts the same way.
                                             A column named like a field fills it by itself ("Name of Mother",
                                             "Mother's Name" → name_of_mother): name the columns in Template Builder.
                                         </p>
@@ -971,48 +1032,33 @@
                                         </div>
                                         <div class="review-field-map__rows" id="reviewFieldMapRows"></div>
                                         <p class="small text-muted mt-2 mb-0" id="reviewFieldMapManual"></p>
-                                        {{-- How the register writes its dates: all are saved as YYYY-MM-DD. --}}
-                                        <div class="review-field-map__row mt-3 pt-3 border-top">
-                                            <label for="reviewDateOrder" class="form-label small mb-0">Dates are written</label>
-                                            <select class="form-select form-select-sm" id="reviewDateOrder">
-                                                <option value="auto">Automatic (by what the column holds)</option>
-                                                <option value="month">Month first: 3-11-57 is 1957-03-11</option>
-                                                <option value="day">Day first: 3-11-57 is 1957-11-03</option>
-                                            </select>
-                                        </div>
                                     </div>
                                 </div>
                             @endif
                             @include('records.partials.review-add-column')
-                            <div class="dropdown">
-                                <button type="button" class="btn btn-sm btn-outline-primary dropdown-toggle" id="reviewDownloadBtn"
-                                        data-bs-toggle="dropdown" aria-expanded="false">
-                                    <span class="spinner-border spinner-border-sm me-1 d-none" aria-hidden="true"></span>
-                                    <i class="icon-base bx bx-download icon-sm me-1" aria-hidden="true"></i>Download
-                                </button>
-                                <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="reviewDownloadBtn">
-                                    <li>
-                                        <button type="button" class="dropdown-item" id="reviewExportCsv">
-                                            <i class="icon-base bx bx-file icon-sm me-2" aria-hidden="true"></i>CSV (.csv)
-                                        </button>
-                                    </li>
-                                    <li>
-                                        <button type="button" class="dropdown-item" id="reviewExportXlsx">
-                                            <i class="icon-base bx bx-spreadsheet icon-sm me-2" aria-hidden="true"></i>Excel (.xlsx)
-                                        </button>
-                                    </li>
-                                </ul>
-                            </div>
                         </div>
                     </header>
+
+                    {{-- Writing that could not be placed in a row (no person yet): placed here, then it has a cell. --}}
+                    <div class="review-unplaced d-none" id="reviewUnplaced" role="status"></div>
+
+                    {{-- The picked cell's handwriting: the crop TrOCR read, what it read, its tools and its Checked tick. --}}
+                    <div class="review-inspector d-none" id="reviewInspector" aria-live="polite"></div>
 
                     <div class="review-table-scroll" id="reviewTable"></div>
 
                     <footer class="validation-submit-bar">
                         <div class="validation-submit-actions">
                             <button class="btn btn-outline-secondary" type="button" id="backToVerify">
-                                <i class="icon-base bx bx-chevron-left icon-sm me-1" aria-hidden="true"></i> Back to verify
+                                <i class="icon-base bx bx-chevron-left icon-sm me-1" aria-hidden="true"></i> Back to Align
                             </button>
+                            {{-- A batch only: this whole document back to Align, read again once queued. --}}
+                            <div class="d-none" id="reviewRealignGroup">
+                                <button class="btn btn-outline-secondary" type="button" id="reviewRealignBtn"
+                                    title="Back to Align for this whole document: it is read again once queued">
+                                    <i class="icon-base bx bx-chevron-left icon-sm me-1" aria-hidden="true"></i>Re-align
+                                </button>
+                            </div>
                             {{-- Nothing ticked Verified on this record (opened from the queue on this step):
                                  in place of Back to verify and Save, one way on, back to Verify. --}}
                             <button class="btn btn-primary d-none" type="button" id="reviewVerifyFirstBtn"
@@ -1041,27 +1087,6 @@
                             <span class="validation-pane__eyebrow">Review &amp; Export</span>
                             <h3 class="h5 mb-0" id="batchSummaryTitle">Batch complete</h3>
                             <p class="small text-muted mb-0" id="batchSummaryDescription"></p>
-                        </div>
-                    </div>
-                    <div class="review-pane__tools">
-                        <div class="dropdown" id="batchSummaryDownload">
-                            <button type="button" class="btn btn-sm btn-outline-primary dropdown-toggle" id="batchSummaryDownloadBtn"
-                                    data-bs-toggle="dropdown" aria-expanded="false">
-                                <span class="spinner-border spinner-border-sm me-1 d-none" aria-hidden="true"></span>
-                                <i class="icon-base bx bx-download icon-sm me-1" aria-hidden="true"></i>Download all
-                            </button>
-                            <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="batchSummaryDownloadBtn">
-                                <li>
-                                    <button type="button" class="dropdown-item" id="batchSummaryCsv">
-                                        <i class="icon-base bx bx-file icon-sm me-2" aria-hidden="true"></i>CSV (.csv)
-                                    </button>
-                                </li>
-                                <li>
-                                    <button type="button" class="dropdown-item" id="batchSummaryXlsx">
-                                        <i class="icon-base bx bx-spreadsheet icon-sm me-2" aria-hidden="true"></i>Excel (.xlsx)
-                                    </button>
-                                </li>
-                            </ul>
                         </div>
                     </div>
                 </header>
@@ -1585,7 +1610,7 @@
 @endsection
 
 @push('scripts')
-    <script type="module">
+    <script type="module" @nonce>
         import {
             canVerifyValue,
             FieldMarker,
@@ -1595,6 +1620,7 @@
             verificationGroupState,
         } from '{{ Vite::asset('resources/js/field-marker.js') }}';
         import { attachMarqueeSelection } from '{{ Vite::asset('resources/js/marquee-selection.js') }}';
+        import { confirmDialog, alertDialog } from '{{ Vite::asset('resources/js/dialog.js') }}';
         import { setDisclosureExpanded } from '{{ Vite::asset('resources/js/disclosure-motion.js') }}';
         import {
             alignedGeometry,
@@ -1611,10 +1637,14 @@
         import { LineOverlay, polygonBounds } from '{{ Vite::asset('resources/js/line-overlay.js') }}';
         import {
             addColumn,
+            addColumnWhereRoom,
             clampRowAngle,
             clampRuledY,
             columnBand,
             fieldsToColumns,
+            fitBends,
+            columnsOnLines,
+            columnsSideBySide,
             fitTilts,
             followFirstAndLastLine,
             gridTilt,
@@ -1624,9 +1654,11 @@
             remapRuledYs,
             respaceTilts,
             sameBand,
+            shiftRuledYs,
             tiltColumns,
         } from '{{ Vite::asset('resources/js/ledger-grid.js') }}';
         import { RowLineLayer, rowKey } from '{{ Vite::asset('resources/js/row-lines.js') }}';
+        import { SnapWave } from '{{ Vite::asset('resources/js/snap-wave.js') }}';
         import { valueProblem } from '{{ Vite::asset('resources/js/value-types.js') }}';
         import {
             LINE_TWO,
@@ -1635,12 +1667,9 @@
             attachAddColumn,
             attachSplit,
             buildReviewModel,
-            combineTables,
             downloadCsv,
-            downloadRecordTables,
             downloadXlsx,
             exportFileName,
-            fetchRecordTables,
             ReviewTable,
         } from '{{ Vite::asset('resources/js/review-table.js') }}';
         import {
@@ -1684,6 +1713,9 @@
             ruledYs: @json($ruledYs),
             // How far each row line is turned beyond the table (degrees), from the layout.
             ruledTilts: @json($ruledTilts ?? []),
+            // The row lines' lengths and column bends as drawn in the Template Builder.
+            ruledSpans: @json($ruledSpans ?? []),
+            ruledBends: @json($ruledBends ?? []),
             templateId: @json($template->getKey()),
             // A spread's page 2 laid out differently: its own template, boxes and row lines (or null).
             pageTwo: @json($pageTwo ?? null),
@@ -1703,6 +1735,7 @@
             maxFields: @json(App\Support\Limits::MAX_FIELDS),
             maxFieldNameLength: 500,
             pagesUrl: @json(route('documents.pages.store')),
+            fieldMapsUrl: @json(route('documents.field-maps')),
             pageGeometryUrl: @json(route('documents.pages.reoutline', ['page' => '__PAGE__'])),
             ocrStatusUrl: @json(route('documents.ocr-status')),
             snapUrl: @json(route('documents.pages.snap')),
@@ -1718,13 +1751,9 @@
             pageQueueUrl: @json(route('documents.pages.queue', ['page' => '__PAGE__'])),
             // A finished batch: the archive, or this workspace again for the next one.
             recordsUrl: @json(route('records.index')),
-            // Several saved records' tables at once (the batch's Download all).
-            recordsExportUrl: @json(route('records.export')),
             restartUrl: @json(route('documents.workspace', ['type' => $docType->value])),
             // The pages of one file already saved; 64 zeros stand in for its fingerprint.
-            sourcePagesUrl: @json(route('documents.sources.pages', ['hash' => str_repeat('0', 64)])),
             // Account settings > Uploads: check files for copies and saved pages (off unless turned on).
-            duplicateFileCheck: @json((bool) auth()->user()?->duplicate_file_check),
             identifyReferenceUrl: @json(route('documents.identify-reference')),
             // Batch File Upload kept on the server (resume after a reload or a crash).
             docType: @json($docType->value),
@@ -1775,6 +1804,9 @@
         };
         // The step shown now (see showStep).
         let activeStep = 'upload';
+        // "4 corners" in Align: the corners being clicked (null: not picking), and Set scan area at work.
+        let cornerPicking = null;
+        let cornersFitting = false;
         const scanFileInput = requiredInput(document, '#scanFile');
         const selectAllFieldsInput = requiredInput(document, '#selectAllFields');
 
@@ -1817,6 +1849,13 @@
         // next scan and saved with the record as fields with no outline.
         let reviewing = false;
         let reviewTable = null;
+        // Align: the columns' places and sizes when last seen (handleMarkerChange tidies them only when these change).
+        let lastColumnsShape = '';
+        // Check & Save: Save was pressed once with values not checked yet (the second press saves).
+        let reviewSaveUnchecked = false;
+        // The cell shown above the table (see renderReviewInspector) and its fields' rows.
+        let inspectorKey = null;
+        let inspectorRows = [];
         let reviewModel = null;
         const reviewExtras = new Map();
         // ------------------------------------------------ Document Reference (Book No & Page No)
@@ -1833,6 +1872,12 @@
         // The book and page last looked up, and what was found: { book, page, taken, message }.
         // A page saved already (or used by another record of this batch) cannot be saved again.
         let referenceLookup = null;
+
+        /** The other queued pages of the same record (same file and record key) as this one. */
+        function recordMates(item) {
+            if (!item?.record) return [];
+            return batchState.items.filter((it) => it !== item && it.record === item.record);
+        }
 
         /** Digits only: a book or page number is a whole number. */
         const digitsOnly = (value) => String(value ?? '').replace(/\D+/g, '').slice(0, 9);
@@ -1863,64 +1908,63 @@
         const getBookNumber = () => el('bookNumberInput')?.value?.trim() || '';
         const getPageNumber = () => el('pageNumberInput')?.value?.trim() || '';
 
+        /**
+         * A batch record reopened (Continue unfinished, or another record opened)
+         * may show empty boxes although its book and page were kept with the
+         * batch: those fill the empty boxes, so the save does not send the user back.
+         */
+        function fillReferenceFromBatch() {
+            if (!batchState.active) return;
+            const current = batchState.items[batchState.currentIndex];
+            if (!current) return;
+            const members = [current, ...recordMates(current)];
+            const bookInput = el('bookNumberInput');
+            const pageInput = el('pageNumberInput');
+            const keptBook = members.map((it) => it.bookNo).find((value) => value);
+            const keptPage = members.map((it) => it.pageNoRef).find((value) => value);
+            if (bookInput && !bookInput.value.trim() && keptBook) bookInput.value = String(keptBook);
+            if (pageInput && !pageInput.value.trim() && keptPage) pageInput.value = String(keptPage);
+        }
+
         function validateDocumentReference() {
+            fillReferenceFromBatch();
             const bookInput = el('bookNumberInput');
             const pageInput = el('pageNumberInput');
             const bookError = el('bookNumberError');
             const pageError = el('pageNumberError');
 
-            // Step 1's boxes empty but the book and page typed in step 4's table:
-            // those are the record's book and page.
-            if (reviewing && registry && reviewTable) {
-                const rows = reviewTable.fieldRows();
-                const typedIn = (key) => rows.map((row) => String(row.values[key] ?? '').trim()).find((value) => value !== '') ?? '';
-                if (bookInput && !bookInput.value.trim()) bookInput.value = typedIn('book_no');
-                if (pageInput && !pageInput.value.trim()) pageInput.value = typedIn('page_no');
-            }
-
-            let valid = true;
             const bookVal = bookInput ? bookInput.value.trim() : '';
             const pageVal = pageInput ? pageInput.value.trim() : '';
-
-            if (!bookVal) {
-                valid = false;
-                if (bookInput) bookInput.classList.add('is-invalid');
-                if (bookError) {
-                    bookError.textContent = 'Book number is required before saving.';
-                    bookError.style.display = 'block';
-                }
-            } else {
-                if (bookInput) bookInput.classList.remove('is-invalid');
-                if (bookError) bookError.style.display = 'none';
-            }
-
-            if (!pageVal) {
-                valid = false;
-                if (pageInput) pageInput.classList.add('is-invalid');
-                if (pageError) {
-                    pageError.textContent = 'Page number is required before saving.';
-                    pageError.style.display = 'block';
-                }
-            } else {
-                if (pageInput) pageInput.classList.remove('is-invalid');
-                if (pageError) pageError.style.display = 'none';
-            }
+            // Empty, or 0 (also 00, 000): register books and pages start at 1.
+            const problemOf = (value, what) => (value === ''
+                ? `${what} number is required before saving.`
+                : (/^0+$/.test(value) ? `${what} number cannot be 0: books and pages start at 1.` : ''));
+            const bookProblem = problemOf(bookVal, 'Book');
+            const pageProblem = problemOf(pageVal, 'Page');
+            const show = (input, error, problem) => {
+                input?.classList.toggle('is-invalid', Boolean(problem));
+                if (!error) return;
+                error.textContent = problem;
+                error.style.display = problem ? 'block' : 'none';
+            };
+            show(bookInput, bookError, bookProblem);
+            show(pageInput, pageError, pageProblem);
+            const valid = !bookProblem && !pageProblem;
 
             if (!valid) {
-                if (!bookVal && bookInput) {
+                if (bookProblem && bookInput) {
                     bookInput.focus();
-                } else if (!pageVal && pageInput) {
+                } else if (pageProblem && pageInput) {
                     pageInput.focus();
                 }
                 const msg = !bookVal && !pageVal
                     ? 'Book number and page number are required before saving.'
-                    : (!bookVal ? 'Book number is required before saving.' : 'Page number is required before saving.');
+                    : [bookProblem, pageProblem].filter(Boolean).join(' ');
                 showOcrError(msg);
                 // In Verify or Review & Export step 1's boxes are not on screen: say it where the save was pressed.
                 if (activeStep === 'verify' || activeStep === 'review') {
-                    showValidationSubmitError(reviewing && registry
-                        ? `${msg} Type them in the book_no and page_no columns, or go back to step 1 (Document).`
-                        : `${msg} Go back to step 1 (Document) to enter them.`);
+                    // Step 4's book_no and page_no columns only show them: they are entered in step 1.
+                    showValidationSubmitError(`${msg} Go back to step 1 (Document) to enter them.`);
                 }
                 return valid;
             }
@@ -1957,6 +2001,24 @@
                 referenceLookup = null;
                 noticeEl.classList.add('d-none');
                 badgeEl?.classList.add('d-none');
+                return;
+            }
+
+            // 0 is not a book or page: said under its box at once, nothing looked up.
+            const zero = [['bookNumberInput', 'bookNumberError', bookNo, 'Book'], ['pageNumberInput', 'pageNumberError', pageNo, 'Page']]
+                .filter(([, , value]) => /^0+$/.test(value));
+            if (zero.length > 0) {
+                referenceLookup = null;
+                noticeEl.classList.add('d-none');
+                badgeEl?.classList.add('d-none');
+                zero.forEach(([inputId, errorId, , what]) => {
+                    el(inputId)?.classList.add('is-invalid');
+                    const error = el(errorId);
+                    if (error) {
+                        error.textContent = `${what} number cannot be 0: books and pages start at 1.`;
+                        error.style.display = 'block';
+                    }
+                });
                 return;
             }
 
@@ -2044,18 +2106,29 @@
                         bookInput.value = '';
                     }
 
-                    if (current.pageNoRef !== undefined && current.pageNoRef !== null) {
-                        pageInput.value = current.pageNoRef;
+                    // One page number per record: both pages of a register share it.
+                    const sharedPageNo = current.pageNoRef ?? recordMates(current).find((it) => it.pageNoRef)?.pageNoRef;
+                    if (sharedPageNo !== undefined && sharedPageNo !== null) {
+                        pageInput.value = sharedPageNo;
+                        current.pageNoRef = sharedPageNo;
                     } else {
                         pageInput.value = '';
                     }
                 }
             } else {
-                const ref = pageReferences.get(scanPageNumber);
+                // One page number per record: the companion page shares it, but only when
+                // the layout pairs pages into one record (it has a page 2). Otherwise each
+                // page of the file is its own record, with its own page number.
+                const companion = config.pageTwo ? companionPageFor(scanPageNumber) : null;
+                const ref = pageReferences.get(scanPageNumber)
+                    ?? (companion ? pageReferences.get(companion) : undefined);
+                // One document: its book only (another page of this file may have it); a new
+                // upload starts empty, unlike a batch, which keeps the book it was given.
+                const sameFileBook = [...pageReferences.values()].find((other) => other?.bookNo)?.bookNo;
                 if (ref && ref.bookNo) {
                     bookInput.value = ref.bookNo;
-                } else if (lastEnteredBookNo) {
-                    bookInput.value = lastEnteredBookNo;
+                } else if (sameFileBook) {
+                    bookInput.value = sameFileBook;
                 } else {
                     bookInput.value = '';
                 }
@@ -2094,11 +2167,20 @@
                     if (mate && bVal && !mate.bookNo) {
                         mate.bookNo = bVal;
                     }
+                    // One page number per record: every page of it gets the same one.
+                    // An empty box (e.g. while switching pages) never wipes what was entered.
+                    recordMates(current).forEach((it) => {
+                        if (pVal !== '') it.pageNoRef = pVal;
+                        if (bVal) it.bookNo = bVal;
+                    });
                     // Kept on the server with the batch, so a resume has them.
                     scheduleBatchSync();
                 }
             } else {
                 pageReferences.set(scanPageNumber, { bookNo: bVal, pageNo: pVal });
+                // Paired pages are one record: the other page gets the same book and page.
+                const companion = config.pageTwo ? companionPageFor(scanPageNumber) : null;
+                if (companion) pageReferences.set(companion, { bookNo: bVal, pageNo: pVal });
             }
 
             if (el('submitBookNo')) el('submitBookNo').value = bVal;
@@ -2456,6 +2538,9 @@
         let gridRows = [...templateRows];
         // Each row line's own extra turn in the layout (degrees, one per line).
         let templateTilts = fitTilts(config.ruledTilts, templateRows.length);
+        // Its lines' lengths and column bends, as drawn in the Template Builder (on screen only).
+        let templateSpans = config.ruledSpans ?? [];
+        let templateBends = config.ruledBends ?? [];
 
         // A spread whose pages are laid out differently: page 1 uses the layout
         // the workspace opened with, page 2 (and every even page) its own.
@@ -2464,6 +2549,8 @@
             boxes: config.boxes,
             ruledYs: config.ruledYs,
             ruledTilts: config.ruledTilts,
+            ruledSpans: config.ruledSpans,
+            ruledBends: config.ruledBends,
             groupingMode: config.groupingMode,
         };
         const layoutFor = (pageNumber) => (pageNumber % 2 === 0 && config.pageTwo ? config.pageTwo : mainLayout);
@@ -2483,12 +2570,39 @@
             isLedger = config.ruledYs.length >= 2;
             templateRows = config.ruledYs.map(Number);
             templateTilts = fitTilts(config.ruledTilts, templateRows.length);
+            templateSpans = layout.ruledSpans ?? [];
+            templateBends = layout.ruledBends ?? [];
         }
         // How many degrees each row line is turned beyond the table's own tilt
         // (one per line, in step with gridRows): paper is curved, and no two
         // printed rules run quite alike. One is set by selecting its line and
         // using Tilt; Snap to table, Detect and Reset start every line at 0.
         let rowTilts = [...templateTilts];
+        // Each row line's own ends where it was stretched (as in the Template Builder):
+        // {l, r} page fractions, or null for the table's edges. What is seen and lined up
+        // against; the page is read by its row heights and tilts as before.
+        let rowSpans = [];
+        // Each row line's own height in each column, as moved by that column's handle:
+        // per line, one shift per column (left to right, page fractions), or null for
+        // a straight line. Seen and lined up against only: the page is read by one
+        // height per line, as before.
+        let rowBends = [];
+
+        /** The ledger's columns, left to right, as {l, r} page fractions (where each line's pieces go). */
+        function bendColumns(boxes = marker.toJSON()) {
+            return ledgerColumns(boxes).map((column) => ({ l: column.x, r: column.x + column.w })).sort((a, b) => a.l - b.l);
+        }
+
+        /** `count` spans from `list` ({l, r}, [l, r] or null), each sane or null. */
+        function fitSpans(list, count) {
+            return Array.from({ length: count }, (_, index) => {
+                const raw = Array.isArray(list) ? list[index] : null;
+                const l = Array.isArray(raw) ? Number(raw[0]) : Number(raw?.l);
+                const r = Array.isArray(raw) ? Number(raw[1]) : Number(raw?.r);
+                if (!(l >= 0 && r <= 1 && r - l >= 0.05)) return null;
+                return { l: Math.round(l * 100000) / 100000, r: Math.round(r * 100000) / 100000 };
+            });
+        }
         // Row lines with no printed line under them (rowKey), drawn amber.
         let estimatedRows = new Set();
         // A row line was moved, added or removed by hand: Detect keeps those.
@@ -2496,6 +2610,8 @@
         // What the last Snap to table said about where the rows came from.
         let rowsSource = null;
         let selectedRow = null;
+        // Select all lines (or Ctrl+A on a line): every row line selected, moved together.
+        let allRowsSelected = false;
         // The columns' band and count the rows were last placed in.
         let gridBand = null;
         let gridColumnCount = 0;
@@ -2508,6 +2624,34 @@
             onSelect: (index) => selectRow(index),
             onMove: (rows, change) => moveRows(rows, change),
             onRemove: (index) => removeRow(index),
+            // As in the Template Builder: a grip dragged sideways moves that end of its line
+            // (shorter or longer), Alt+drag pulls the end anywhere (the line turns about its other end).
+            stretchable: true,
+            onStretch: (index, stretched) => stretchRow(index, stretched),
+            // Gridlines → All lines and a grip dragged sideways: that end of every line.
+            onStretchAll: (spans) => stretchAllRows(spans),
+            // A square on each column edge (one where two columns meet) moves the line there up or
+            // down; Shift+drag, there on every line; a double-click adds one inside a column.
+            bendable: true,
+            onBendAll: (bends) => bendAllRows(bends),
+            onNotice: (message) => showGridMessage(message),
+        });
+
+        // "4 corners" while Set scan area works: the grid it is placing, drawn inside the
+        // outline (cornerPreviewGrid), for the light to run over. Null otherwise.
+        let cornerPreview = null;
+
+        // The light that runs over the grid's lines, as drawn, while Snap to table (or Set scan area) works.
+        const snapWave = new SnapWave({
+            overlay: markerOverlay,
+            grid: () => ({
+                ...(cornerPreview ?? {
+                    lines: rowLines.state.rows.map((_, index) => rowLines.nodesOf(index).line),
+                    boxes: marker.toJSON(),
+                }),
+                width: marker.canvas.width,
+                height: marker.canvas.height,
+            }),
         });
 
         const ledgerColumns = (boxes) => boxes.filter((box) => box.kind === 'column');
@@ -2523,14 +2667,17 @@
 
         /** What Reset goes back to: the markers the page was read with (re-align), or the layout's template. */
         const resetTarget = () => (realignBase
-            ? { boxes: realignBase.boxes, rows: realignBase.rows, tilts: null }
-            : { boxes: templateBoxes, rows: templateRows, tilts: templateTilts });
+            ? { boxes: realignBase.boxes, rows: realignBase.rows, tilts: null, spans: null, bends: null }
+            : { boxes: templateBoxes, rows: templateRows, tilts: templateTilts, spans: templateSpans, bends: templateBends });
 
         function fieldsMatchTemplate() {
             const target = resetTarget();
             return JSON.stringify(marker.toJSON()) === JSON.stringify(target.boxes)
                 && JSON.stringify(gridRows) === JSON.stringify(target.rows)
-                && JSON.stringify(fitTilts(rowTilts, gridRows.length)) === JSON.stringify(fitTilts(target.tilts, gridRows.length));
+                && JSON.stringify(fitTilts(rowTilts, gridRows.length)) === JSON.stringify(fitTilts(target.tilts, gridRows.length))
+                && JSON.stringify(fitSpans(rowSpans, gridRows.length)) === JSON.stringify(fitSpans(target.spans, gridRows.length))
+                && JSON.stringify(fitBends(rowBends, gridRows.length, bendColumns().length))
+                    === JSON.stringify(fitBends(target.bends, gridRows.length, bendColumns().length));
         }
 
         /** Markers and row lines, as one undoable state. */
@@ -2539,6 +2686,8 @@
                 boxes: cloneBoxes(marker.toJSON()),
                 rows: [...gridRows],
                 tilts: [...rowTilts],
+                spans: fitSpans(rowSpans, gridRows.length),
+                bends: fitBends(rowBends, gridRows.length, bendColumns().length),
                 estimated: [...estimatedRows],
                 byHand: rowsByHand,
             };
@@ -2546,7 +2695,10 @@
 
         /** The markers and row lines as one string, to tell one grid from another. */
         function gridSnapshot() {
-            return JSON.stringify({ boxes: marker.toJSON(), rows: gridRows, tilts: rowTilts });
+            return JSON.stringify({
+                boxes: marker.toJSON(), rows: gridRows, tilts: rowTilts, spans: fitSpans(rowSpans, gridRows.length),
+                bends: fitBends(rowBends, gridRows.length, bendColumns().length),
+            });
         }
 
         function rememberBand(boxes) {
@@ -2568,7 +2720,11 @@
                 const lineCount = gridRows.length;
                 gridRows = remapRuledYs(gridRows, from, band);
                 // A line squeezed off the page by the move would put the tilts out of step.
-                if (gridRows.length !== lineCount) rowTilts = gridRows.map(() => 0);
+                if (gridRows.length !== lineCount) {
+                    rowTilts = gridRows.map(() => 0);
+                    rowSpans = [];
+                    rowBends = [];
+                }
                 estimatedRows = new Set([...estimatedRows].map((key) => rowKey(remapRuledYs([Number(key)], from, band)[0])));
             }
             rememberBand(boxes);
@@ -2596,6 +2752,7 @@
             const columns = ledgerColumns(boxes);
             if (!isLedger || columns.length === 0 || rows.length < 2) {
                 rowLines.render({ rows: [] });
+                snapWave.refresh();
                 onGridRendered();
                 return;
             }
@@ -2603,14 +2760,18 @@
                 rows,
                 left: Math.min(...columns.map((column) => column.x)),
                 right: Math.max(...columns.map((column) => column.x + column.w)),
-                selected: selectedRow,
+                selected: allRowsSelected ? 'all' : selectedRow,
                 estimated,
                 locked: lineEditing,
                 // On a page scanned a little turned, the lines turn with the columns.
                 tilt: gridTilt(columns),
                 tilts: rowTilts,
+                spans: fitSpans(rowSpans, rows.length),
+                columns: bendColumns(boxes),
+                bends: fitBends(rowBends, rows.length, columns.length),
                 aspect: pageAspect(),
             });
+            snapWave.refresh();
             onGridRendered();
         }
 
@@ -2644,17 +2805,22 @@
                 .map((box) => nameKey(box.name)));
         }
 
-        function setGrid(boxes, rows, { estimated = [], byHand = false, tilts = null, selected = null, remember = false } = {}) {
+        function setGrid(boxes, rows, { estimated = [], byHand = false, tilts = null, spans = null, bends = null, selected = null, remember = false } = {}) {
             if (remember) {
                 autoFields = new Map();
                 rememberAutoFields(boxes);
             }
             gridRows = [...rows];
             rowTilts = tilts ? fitTilts(tilts, gridRows.length) : gridRows.map(() => 0);
+            // Stretched ends come back only with a grid that kept them (undo, another page, a batch page).
+            rowSpans = fitSpans(spans, gridRows.length);
+            rowBends = fitBends(bends, gridRows.length, bendColumns(boxes).length);
             estimatedRows = new Set(estimated);
             rowsByHand = byHand;
             // The row line that stays selected, if any (the table's tilt keeps it).
             selectedRow = Number.isInteger(selected) && selected >= 0 && selected < gridRows.length ? selected : null;
+            // A grid set afresh (another page, Reset, Undo): no longer every line selected.
+            allRowsSelected = false;
             settingGrid = true;
             try {
                 marker.setBoxes(cloneBoxes(boxes));
@@ -2674,8 +2840,40 @@
             currentFieldSnapshot = next;
         }
 
+        /**
+         * The columns' tops and bottoms on the first and last row lines where those
+         * cross them (a tilted or bent line too). Part of the change that called it.
+         */
+        const columnsShape = (boxes) => JSON.stringify(ledgerColumns(boxes)
+            .map((box) => [box.x, box.y, box.w, box.h, Number(box.angle) || 0].map((value) => Math.round(value * 100000))));
+
+        function keepColumnsOnLines({ tidy = false } = {}) {
+            if (!isLedger) return false;
+            const boxes = marker.toJSON();
+            const table = gridTilt(ledgerColumns(boxes));
+            const angles = gridRows.map((_, index) => table + (Number(rowTilts[index]) || 0));
+            // `tidy` (a column moved or resized by hand): every column onto the first and
+            // last lines however far off, and neighbours that overlap meet on one edge.
+            const onLines = columnsOnLines(boxes, gridRows, angles, pageAspect(),
+                fitBends(rowBends, gridRows.length, bendColumns(boxes).length), { always: tidy });
+            const fitted = tidy ? columnsSideBySide(onLines) : onLines;
+            if (fitted === boxes) return false;
+            const selected = marker.selectedIndexes();
+            const row = selectedRow;
+            settingGrid = true;
+            try {
+                marker.setBoxes(cloneBoxes(fitted));
+            } finally {
+                settingGrid = false;
+            }
+            marker.selectIndexes(selected);
+            selectedRow = row;
+            return true;
+        }
+
         /** After the row lines alone changed. */
         function rowsChanged() {
+            keepColumnsOnLines();
             recordGridChange();
             renderRows();
             updateGridCard();
@@ -2687,16 +2885,22 @@
          * Row lines changed by hand, as one undoable change. Columns on the first or
          * last line follow it, so the table's top and bottom stay on its lines.
          */
-        function applyRows(next, { estimated = estimatedRows, tilts = rowTilts } = {}) {
+        function applyRows(next, { estimated = estimatedRows, tilts = rowTilts, spans = null, bends = null } = {}) {
             // A line almost on top of the one above it is dropped, with its tilt.
             const kept = next.map((y, index, all) => index === 0 || y - all[index - 1] > 0.0005);
             const rows = next.filter((_, index) => kept[index]);
             const nextTilts = fitTilts(tilts, next.length).filter((_, index) => kept[index]);
+            // Lines moved keep their stretched ends; one added or removed passes its own list.
+            const nextSpans = fitSpans(spans ?? rowSpans, next.length).filter((_, index) => kept[index]);
+            // Bends go with their lines too.
+            const nextBends = fitBends(bends ?? rowBends, next.length, bendColumns().length).filter((_, index) => kept[index]);
             const boxes = marker.toJSON();
             const halfRow = rows.length >= 2 ? (rows[rows.length - 1] - rows[0]) / (rows.length - 1) / 2 : 0.01;
             const followed = followFirstAndLastLine(boxes, gridRows, rows, halfRow);
             gridRows = rows;
             rowTilts = nextTilts;
+            rowSpans = nextSpans;
+            rowBends = nextBends;
             estimatedRows = new Set([...estimated].filter((key) => rows.some((y) => rowKey(y) === key)));
             rowsByHand = true;
             if (selectedRow !== null && selectedRow >= rows.length) selectedRow = null;
@@ -2713,6 +2917,7 @@
                 settingGrid = false;
             }
             selectedRow = selected;
+            keepColumnsOnLines();
             renderRows();
             updateGridCard();
         }
@@ -2728,10 +2933,64 @@
 
         /** The row line the arrow keys and Delete act on (null: none). Never together with markers. */
         function selectRow(index) {
+            allRowsSelected = false;
             selectedRow = Number.isInteger(index) && index >= 0 && index < gridRows.length ? index : null;
             if (selectedRow !== null) marker.clearSelection();
             renderRows();
             updateGridCard();
+        }
+
+        /** Every row line selected: dragging any grip, or the arrow keys, move them all together. */
+        function selectAllRows() {
+            if (!isLedger || gridRows.length === 0) return;
+            selectedRow = null;
+            allRowsSelected = true;
+            marker.clearSelection();
+            renderRows();
+            updateGridCard();
+        }
+
+        /** Every row line moved up or down by `pixels` screen pixels (kept on the page). */
+        function nudgeAllRows(pixels) {
+            const height = Math.max(1, markerOverlay.getBoundingClientRect().height);
+            const moved = shiftRuledYs(gridRows, pixels / height);
+            if (moved.every((y, i) => Math.abs(y - gridRows[i]) < 1e-9)) return;
+            moveRows(moved, { index: 0, together: true });
+        }
+
+        /** A row line's end dragged (sideways, or anywhere with Alt): its ends, height and own tilt, one undo step. */
+        function stretchRow(index, { span, y, tilt }) {
+            if (index < 0 || index >= gridRows.length) return;
+            const columns = ledgerColumns(marker.toJSON());
+            const left = columns.length ? Math.min(...columns.map((column) => column.x)) : 0;
+            const right = columns.length ? Math.max(...columns.map((column) => column.x + column.w)) : 1;
+            // Back to the table's own width: no stretch to keep.
+            const own = Math.abs(span.l - left) < 0.002 && Math.abs(span.r - right) < 0.002 ? null : span;
+            if (Math.abs(y - gridRows[index]) > 1e-9) estimatedRows.delete(rowKey(gridRows[index]));
+            gridRows = gridRows.map((value, line) => (line === index ? y : value));
+            rowTilts = fitTilts(rowTilts, gridRows.length).map((value, line) => (line === index ? tilt : value));
+            rowSpans = fitSpans(rowSpans, gridRows.length).map((value, line) => (line === index ? own : value));
+            rowsByHand = true;
+            rowsChanged();
+        }
+
+        /** Every row line stretched together (All lines selected, a grip dragged sideways), one undo step. */
+        function stretchAllRows(spans) {
+            const columns = ledgerColumns(marker.toJSON());
+            const left = columns.length ? Math.min(...columns.map((column) => column.x)) : 0;
+            const right = columns.length ? Math.max(...columns.map((column) => column.x + column.w)) : 1;
+            // A line back at the table's own width keeps no stretch.
+            rowSpans = fitSpans(spans.slice(0, gridRows.length).map((span) => (
+                Math.abs(span.l - left) < 0.002 && Math.abs(span.r - right) < 0.002 ? null : span
+            )), gridRows.length);
+            rowsByHand = true;
+            rowsChanged();
+        }
+
+        /** Every line's bends at once (a square dragged, nudged, added or taken away), one undo step. */
+        function bendAllRows(bends) {
+            rowBends = fitBends(bends, gridRows.length, bendColumns().length);
+            rowsChanged();
         }
 
         /** Remove a row line: the selected one, else the last. A ledger keeps at least two. */
@@ -2739,7 +2998,11 @@
             if (!isLedger || gridRows.length <= 2 || !Number.isInteger(index) || index < 0 || index >= gridRows.length) return;
             selectedRow = null;
             applyRows(gridRows.filter((_, candidate) => candidate !== index),
-                { tilts: rowTilts.filter((_, candidate) => candidate !== index) });
+                {
+                    tilts: rowTilts.filter((_, candidate) => candidate !== index),
+                    spans: fitSpans(rowSpans, gridRows.length).filter((_, candidate) => candidate !== index),
+                    bends: fitBends(rowBends, gridRows.length, bendColumns().length).filter((_, candidate) => candidate !== index),
+                });
         }
 
         /**
@@ -2769,7 +3032,17 @@
             }
             showGridMessage(null);
             // The new line is turned like the two it lies between.
-            applyRows(inserted.ys, { tilts: insertTilt(rowTilts, inserted.index) });
+            const spans = fitSpans(rowSpans, gridRows.length);
+            applyRows(inserted.ys, {
+                tilts: insertTilt(rowTilts, inserted.index),
+                // The new line runs the table's width.
+                spans: [...spans.slice(0, inserted.index), null, ...spans.slice(inserted.index)],
+                // ... and straight.
+                bends: (() => {
+                    const bends = fitBends(rowBends, gridRows.length, bendColumns().length);
+                    return [...bends.slice(0, inserted.index), null, ...bends.slice(inserted.index)];
+                })(),
+            });
             selectRow(inserted.index);
         }
 
@@ -2813,7 +3086,7 @@
             const selected = marker.selectedIndexes();
             // Every line turns with the table, keeping its own extra turn; the selected one stays selected.
             setGrid(turned, gridRows, {
-                estimated: [...estimatedRows], byHand: rowsByHand, tilts: rowTilts, selected: selectedRow,
+                estimated: [...estimatedRows], byHand: rowsByHand, tilts: rowTilts, spans: rowSpans, bends: rowBends, selected: selectedRow,
             });
             marker.selectIndexes(selected);
         }
@@ -2965,6 +3238,8 @@
          * there is something to check (amber lines, or Snap kept the template's rows).
          */
         function updateGridCard(boxes = marker.toJSON()) {
+            // "4 corners" places a table grid: only for layouts that have one.
+            el('cornersSnapBtn').classList.toggle('d-none', !isLedger);
             if (!isLedger) return;
             const columns = ledgerColumns(boxes).length;
             const rowCountInput = el('gridRowCount');
@@ -2996,7 +3271,13 @@
             el('gridSource').classList.toggle('d-none', message === '');
 
             el('addRowBtn').disabled = columns === 0;
-            el('removeRowBtn').disabled = columns === 0 || gridRows.length <= 2;
+            el('removeRowBtn').disabled = columns === 0 || gridRows.length <= 2 || allRowsSelected;
+            el('selectAllRowsBtn').disabled = columns === 0 || gridRows.length === 0;
+            el('selectAllRowsBtn').classList.toggle('active', allRowsSelected);
+            el('selectAllRowsBtn').setAttribute('aria-pressed', String(allRowsSelected));
+            el('selectAllRowsBtn').title = allRowsSelected
+                ? 'Every line is selected: drag any dot or press ↑ ↓ to move them all. Click again (or Esc) to let go.'
+                : 'Select every row line, to move them all together (Ctrl+A on a line)';
             el('removeRowBtn').title = selectedRow !== null
                 ? `Remove row line ${selectedRow + 1} (Delete)`
                 : 'Remove the last row';
@@ -3076,7 +3357,7 @@
             }));
             const fields = changes.pages.reduce((sum, page) => sum + page.names.length, 0);
             el('realignConfirmWarning').textContent = changes.rowsMoved
-                ? 'Row lines moved: cells typed in Review & Export for this document will be cleared.'
+                ? 'Row lines moved: cells typed in Check & Save for this document will be cleared.'
                 : '';
             const current = batchState.items[batchState.currentIndex];
             return askRealign(
@@ -3106,6 +3387,14 @@
             // The rows go with the table, unless they were just set with the markers.
             if (settingGrid) rememberBand(boxes);
             else followColumns(boxes);
+            // A column moved or resized by hand: the columns line up on the first and
+            // last row lines and side by side (no overlap). Setting them runs this again,
+            // as part of the same change (one undo step).
+            // Only when a column's place or size changed (not a field renamed: its box keeps focus).
+            const columnsNow = columnsShape(boxes);
+            const columnsMoved = columnsNow !== lastColumnsShape;
+            lastColumnsShape = columnsNow;
+            if (!settingGrid && columnsMoved && isLedger && gridRows.length >= 2 && keepColumnsOnLines({ tidy: true })) return;
 
             recordGridChange();
             renderFieldList(boxes);
@@ -3901,12 +4190,18 @@
             const move = first.payload?.move;
             if (first.response.status !== 409 || !move) return first;
 
-            const confirmed = window.confirm(
-                `This outline covers writing in ${move.to.column}, row ${move.to.row}.\n`
-                + `The field you are adjusting is ${move.from.column}, row ${move.from.row}.\n\n`
-                + `OK: move this field to ${move.to.column}, row ${move.to.row}.\n`
-                + 'Cancel: keep it where it is (nothing is saved).',
-            );
+            const confirmed = await confirmDialog({
+                title: 'Move this field?',
+                message: `This outline covers writing in ${move.to.column}, row ${move.to.row}. `
+                    + `The field you are adjusting is ${move.from.column}, row ${move.from.row}.`,
+                details: [
+                    `Move field: it becomes ${move.to.column}, row ${move.to.row}.`,
+                    'Keep it: it stays where it is and nothing is saved.',
+                ],
+                confirmText: 'Move field',
+                cancelText: 'Keep it',
+                tone: 'warning',
+            });
             if (!confirmed) {
                 throw new Error(`Not saved: the outline is over ${move.to.column}, row ${move.to.row}. `
                     + `Draw it over ${move.from.column}, row ${move.from.row}, or pick the right field first.`);
@@ -4054,6 +4349,8 @@
                     estimated: previous.estimated,
                     byHand: previous.byHand,
                     tilts: previous.tilts,
+                    spans: previous.spans,
+                    bends: previous.bends,
                 });
             } finally {
                 restoringFieldHistory = false;
@@ -4143,6 +4440,8 @@
         }
 
         function showStep(name) {
+            // Corners being clicked belong to the Align step's page.
+            if (name !== 'mark') stopCornerPicking();
             activeStep = name;
             // The re-align baseline belongs to a page open in Align.
             if (name !== 'mark') realignBase = null;
@@ -4181,8 +4480,9 @@
             el('workspaceContextDetail').classList.toggle('d-none', !focusedWorkspace);
             el('workspaceCancel').classList.toggle('d-none', !focusedWorkspace);
 
-            const order = ['upload', 'mark', 'verify', 'review'];
-            const activeIndex = order.indexOf(name);
+            // Verify is set up on the way to Check & Save (never shown on its own): one step.
+            const order = ['upload', 'mark', 'review'];
+            const activeIndex = order.indexOf(name === 'verify' ? 'review' : name);
             document.querySelectorAll('[data-flow-step]').forEach((node) => {
                 const stepIndex = order.indexOf(node.dataset.flowStep);
                 node.classList.toggle('is-active', stepIndex === activeIndex);
@@ -4254,9 +4554,36 @@
             if (here) link.href = here.url;
             // Other pages saved is good to know; this one saved is a warning.
             el('scanPagesNotice').classList.toggle('is-info', !here);
-            el('scanPagesNotice').classList.toggle('d-none', message === '');
+            showScanPagesNotice(message);
 
             updatePageBar();
+        }
+
+        // The "already saved" notice goes after 5 seconds. Drawn again with the same
+        // words (a redraw), it stays gone; new words (another page) show it again.
+        let scanPagesShown = '';
+        let scanPagesTimer = 0;
+        function showScanPagesNotice(message) {
+            const notice = el('scanPagesNotice');
+            if (message === '') {
+                window.clearTimeout(scanPagesTimer);
+                scanPagesShown = '';
+                notice.classList.add('d-none');
+                notice.classList.remove('is-leaving');
+                return;
+            }
+            if (message === scanPagesShown) return;
+            scanPagesShown = message;
+            window.clearTimeout(scanPagesTimer);
+            notice.classList.remove('d-none', 'is-leaving');
+            scanPagesTimer = window.setTimeout(() => {
+                // A short fade, then gone.
+                notice.classList.add('is-leaving');
+                scanPagesTimer = window.setTimeout(() => {
+                    notice.classList.add('d-none');
+                    notice.classList.remove('is-leaving');
+                }, 300);
+            }, 5000);
         }
 
         /** ‹ Page 3 of 12 › in the Align toolbar, for a PDF of many pages; ✓: saved already. */
@@ -4318,21 +4645,11 @@
             try {
                 const fingerprint = await fileFingerprint(file);
                 if (scanFile !== file) return;
-                // Always kept with the record; only asking which pages are saved is up to the account setting.
+                // Kept with the record (where it came from). Files are not checked for
+                // pages saved before: the duplicate file check was taken out.
                 scanFingerprint = fingerprint;
-                if (!config.duplicateFileCheck) return;
-
-                const response = await fetch(config.sourcePagesUrl.replace('0'.repeat(64), fingerprint), {
-                    headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-                    credentials: 'same-origin',
-                    signal: AbortSignal.timeout?.(10000),
-                });
-                if (!response.ok) throw new Error(`The server answered ${response.status}.`);
-                const payload = await response.json();
-                if (scanFile !== file) return;
-                savedPages = new Map((payload.pages ?? []).map((entry) => [Number(entry.page), entry]));
             } catch (error) {
-                console.warn('The saved pages of this file could not be looked up:', error);
+                console.warn('This file could not be fingerprinted:', error);
             }
         }
 
@@ -4342,7 +4659,11 @@
             // Of a PDF only the page being read is sent, so it may be large.
             const pdf = isPdfFile(file);
             if (file.size > (pdf ? MAX_PDF_BYTES : MAX_SCAN_BYTES)) {
-                alert(pdf ? 'Choose a PDF smaller than 1 GB.' : 'Choose an image smaller than 20 MB.');
+                alertDialog({
+                    title: 'This file is too large',
+                    message: pdf ? 'Choose a PDF smaller than 1 GB.' : 'Choose an image smaller than 20 MB.',
+                    icon: 'bx-file',
+                });
                 scanFileInput.value = '';
                 return;
             }
@@ -4355,6 +4676,9 @@
                 scanFingerprint = null;
                 savedPages = new Map();
                 pageLayouts.clear();
+                // A new document: its own Book No. and Page No., typed afresh (a batch keeps the book).
+                pageReferences.clear();
+                referenceLookup = null;
                 clearDetection();
                 verifyDoc = null;
                 // It opens at its first page not saved yet.
@@ -4363,13 +4687,14 @@
                 scanPageNumber = firstUnsavedPage(pageCount, savedPages);
                 useLayoutForPage(scanPageNumber);
                 await marker.load(file, { page: scanPageNumber });
+                syncReferenceInputsForCurrentPage();
                 updateScanNotices();
                 showScanContext();
                 showStep('mark');
                 guardBackButton();
                 resetFieldHistory();
                 rowsSource = null;
-                setGrid(templateBoxes, templateRows, { remember: true, tilts: templateTilts });
+                setGrid(templateBoxes, templateRows, { remember: true, tilts: templateTilts, spans: templateSpans, bends: templateBends });
                 fetchSnapLines();
                 resetSpread();
 
@@ -4379,7 +4704,12 @@
             } catch (error) {
                 scanFile = null;
                 scanFileInput.value = '';
-                alert(error.message || 'That document could not be opened.');
+                alertDialog({
+                    title: 'This document could not be opened',
+                    message: error.message || 'That document could not be opened.',
+                    tone: 'danger',
+                    icon: 'bx-error-circle',
+                });
             } finally {
                 dropzone.classList.remove('is-loading');
                 dropzone.removeAttribute('aria-busy');
@@ -4420,7 +4750,10 @@
         /** A layout's own markers and row lines, as a page opened on it starts. */
         function layoutStart(page) {
             const layout = layoutFor(page);
-            return { boxes: boxesOfLayout(layout.boxes), rows: layout.ruledYs.map(Number), tilts: layout.ruledTilts ?? null };
+            return {
+                boxes: boxesOfLayout(layout.boxes), rows: layout.ruledYs.map(Number), tilts: layout.ruledTilts ?? null,
+                spans: layout.ruledSpans ?? null, bends: layout.ruledBends ?? null,
+            };
         }
 
         /**
@@ -4431,14 +4764,16 @@
          */
         function companionGridFor(other, mate) {
             if (mate) {
-                return mate.item.boxes && mate.item.rows
-                    ? { boxes: mate.item.boxes, rows: mate.item.rows, tilts: mate.item.tilts }
+                // A page not opened yet shows what it will start from: the last page of its layout before it.
+                const own = mate.item.boxes && mate.item.rows ? mate.item : previousBatchGrid(mate.item);
+                return own
+                    ? { boxes: own.boxes, rows: own.rows, tilts: own.tilts, spans: own.spans, bends: own.bends }
                     : layoutStart(other);
             }
             const saved = pageLayouts.get(other)?.grid;
             if (saved) return saved;
             return layoutFor(other) === layoutFor(scanPageNumber)
-                ? { boxes: marker.toJSON(), rows: gridRows, tilts: rowTilts }
+                ? { boxes: marker.toJSON(), rows: gridRows, tilts: rowTilts, spans: fitSpans(rowSpans, gridRows.length), bends: rowBends }
                 : layoutStart(other);
         }
 
@@ -4517,7 +4852,8 @@
             const viewport = el('docViewport');
             if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;
             if (!viewport.classList.contains('is-spread') || Math.abs(marker.zoom - 1) > 0.01) return;
-            if (detection || pageTurning || scanInProgress || event.target.closest('.doc-spread__label')) return;
+            // A corner being clicked ("4 corners") is never taken for that first click.
+            if (detection || pageTurning || scanInProgress || cornerPicking || event.target.closest('.doc-spread__label')) return;
 
             event.preventDefault();
             event.stopPropagation();
@@ -4536,6 +4872,24 @@
             const first = page % 2 === 1 ? page : page - 1;
             const other = page === first ? first + 1 : first;
             return other >= 1 && other <= scanPageCount ? other : null;
+        }
+
+        /**
+         * The grid of the nearest page before `item` in the batch that has one of
+         * its own and the same layout (page 1s with page 1s, page 2s with page 2s),
+         * or null: where a new page starts (see the batch page's opening).
+         */
+        function previousBatchGrid(item) {
+            const index = batchState.items.indexOf(item);
+            const layout = layoutFor(item.pageNo);
+            for (let k = index - 1; k >= 0; k -= 1) {
+                const other = batchState.items[k];
+                if (other?.boxes?.length && Array.isArray(other.rows) && other.rows.length >= 2
+                    && layoutFor(other.pageNo) === layout) {
+                    return other;
+                }
+            }
+            return null;
         }
 
         /** The queued page paired with the one being aligned (pages 1-2, 3-4), or null. */
@@ -4740,14 +5094,16 @@
                 const sameLayout = copyFrom !== null && layoutFor(copyFrom) === layoutFor(page);
                 const start = sameLayout ? pageLayouts.get(copyFrom)?.grid : null;
                 rowsSource = null;
-                if (start) setGrid(start.boxes, start.rows, { tilts: start.tilts, remember: true });
-                else setGrid(templateBoxes, templateRows, { remember: true, tilts: templateTilts });
+                if (start) setGrid(start.boxes, start.rows, { tilts: start.tilts, spans: start.spans, bends: start.bends, remember: true });
+                else setGrid(templateBoxes, templateRows, { remember: true, tilts: templateTilts, spans: templateSpans, bends: templateBends });
                 return;
             }
             setGrid(saved.grid.boxes, saved.grid.rows, {
                 estimated: saved.grid.estimated,
                 byHand: saved.grid.byHand,
                 tilts: saved.grid.tilts,
+                spans: saved.grid.spans,
+                bends: saved.grid.bends,
             });
             autoFields = new Map(saved.autoFields);
             rowsSource = saved.rowsSource;
@@ -4770,6 +5126,7 @@
             }
 
             pageTurning = true;
+            stopCornerPicking();
             updatePageBar();
             try {
                 const left = scanPageNumber;
@@ -4894,6 +5251,12 @@
 
         // ---------------------------------------------------------------- Upload Mode & Batch Queue System
         let uploadMode = 'single';
+        // An unfinished batch of this type waits (setUploadLock): nothing new is uploaded
+        // until it is resumed (and so finished here) or discarded.
+        let uploadLocked = false;
+        // No OCR model is active (data-no-ocr-model, set by the server): uploads stay
+        // locked for this whole page, whatever the batch lock says.
+        const noOcrModel = document.getElementById('documentDropzone')?.hasAttribute('data-no-ocr-model') ?? false;
         // Set once the batch is done (showBatchSummary): step 4 shows the summary card
         // in place of the scan and the table, and the batch's bar (its queue) is put away.
         let batchSummaryShown = false;
@@ -4929,7 +5292,13 @@
         /** The drop area's words for the mode (also put back after files are prepared). */
         function showUploadModeText() {
             const batch = uploadMode === 'batch';
-            if (dropzoneTitleEl) dropzoneTitleEl.textContent = batch ? 'Drop scans or a folder here' : 'Drop the scan here';
+            if (dropzoneTitleEl) {
+                dropzoneTitleEl.textContent = noOcrModel
+                    ? 'Activate an OCR model to upload'
+                    : uploadLocked
+                    ? 'Resume or discard the unfinished batch first'
+                    : batch ? 'Drop scans or a folder here' : 'Drop the scan here';
+            }
             if (dropzoneButtonEl) dropzoneButtonEl.textContent = batch ? 'Choose files' : 'Choose file';
             if (uploadModeHintEl) {
                 uploadModeHintEl.textContent = batch
@@ -4972,6 +5341,10 @@
         dropzoneFolderBtnEl?.addEventListener('click', (event) => {
             event.preventDefault();
             event.stopPropagation();
+            if (uploadLocked) {
+                explainUploadLock();
+                return;
+            }
             if (scanFolderInput instanceof HTMLInputElement) {
                 scanFolderInput.value = '';
                 scanFolderInput.click();
@@ -5051,7 +5424,10 @@
         const pageAlignable = (item) => pageCanAlign(item) && (Boolean(item?.file) || Boolean(item?.serverCopy));
 
         /** What a batch page is drawn from in Align: its file, or the server's copy of it (Re-align). */
-        const batchPageSource = (item) => item?.file ?? (item?.serverCopy ? item.page?.imageUrl ?? null : null);
+        // A page sent back by Re-align is drawn as the server has it, even while its file is
+        // still here: its markers were measured on that copy (straightened when the grid was
+        // tilted), and it is that copy that is read again. The file would put them askew.
+        const batchPageSource = (item) => (item?.serverCopy && item.page?.imageUrl ? item.page.imageUrl : item?.file ?? null);
 
         /** The page as the server has it (its image and markers), asked for when only where it is was known. */
         async function ensureServerPage(item) {
@@ -5124,7 +5500,7 @@
             if (pages.length === 0) return;
             const answer = await askInApp({
                 title: 'This document is not read yet',
-                text: `${recordLabel(record)} is queued but has not been read. Read it now? It opens in Verify when it is done.`,
+                text: `${recordLabel(record)} is queued but has not been read. Read it now? It opens in Check & Save when it is done.`,
                 confirm: 'Read it now',
                 cancel: 'Not now',
                 tone: 'info',
@@ -5161,6 +5537,8 @@
             current.boxes = cloneBoxes(marker.toJSON());
             current.rows = [...gridRows];
             current.tilts = [...rowTilts];
+            current.spans = fitSpans(rowSpans, gridRows.length);
+            current.bends = fitBends(rowBends, gridRows.length, bendColumns().length);
             current.autoFields = new Map(autoFields);
             current.rowsByHand = rowsByHand;
         }
@@ -5389,11 +5767,13 @@
                     if (saveQueueLabel) {
                         // A pair: this page and the one beside it are queued together.
                         const pairing = batchPairToQueue();
+                        // An empty page 2 goes with this one too (left out: nothing on it to read).
+                        const blankMate = pairing ? null : blankBatchMate();
                         const hasMoreUnsaved = batchState.items.some((it, idx) => idx !== batchState.currentIndex
-                            && it !== pairing?.mate.item && it.status === 'pending' && pageAlignable(it));
+                            && it !== pairing?.mate.item && it !== blankMate && it.status === 'pending' && pageAlignable(it));
                         // The words only (how far the queue is shows in the bar above).
                         let text;
-                        if (pairing) {
+                        if (pairing || blankMate) {
                             if (currentItem?.realign) text = hasMoreUnsaved ? 'Queue Both Again & Next' : 'Queue Both Again & Scan';
                             else if (failedHere) text = hasMoreUnsaved ? 'Queue Both Again & Next' : 'Queue Both Again';
                             else if (currentItem?.status === 'saved') text = hasMoreUnsaved ? 'Update & Save Both & Next' : 'Update & Save Both Pages';
@@ -5449,7 +5829,7 @@
                 if (phaseTitle) {
                     phaseTitle.textContent = phase === 'done' && !batchFinishing ? 'Batch complete'
                         : batchFinishing ? (allSaved ? 'Batch saved' : 'Saving the batch')
-                            : (activeStep === 'review' ? 'Review & save' : 'Verify each record');
+                            : 'Check & save';
                 }
                 // Saving the Done records: which one is being saved, and how many are.
                 const savedRecords = records.filter(recordDone).length;
@@ -5891,7 +6271,7 @@
                 : (open.disabled && waitsFor ? `Waits for page ${waitsFor.pageNo} to be read again`
                 : batchVerifying() && recordStateOf(item) !== 'ready' && recordReadable(item) ? 'Not read yet: click to read it now'
                 : batchVerifying() && open.disabled ? (VERIFY_WAIT_REASON[item.status] ?? '')
-                : recordStateOf(item) === 'ready' ? 'Open in Verify'
+                : recordStateOf(item) === 'ready' ? 'Open in Check & Save'
                     : (pageAlignable(item) ? 'Open in Align' : (pageNeedsFile(item) ? 'Pick its file again to align it' : '')));
             open.addEventListener('click', () => {
                 if (open.disabled) return;
@@ -6297,27 +6677,6 @@
             return collected.length > 0 ? collected : Array.from(dataTransfer.files || []);
         }
 
-        /**
-         * Which pages of a file are saved already, by its fingerprint. A lookup
-         * that fails says none: the server still asks before a page is saved twice.
-         */
-        async function savedPagesOfFile(fingerprint) {
-            if (!fingerprint) return new Set();
-            try {
-                const response = await fetch(config.sourcePagesUrl.replace('0'.repeat(64), fingerprint), {
-                    headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-                    credentials: 'same-origin',
-                    signal: AbortSignal.timeout?.(10000),
-                });
-                if (!response.ok) throw new Error(`The server answered ${response.status}.`);
-                const payload = await response.json();
-                return new Set((payload.pages ?? []).map((entry) => Number(entry.page)));
-            } catch (error) {
-                console.warn('The saved pages of this file could not be looked up:', error);
-                return new Set();
-            }
-        }
-
         /** Let the server drop a queued page no longer wanted (best effort). */
         function cancelPageOnServer(pageId) {
             if (!pageId) return;
@@ -6547,10 +6906,7 @@
                     if (item.sourceHash && !keptBy.has(item.sourceHash)) keptBy.set(item.sourceHash, item.sourceName ?? item.name);
                 });
             }
-            // Which pages of a file are saved, asked once per file (its copies share the answer).
-            const savedLookups = new Map();
-            // Account settings > Uploads: with the check off, no file is left out as saved or as a copy.
-            const checkDuplicates = Boolean(config.duplicateFileCheck);
+            // No file is left out as saved before or as a copy (the duplicate file check was taken out).
             // Added to a batch under way (Add files): the page being worked on stays open.
             const adding = batchState.active && batchState.items.length > 0;
 
@@ -6568,7 +6924,7 @@
                     if (adding && picked.length > 1) setBatchAddBusy(`Preparing ${position + 1} of ${picked.length}…`);
                     const group = `${groupStamp}-${groupSeq += 1}`;
 
-                    // Its fingerprint and saved pages are looked up while its pages are counted.
+                    // Its fingerprint is worked out while its pages are counted.
                     const source = (async () => {
                         let fingerprint = null;
                         try {
@@ -6576,8 +6932,7 @@
                         } catch (error) {
                             console.warn(`${file.name} could not be fingerprinted:`, error);
                         }
-                        if (fingerprint && checkDuplicates && !savedLookups.has(fingerprint)) savedLookups.set(fingerprint, savedPagesOfFile(fingerprint));
-                        return { fingerprint, saved: fingerprint && checkDuplicates ? await savedLookups.get(fingerprint) : new Set() };
+                        return { fingerprint };
                     })();
                     const counting = isPdfFile(file)
                         ? marker.pdfPageCount(file).then((count) => Math.max(1, count), (error) => {
@@ -6585,37 +6940,21 @@
                             return 0;
                         })
                         : Promise.resolve(1);
-                    const [{ fingerprint, saved }, pageCount] = await Promise.all([source, counting]);
+                    const [{ fingerprint }, pageCount] = await Promise.all([source, counting]);
                     if (pageCount === 0) {
                         notes.unreadable.push(file.name);
                         continue;
                     }
 
-                    // A page saved before, or one this batch has already (a copy of a
-                    // file added twice), is left out, unless asked for below.
-                    const savedHere = [];
-                    const inBatchHere = [];
+                    // Every page is queued, a copy of a file or a page saved before too.
                     for (let page = 1; page <= pageCount; page += 1) {
                         const key = fingerprint !== null ? `${fingerprint}#${page}` : null;
-                        const entry = {
+                        if (key !== null) inQueue.add(key);
+                        if (fingerprint && !keptBy.has(fingerprint)) keptBy.set(fingerprint, file.name);
+                        queued.push({
                             file,
                             info: { order: position, group, pageNo: page, pageTotal: pageCount, sourceName: file.name, sourceHash: fingerprint },
-                        };
-                        if (saved.has(page)) {
-                            savedHere.push(page);
-                            leftOutPages.push(entry);
-                        } else if (checkDuplicates && key !== null && inQueue.has(key)) {
-                            inBatchHere.push(page);
-                            leftOutPages.push(entry);
-                        } else {
-                            if (key !== null) inQueue.add(key);
-                            if (fingerprint && !keptBy.has(fingerprint)) keptBy.set(fingerprint, file.name);
-                            queued.push(entry);
-                        }
-                    }
-                    if (savedHere.length > 0) notes.saved.push({ name: file.name, pages: savedHere, pageCount });
-                    if (inBatchHere.length > 0) {
-                        notes.inBatch.push({ name: file.name, pages: inBatchHere, pageCount, of: keptBy.get(fingerprint) ?? null });
+                        });
                     }
                 }
             } finally {
@@ -6680,7 +7019,7 @@
                 tilts: null,
                 addedAnyway: Boolean(info.addedAnyway),
             }));
-            batchState.items = appendToQueue(batchState.items, added, { allowCopies: !checkDuplicates });
+            batchState.items = appendToQueue(batchState.items, added, { allowCopies: true });
             // Kept on the server from the first files, to resume after a reload or a crash.
             if (!adding) startServerBatch();
             // The files stay in this browser (not uploaded), so a resume needs no re-pick.
@@ -6717,6 +7056,7 @@
         async function openBatchQueueItem(index) {
             const item = batchState.items[index];
             if (!item) return;
+            stopCornerPicking();
 
             // The page beside the one being aligned is already drawn: the two trade
             // places on the spot, and the view slides to the page now being aligned.
@@ -6731,6 +7071,8 @@
             const swap = activeStep === 'mark' && batchPartner()?.index === index && companionMarker.canvas.width > 0
                 && companionFile === (tested?.imageUrl ?? batchPageSource(item));
             batchState.currentIndex = index;
+            // Which page is open is kept too (Resume opens it again).
+            scheduleBatchSync();
             syncReferenceInputsForCurrentPage();
             renderBatchQueueBanner();
 
@@ -6747,9 +7089,11 @@
                     marker.swapPageWith(companionMarker);
                 } else if (tested) {
                     await marker.loadFromUrl(tested.imageUrl);
-                } else if (!item.file && item.serverCopy) {
-                    // Sent back by Re-align without its file: the page as the server has it,
-                    // the other page of the document with it (drawn beside it).
+                } else if (item.serverCopy) {
+                    // Sent back by Re-align: the page as the server has it, with or without
+                    // its file here. Its markers fit that copy, which the server may have
+                    // straightened (a tilted grid); drawn on the file they would sit askew.
+                    // The other page of the document comes with it (drawn beside it).
                     await Promise.all(recordOf(item).members.filter((it) => it.serverCopy).map(ensureServerPage));
                     await marker.loadFromUrl(item.page.imageUrl);
                 } else {
@@ -6779,12 +7123,22 @@
                 realignBase = realignBaseline(item);
                 if (item.boxes && item.rows) {
                     // A page opened before keeps its own markers, and which of them were placed by hand.
-                    setGrid(item.boxes, item.rows, { tilts: item.tilts, remember: !item.autoFields });
+                    setGrid(item.boxes, item.rows, { tilts: item.tilts, spans: item.spans, bends: item.bends, remember: !item.autoFields });
                     if (item.autoFields) autoFields = new Map(item.autoFields);
                 } else {
-                    // A new page starts on its layout's template grid. Snap to table is
-                    // pressed by hand, on each page.
-                    setGrid(templateBoxes, templateRows, { remember: true, tilts: templateTilts });
+                    // A new page starts where the last page of its layout before it was left:
+                    // a book's pages are photographed alike, so that grid lies nearer this
+                    // page's table than the template's (and Snap to table starts from it).
+                    // The first page of a layout starts on its template grid. Snap to table
+                    // is pressed by hand, on each page.
+                    const previous = previousBatchGrid(item);
+                    if (previous) {
+                        setGrid(cloneBoxes(previous.boxes), [...previous.rows], {
+                            tilts: previous.tilts, spans: previous.spans, bends: previous.bends, remember: true,
+                        });
+                    } else {
+                        setGrid(templateBoxes, templateRows, { remember: true, tilts: templateTilts, spans: templateSpans, bends: templateBends });
+                    }
                 }
                 if (tested) await applyDetection(tested, { imageShown: true, keepView: swap });
                 clearOcrError();
@@ -6890,6 +7244,19 @@
             const grid = companionGridFor(mate.item.pageNo, mate);
             if (grid.boxes.length === 0 || markerSetValidationMessage(grid.boxes) !== null) return null;
             return { mate, grid };
+        }
+
+        /**
+         * The other page of the pair when it has nothing to read (its layout's page 2
+         * is empty): saved with this page by leaving it out, so one Save does both and
+         * the user is never sent to it on its own. Null otherwise.
+         */
+        function blankBatchMate() {
+            if (!batchAligning()) return null;
+            const mate = batchPartner();
+            if (!mate || !['pending', 'failed'].includes(mate.item.status)) return null;
+            const boxes = Array.isArray(mate.item.boxes) ? mate.item.boxes : (layoutFor(mate.item.pageNo).boxes ?? []);
+            return boxes.length === 0 ? mate.item : null;
         }
 
         /**
@@ -7022,7 +7389,9 @@
             // A page with nothing marked (page 2 of a book whose fields are all on
             // page 1) has nothing to read: it is left out, and the batch goes on.
             if (marker.toJSON().length === 0) {
-                if (await askInApp({
+                // The layout's page 2 is empty on purpose (fields only on page 1): no question.
+                const blankByLayout = (layoutFor(item.pageNo ?? 1).boxes ?? []).length === 0;
+                if (!blankByLayout && await askInApp({
                     title: `Page ${item.pageNo ?? ''} has no markers`.replace('  ', ' '),
                     text: 'Nothing on it is read, so it is left out of the batch. The other pages are read as usual.',
                     confirm: 'Leave it out',
@@ -7083,6 +7452,10 @@
             el('saveQueueNextIcon')?.classList.add('d-none');
             el('saveQueueNextSpinner')?.classList.remove('d-none');
             clearOcrError();
+            // The other page of the pair with nothing to read (an empty page 2): saved with this
+            // one by leaving it out of the batch, so it is not opened on its own next.
+            const blankMate = batchPairToQueue() ? null : blankBatchMate();
+            if (blankMate) await removeBatchPages([blankMate]);
             // The other page of the pair goes to the queue with this one (null: this page alone).
             const pairing = batchPairToQueue();
             const mate = pairing?.mate.item ?? null;
@@ -7096,6 +7469,8 @@
                 item.boxes = cloneBoxes(marker.toJSON());
                 item.rows = [...gridRows];
                 item.tilts = [...rowTilts];
+                item.spans = fitSpans(rowSpans, gridRows.length);
+                item.bends = fitBends(rowBends, gridRows.length, bendColumns().length);
                 item.autoFields = new Map(autoFields);
                 item.rowsByHand = rowsByHand;
                 item.geometry = currentGeometry();
@@ -7123,7 +7498,7 @@
                     mate.boxes = cloneBoxes(grid.boxes);
                     mate.rows = [...grid.rows];
                     mate.tilts = grid.tilts ? [...grid.tilts] : grid.rows.map(() => 0);
-                    mate.geometry = alignedGeometry(grid.boxes, grid.rows, { keepRows: Boolean(mate.rowsByHand) });
+                    mate.geometry = gridGeometry(grid, companionMarker.canvas, Boolean(mate.rowsByHand));
                     mateImage = queuedPageImage(mate, companionMarker.canvas, mateTested);
                 }
                 const mateTemplateId = mate ? layoutFor(mate.pageNo).templateId : null;
@@ -7678,6 +8053,8 @@
                         boxes: item.boxes,
                         rows: item.rows ?? [],
                         tilts: item.tilts ?? null,
+                        spans: item.spans ?? null,
+                        bends: item.bends ?? null,
                         geometry: item.geometry ?? null,
                         autoFields: item.autoFields ? [...item.autoFields] : null,
                     }
@@ -7689,6 +8066,8 @@
                     addedAnyway: Boolean(item.addedAnyway),
                     serverCopy: Boolean(item.serverCopy),
                     approved: item.approved ?? null,
+                    // The page open when the batch was left: Resume opens it again, at its step.
+                    lastOpen: batchState.items[batchState.currentIndex] === item,
                     scanKind: item.scanKind ?? 'full',
                     recordId: item.recordId ?? null,
                     recordUrl: item.recordUrl ?? null,
@@ -7900,9 +8279,45 @@
         // back. Pages queued already need nothing; the files of pages not queued
         // yet are picked again, matched by fingerprint (names may differ).
 
+        function setUploadLock(locked) {
+            const zone = document.getElementById('documentDropzone');
+            // No type chosen yet: the drop area is a placeholder, gray on its own.
+            if (!zone || zone.hasAttribute('data-requires-type')) return;
+            uploadLocked = locked || noOcrModel;
+            locked = uploadLocked;
+            zone.classList.toggle('is-disabled', locked);
+            zone.classList.toggle('is-locked', locked);
+            // The title in the drop area says why (no hover tooltip repeating it).
+            if (locked) zone.setAttribute('aria-disabled', 'true');
+            else zone.removeAttribute('aria-disabled');
+            // A disabled input is not opened by its label.
+            scanFileInput.disabled = locked;
+            if (scanFolderInput instanceof HTMLInputElement) scanFolderInput.disabled = locked;
+            showUploadModeText();
+        }
+
+        /** Tried to upload while locked: say why, and point at the banner. */
+        function explainUploadLock() {
+            if (noOcrModel) {
+                const alert = document.getElementById('noOcrModelAlert');
+                alert?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+                tellInApp('No OCR model is active',
+                    'Activate an OCR model in OCR Workspace first. Then you can upload scans here.');
+                return;
+            }
+            const banner = el('batchResume');
+            banner.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+            banner.classList.remove('is-nudged');
+            void banner.offsetWidth;
+            banner.classList.add('is-nudged');
+            tellInApp('Finish the unfinished batch first',
+                'Press Resume to carry on with it, or Discard to throw it away. Then you can upload another file.');
+        }
+
         function showResumeOffer() {
             // A resumed batch whose pages all wait for their files: pick them here.
             if (batchState.active && activeStep === 'upload' && batchState.items.some(pageNeedsFile)) {
+                setUploadLock(false);
                 const waiting = batchState.items.filter(pageNeedsFile).length;
                 el('batchResume').classList.remove('d-none');
                 el('batchResume').dataset.mode = 'files';
@@ -7922,6 +8337,7 @@
             const others = open.filter((batch) => batch.docType !== config.docType).sort(byNewest);
             const total = sameType.length + others.length;
             el('batchResume').classList.toggle('d-none', total === 0 || batchState.active);
+            setUploadLock(sameType.length > 0 && !batchState.active);
             renderResumeList(sameType, others);
             if (total === 0) {
                 window.bootstrap.Modal.getInstance(el('batchResumeModal'))?.hide();
@@ -7976,7 +8392,11 @@
                 rows.push(resumeGroupTitle(batches[0].typeLabel ?? docType, batches.length, here));
                 batches.forEach((batch, index) => rows.push(resumeRow({
                     text: batchProgressText(batch),
-                    when: [batch.realigning > 0 ? `${batch.realigning} to re-align` : '', batch.updatedAt ? friendlyTime(batch.updatedAt) : ''].filter(Boolean).join(' · '),
+                    when: [
+                        batch.realigning > 0 ? `${batch.realigning} to re-align` : '',
+                        batch.leftOn ? `left on ${batch.leftOn}` : '',
+                        batch.updatedAt ? friendlyTime(batch.updatedAt) : '',
+                    ].filter(Boolean).join(' · '),
                     latest: index === 0 && batches.length > 1,
                     primary: index === 0,
                     resume: here ? () => resumeFromList(batch.id) : null,
@@ -8031,6 +8451,8 @@
             return [
                 batchProgressText(batch),
                 ...(batch.realigning > 0 ? [`${batch.realigning} to re-align`] : []),
+                // Where Resume opens it again.
+                ...(batch.leftOn ? [`left on ${batch.leftOn}`] : []),
                 ...(batch.updatedAt ? [friendlyTime(batch.updatedAt)] : []),
             ].filter(Boolean).join(' · ');
         }
@@ -8155,6 +8577,11 @@
         });
 
         el('batchResumeBtn').addEventListener('click', () => {
+            // Resuming would read pages, which needs an active model.
+            if (noOcrModel) {
+                explainUploadLock();
+                return;
+            }
             if (el('batchResume').dataset.mode === 'files') askForBatchFiles({ thenContinue: true });
             else resumeBatch(Number(el('batchResumeBtn').dataset.batch));
         });
@@ -8283,6 +8710,21 @@
                     });
                 }
                 if (items.some(pageNeedsFile)) await askForBatchFiles();
+                // Read records the server keeps no original of (a single scan kept for later):
+                // the copy this browser kept, so saving needs no re-pick. Asked for at Save if gone.
+                const readNoCopy = items.filter((item) => !item.file && !item.workspaceScanPath && item.sourceHash && !pageDone(item));
+                if (readNoCopy.length > 0) {
+                    try {
+                        const kept = await recallBatchFiles(readNoCopy.map((item) => item.sourceHash));
+                        const { matched } = matchFilesToBatch(kept, readNoCopy);
+                        readNoCopy.forEach((item) => {
+                            const file = matched.get(item.sourceHash);
+                            if (file) item.file = file;
+                        });
+                    } catch (error) {
+                        console.warn('Files kept in this browser could not be read (asked for at Save):', error);
+                    }
+                }
                 await resumeWhereLeft();
             } catch (error) {
                 if (!error.batchLost) tellInApp('This batch could not be resumed', error.message || '');
@@ -8295,6 +8737,18 @@
 
         /** Back where the batch was: a page still to align, else the records to verify. */
         async function resumeWhereLeft() {
+            // The page open when it was left comes back first, at the step it was on.
+            const last = batchState.items.find((item) => item.lastOpen && !pageDone(item));
+            if (last && pageAlignable(last)) {
+                await openBatchQueueItem(batchState.items.indexOf(last));
+                return;
+            }
+            if (last && recordState(recordOf(last).members) === 'ready') {
+                await continueBatch(null, { askForFiles: false, prefer: last });
+                const lead = currentVerifyItem();
+                if (lead?.inReview && !reviewing && activeStep === 'verify') openReview({ switching: true });
+                return;
+            }
             const align = batchState.items.findIndex((item) => item.status === 'pending' && pageAlignable(item));
             if (align !== -1) {
                 await openBatchQueueItem(align);
@@ -8390,9 +8844,13 @@
                 if (entry) entry.pages = Math.max(entry.pages, batchFilesAlso.filter((other) => other.sourceHash === it.sourceHash).length);
                 else missing.push({ sourceName: it.sourceName ?? it.name, sourceHash: it.sourceHash, pages: batchFilesAlso.filter((other) => other.sourceHash === it.sourceHash).length });
             });
+            // A record already read asks for its file to be saved (or re-aligned), not aligned.
+            const forSaving = new Set(batchFilesThenRealign ? [] : batchFilesAlso
+                .filter((it) => !pageNeedsFile(it)).map((it) => it.sourceHash));
             el('batchFilesList').replaceChildren(...missing.map((entry) => {
                 const li = document.createElement('li');
-                li.textContent = `${entry.sourceName} · ${entry.pages} page${entry.pages === 1 ? '' : 's'} to align`;
+                const why = forSaving.has(entry.sourceHash) ? 'to save' : 'to align';
+                li.textContent = `${entry.sourceName} · ${entry.pages} page${entry.pages === 1 ? '' : 's'} ${why}`;
                 return li;
             }));
             return missing;
@@ -8581,6 +9039,7 @@
             }
 
             batchState.currentIndex = batchState.items.indexOf(lead);
+            scheduleBatchSync();
             useLayoutForPage(lead.pageNo ?? 1);
             members.forEach((it) => {
                 if (it.status !== 'imported') it.status = 'verifying';
@@ -8641,6 +9100,8 @@
             const existing = members.map((it) => it.page.existingRecord).find(Boolean) ?? null;
             checkAndShowExistingRecord(lead.existingAccepted ? null : existing);
             existingRecordAccepted = Boolean(lead.existingAccepted);
+            // Set up in Verify and moved on at once: each value is checked in the table.
+            if (activeStep === 'verify') openReview({ switching: true });
         }
 
         // Continue anyway was chosen for this scan's match with a saved record.
@@ -8909,6 +9370,7 @@
             });
         }
         setUpRealign('verify');
+        setUpRealign('review');
 
         // Continue anyway: the scan is kept and verified as usual, and saving it
         // makes a new record without asking again.
@@ -8921,19 +9383,7 @@
             el('validationExistingBanner').classList.add('d-none');
         }
         // ------------------------------------------------ the end of a batch
-        // Every record is saved or rejected: say what was saved, link each
-        // record, and offer every saved record's table as one download (taken
-        // as Review & Export showed it when that record was saved).
-        function batchExportTable() {
-            // A register's records join as its own columns only (no Record ID or Document).
-            return combineTables(batchRecords()
-                .filter((record) => record.members[0].exportTable)
-                .map((record) => ({
-                    recordId: record.members[0].recordId,
-                    label: recordLabel(record),
-                    table: record.members[0].exportTable,
-                })), { plain: Boolean(registry) });
-        }
+        // Every record is saved or rejected: say what was saved and link each record.
 
         /**
          * Save & next in a batch: the record passed the same checks Save does,
@@ -9045,6 +9495,14 @@
             finishServerBatch();
             // Nothing is left to lose: leaving the page no longer asks.
             scanFile = null;
+            // The batch is done: the next upload starts with an empty Book No.
+            lastEnteredBookNo = '';
+            try {
+                sessionStorage.removeItem(docRefStorageKey);
+            } catch {}
+            if (el('bookNumberInput')) el('bookNumberInput').value = '';
+            if (el('pageNumberInput')) el('pageNumberInput').value = '';
+            pageReferences.clear();
             batchSummaryShown = true;
             if (activeStep !== 'review') showStep('review');
             renderBatchQueueBanner();
@@ -9115,8 +9573,6 @@
                 return tr;
             }));
 
-            const canDownload = batchSavedRecordIds().length > 0 || batchExportTable().length > 1;
-            el('batchSummaryDownloadBtn').disabled = !canDownload;
             el('batchSummaryRecordsBtn').href = config.recordsUrl;
             el('batchSummaryRestartBtn').href = config.restartUrl;
 
@@ -9130,52 +9586,6 @@
             el('batchSummaryRestartBtn').focus({ preventScroll: true });
         }
 
-        const batchFileName = () => exportFileName(config.typeLabel, 'Batch', new Date().toISOString().slice(0, 10));
-
-        /** The records this batch saved, in queue order. */
-        function batchSavedRecordIds() {
-            return batchRecords()
-                .map((record) => record.members[0])
-                .filter((lead) => lead.status === 'imported' && lead.recordId)
-                .map((lead) => lead.recordId);
-        }
-
-        /**
-         * Download all: every saved record's table as the archive has it now (later
-         * edits included), as one CSV, or one Excel file with an "All records" sheet
-         * and a sheet per record. If the server cannot give them, the tables kept in
-         * this page (as Review & Export showed them) are used instead.
-         */
-        async function downloadBatch(format) {
-            const button = el('batchSummaryDownloadBtn');
-            const spinner = button.querySelector('.spinner-border');
-            button.disabled = true;
-            spinner?.classList.remove('d-none');
-            try {
-                const ids = batchSavedRecordIds();
-                let records = [];
-                if (ids.length > 0) {
-                    const params = new URLSearchParams();
-                    ids.forEach((id) => params.append('ids[]', String(id)));
-                    try {
-                        records = await fetchRecordTables(config.recordsExportUrl, params);
-                    } catch (error) {
-                        console.warn('The saved records could not be fetched; using the tables kept in this page:', error);
-                    }
-                }
-                if (records.length > 0) await downloadRecordTables(records, batchFileName(), format);
-                else if (format === 'csv') await downloadCsv(batchExportTable(), batchFileName());
-                else await downloadXlsx(batchExportTable(), batchFileName());
-            } catch (error) {
-                console.error('The batch download failed:', error);
-                tellInApp('The file could not be made', format === 'xlsx' ? 'Try CSV instead.' : (error.message || 'Try again.'));
-            } finally {
-                button.disabled = false;
-                spinner?.classList.add('d-none');
-            }
-        }
-        el('batchSummaryCsv').addEventListener('click', () => downloadBatch('csv'));
-        el('batchSummaryXlsx').addEventListener('click', () => downloadBatch('xlsx'));
         // OK is the safe default: Enter never adds duplicates by accident.
         el('batchIntakeModal').addEventListener('shown.bs.modal', () => el('batchIntakeOkBtn').focus());
 
@@ -9184,6 +9594,11 @@
 
         scanFileInput.addEventListener('change', (event) => {
             if (!(event.currentTarget instanceof HTMLInputElement)) return;
+            if (uploadLocked) {
+                event.currentTarget.value = '';
+                explainUploadLock();
+                return;
+            }
             if (uploadMode === 'batch' || batchState.active) {
                 startBatchQueue(event.currentTarget.files);
             } else {
@@ -9199,6 +9614,125 @@
         const workInProgress = () => scanFile !== null && !recordSubmitting && !leaving;
         // A batch kept on the server is not lost by leaving, but Cancel asks: keep it, or discard it.
         const batchToKeep = () => batchOpenOnServer() && !leaving && batchSummaryPhase(batchState.items) !== 'done';
+
+        // A single scan can be kept too: Keep for later turns its file into a batch kept on
+        // the server (its pages not saved yet, with the markers placed and anything read and
+        // typed), so it waits under Unfinished batches and Resume carries on in Batch mode.
+        const singleToKeep = () => !batchState.active && scanFile !== null && !recordSubmitting && !leaving
+            && !scanInProgress && Boolean(config.batchUrls);
+
+        /** The open single scan as batch pages: each page of its file not saved yet. */
+        function singleScanItems() {
+            const pairs = Boolean(config.pageTwo);
+            const group = `single-${Date.now().toString(36)}`;
+            const sourceName = scanFile?.name ?? 'scan';
+            const pageTotal = Math.max(1, scanPageCount);
+            // Read and open in Verify or Review & Export (one page, or both of a register): kept as read.
+            const read = ['verify', 'review'].includes(activeStep) && processedPage
+                ? new Map(docEntries().filter((entry) => entry.page?.id).map((entry) => [entry.number, entry.page]))
+                : new Map();
+            const items = [];
+            for (let pageNo = 1; pageNo <= pageTotal; pageNo += 1) {
+                const current = pageNo === scanPageNumber;
+                // A page saved before is left out, unless it is the one being worked on now.
+                if (savedPages.has(pageNo) && !read.has(pageNo) && !current) continue;
+                const layout = current ? null : pageLayouts.get(pageNo);
+                const grid = current ? gridState() : layout?.grid ?? null;
+                const page = read.get(pageNo) ?? null;
+                const ref = pageReferences.get(pageNo);
+                items.push({
+                    key: randomKey(),
+                    file: scanFile,
+                    name: pageTotal > 1 ? pageFileName(sourceName, pageNo) : sourceName,
+                    group,
+                    record: `${group}#${recordLeadPage(pageNo, pageTotal, pairs)}`,
+                    pageNo,
+                    pageTotal,
+                    sourceName,
+                    sourceHash: scanFingerprint,
+                    status: page ? 'ready' : 'pending',
+                    pageId: page?.id ?? null,
+                    page,
+                    workspaceScanPath: null,
+                    scanKind: 'full',
+                    geometry: page?.geometry ?? null,
+                    recordUrl: null,
+                    recordId: null,
+                    error: null,
+                    boxes: grid ? cloneBoxes(grid.boxes) : null,
+                    rows: grid ? [...grid.rows] : null,
+                    tilts: grid?.tilts ? [...grid.tilts] : null,
+                    spans: grid?.spans ? [...grid.spans] : null,
+                    bends: grid?.bends ? [...grid.bends] : null,
+                    autoFields: current ? new Map(autoFields) : layout?.autoFields ? new Map(layout.autoFields) : null,
+                    rowsByHand: Boolean(grid?.byHand),
+                    existingAccepted: Boolean(page) && existingRecordAccepted,
+                    addedAnyway: savedPages.has(pageNo),
+                    ...(ref?.bookNo ? { bookNo: String(ref.bookNo) } : {}),
+                    ...(ref?.pageNo ? { pageNoRef: String(ref.pageNo) } : {}),
+                });
+            }
+            return items;
+        }
+
+        /**
+         * Keep for later, from a single scan: its file becomes a batch kept on the server.
+         * Answers whether it was kept (if not, nothing changed and the scan stays open).
+         */
+        async function keepSingleScanForLater() {
+            saveReferenceInputsForCurrentPage();
+            if (!scanFingerprint && scanFile) {
+                try {
+                    scanFingerprint = await fileFingerprint(scanFile);
+                } catch (error) {
+                    console.warn('The file could not be fingerprinted (it is picked again on resume):', error);
+                }
+            }
+            const items = singleScanItems();
+            if (items.length === 0) {
+                tellInApp('Nothing to keep for later', 'Every page of this file is saved already.');
+                return false;
+            }
+
+            batchState.active = true;
+            batchState.key = 'batch_' + Date.now() + '_' + Math.random().toString(36).substring(2, 8);
+            batchState.readingAll = false;
+            batchState.items = items;
+            batchState.currentIndex = Math.max(0, items.findIndex((item) => item.pageNo === scanPageNumber));
+            try {
+                await startServerBatch();
+                if (!batchOpenOnServer()) throw new Error('The server could not keep this scan.');
+                window.clearTimeout(batchServer.syncTimer);
+                await batchWrite(syncBatchPages);
+                // What was typed and ticked in Verify, on the record's first page.
+                const lead = items.find((item) => item.status === 'ready');
+                if (lead) {
+                    keepVerifyDraft(lead);
+                    await batchServer.chain;
+                }
+                // The file stays in this browser, so Resume needs no re-pick.
+                if (scanFingerprint) await rememberBatchFile(scanFingerprint, scanFile);
+                return true;
+            } catch (error) {
+                console.warn('This scan could not be kept for later:', error);
+                const id = batchServer.id;
+                if (id !== null) {
+                    // Half kept: not left behind as an empty batch.
+                    fetch(config.batchUrls.abandon.replace('__BATCH__', String(id)), {
+                        method: 'POST',
+                        headers: { 'X-CSRF-TOKEN': config.csrf, 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json' },
+                        credentials: 'same-origin',
+                    }).catch(() => {});
+                }
+                resetServerBatch();
+                batchState.active = false;
+                batchState.key = null;
+                batchState.items = [];
+                batchState.currentIndex = 0;
+                tellInApp('This scan could not be kept for later', 'Check your connection and try again, or stay and finish it now.');
+                return false;
+            }
+        }
 
         // A link in the page (Cancel, the menu) asks with the page's own dialog.
         document.addEventListener('click', (event) => {
@@ -9255,15 +9789,38 @@
         let discardAsked = false;
 
         /** The window's two faces: Keep for later / Stay / Discard, and "Discard this batch?". */
+        /** Where a single scan stands, as it would be kept: the file, what is read, what is still to align. */
+        function singleLeaveSummary() {
+            const plural = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
+            const items = singleScanItems();
+            const read = items.filter((it) => it.status === 'ready').length;
+            const toAlign = items.length - read;
+            return {
+                lines: [
+                    `${scanFile?.name ?? 'This file'}${scanPageCount > 1 ? ` · ${plural(scanPageCount, 'page')}` : ''}`,
+                    ...(read > 0 ? [`${plural(read, 'page')} read, not saved yet`] : []),
+                    ...(toAlign > 0 ? [`${plural(toAlign, 'page')} still to align`] : []),
+                ],
+                unsaved: items.length,
+            };
+        }
+
         function showLeaveChoice({ discard = false } = {}) {
             discardAsked = discard;
-            const keep = batchToKeep();
-            const summary = keep ? batchLeaveSummary() : null;
+            const single = !batchToKeep() && singleToKeep();
+            const keep = batchToKeep() || single;
+            const summary = keep ? (single ? singleLeaveSummary() : batchLeaveSummary()) : null;
             const icon = discard ? 'bx-trash' : keep ? 'bx-time-five' : 'bx-error';
             el('leaveScanIcon').className = `leave-scan-modal__icon ${discard ? 'bg-label-danger' : keep ? 'bg-label-primary' : 'bg-label-warning'}`;
             el('leaveScanIconGlyph').className = `icon-base bx ${icon}`;
 
-            if (discard) {
+            if (single && discard) {
+                el('leaveScanModalTitle').textContent = 'Discard this scan?';
+                el('leaveScanModalDescription').textContent = 'Your markers, and anything read and typed on it, will be thrown away. Records already saved stay saved.';
+            } else if (single) {
+                el('leaveScanModalTitle').textContent = 'Leave this scan?';
+                el('leaveScanModalDescription').textContent = `Keep for later saves your markers and checked values. Open this document type's workspace within ${config.batchKeepDays} days and press Resume to carry on.`;
+            } else if (discard) {
                 el('leaveScanModalTitle').textContent = 'Discard this batch?';
                 el('leaveScanModalDescription').textContent = summary.unsaved > 0
                     ? `${summary.unsaved} page${summary.unsaved === 1 ? '' : 's'} not saved yet, and anything typed on ${summary.unsaved === 1 ? 'it' : 'them'}, will be thrown away. Records already saved stay saved.`
@@ -9290,7 +9847,8 @@
             el('confirmLeaveScanBtn').classList.toggle('btn-danger', !keep);
             el('confirmLeaveScanBtn').classList.toggle('btn-primary', keep);
             el('confirmLeaveScanBtn').classList.toggle('d-none', discard);
-            el('discardBatchLeaveBtn').textContent = discard ? 'Yes, discard batch' : 'Discard batch';
+            const what = single ? 'scan' : 'batch';
+            el('discardBatchLeaveBtn').textContent = discard ? `Yes, discard ${what}` : `Discard ${what}`;
             el('discardBatchLeaveBtn').classList.toggle('d-none', !keep);
             el('discardBatchLeaveBtn').classList.toggle('btn-outline-danger', !discard);
             el('discardBatchLeaveBtn').classList.toggle('btn-danger', discard);
@@ -9326,6 +9884,16 @@
             if (batchToKeep()) {
                 el('confirmLeaveScanBtn').disabled = true;
                 await flushServerBatch();
+            } else if (singleToKeep()) {
+                // A single scan becomes a kept batch; if it cannot be kept, the scan stays open.
+                el('confirmLeaveScanBtn').disabled = true;
+                el('discardBatchLeaveBtn').disabled = true;
+                if (!await keepSingleScanForLater()) {
+                    el('confirmLeaveScanBtn').disabled = false;
+                    el('discardBatchLeaveBtn').disabled = false;
+                    window.bootstrap.Modal.getInstance(el('leaveScanModal'))?.hide();
+                    return;
+                }
             }
             leaving = true;
             if (leaveTo !== BACK) {
@@ -9358,6 +9926,7 @@
                 return;
             }
             el('discardBatchLeaveBtn').disabled = true;
+            // A single scan has no batch on the server (no id): it is just left.
             await discardServerBatch();
             el('confirmLeaveScanBtn').disabled = false;
             // It was kept until now: leaving after a discard has nothing left to flush.
@@ -9392,6 +9961,10 @@
             });
         });
         dropzone.addEventListener('drop', async (event) => {
+            if (uploadLocked) {
+                explainUploadLock();
+                return;
+            }
             const transfer = event.dataTransfer;
             // Read while the drop event lasts: its items are gone after it.
             const folder = dropHasFolder(transfer);
@@ -9426,7 +9999,7 @@
                 .filter((file) => SUPPORTED_SCAN_EXT.test(file.name) && !SYSTEM_FILE.test(file.name))
                 .sort((a, b) => compareQueuePaths(queuePath(a), queuePath(b), naturalOrder))[0];
             if (first) openDocument(first);
-            else alert('No PDF or image file was found in what was dropped.');
+            else alertDialog({ title: 'Nothing to open', message: 'No PDF or image file was found in what was dropped.', icon: 'bx-file' });
         });
 
         // A file dropped beside the drop area (or while files are being prepared,
@@ -9441,9 +10014,17 @@
         dropzone.addEventListener('keydown', (event) => {
             if (event.key === 'Enter' || event.key === ' ') {
                 event.preventDefault();
-                scanFileInput.click();
+                if (uploadLocked) explainUploadLock();
+                else scanFileInput.click();
             }
         });
+        // Locked: a click on the drop area (a label for the input) explains instead of opening the picker.
+        dropzone.addEventListener('click', (event) => {
+            if (!uploadLocked) return;
+            event.preventDefault();
+            event.stopPropagation();
+            explainUploadLock();
+        }, true);
 
         // ---------------------------------------------------------------- step 2
         /**
@@ -9501,6 +10082,96 @@
             if (index < marker.toJSON().length) marker.selectBox(index, { source: 'marker' });
         }
 
+        /**
+         * Column `index` of the page being aligned moved to the page beside it (page 1 ⇄
+         * page 2): taken off this page, and put on that page after its last column,
+         * across that page's row lines. A page with no table yet takes it where it is,
+         * with this page's row lines. That page keeps it (opened, saved or read later).
+         */
+        function moveColumnToOtherPage(index) {
+            const other = otherPageFields();
+            const box = marker.toJSON()[index];
+            if (!other || !box || box.kind !== 'column') return;
+
+            const grid = companionGridFor(other.number, other.mate) ?? { boxes: [], rows: [] };
+            const targetBoxes = cloneBoxes(grid.boxes ?? []);
+            if (targetBoxes.some((existing) => nameKey(existing.name) === nameKey(box.name))) {
+                showOcrError(`Page ${other.number} already has a field named “${box.name}”. Rename one of them first.`);
+                return;
+            }
+            if (targetBoxes.length >= config.maxFields) {
+                showOcrError(`Page ${other.number} already has ${config.maxFields} fields, the most a page can have.`);
+                return;
+            }
+
+            let rows = [...(grid.rows ?? [])];
+            let tilts = grid.tilts ? [...grid.tilts] : null;
+            let spans = grid.spans ?? null;
+            let bends = grid.bends ?? null;
+            const columns = ledgerColumns(targetBoxes);
+            const { angle: _angle, columnIndex: _index, personGroup: _group, personFieldOrder: _order, ...plain } = box;
+            const nextIndex = Math.max(-1, ...columns.map((column) => Number(column.columnIndex)).filter(Number.isInteger)) + 1;
+            if (columns.length > 0 && rows.length >= 2) {
+                // Right of its table, or the widest column's right half when the page has
+                // no room there: never on top of another column.
+                const { x: _x, y: _y, w: _w, h: _h, ...props } = plain;
+                const added = addColumnWhereRoom(targetBoxes, { ...props, kind: 'column', columnIndex: nextIndex });
+                if (!added) {
+                    showOcrError(`Page ${other.number} has no room for another column. Make one of its columns wider first.`);
+                    return;
+                }
+                const tilt = gridTilt(columns);
+                if (tilt && !added.boxes[added.index].angle) added.boxes[added.index] = { ...added.boxes[added.index], angle: tilt };
+                targetBoxes.splice(0, targetBoxes.length, ...added.boxes);
+            } else {
+                // No table there yet: the column where it is, with this page's row lines.
+                targetBoxes.push({ ...plain, kind: 'column', columnIndex: nextIndex, ...(Number(box.angle) ? { angle: Number(box.angle) } : {}) });
+                rows = [...gridRows];
+                tilts = [...rowTilts];
+                spans = fitSpans(rowSpans, gridRows.length);
+                bends = null;
+            }
+            tilts = tilts ? fitTilts(tilts, rows.length) : rows.map(() => 0);
+
+            // That page keeps it: a batch page on its queue item, a page of this file in its saved layout.
+            if (other.mate) {
+                Object.assign(other.mate.item, {
+                    boxes: targetBoxes,
+                    rows,
+                    tilts,
+                    spans: fitSpans(spans, rows.length),
+                    bends: bends ? fitBends(bends, rows.length, ledgerColumns(targetBoxes).length) : null,
+                });
+            } else {
+                const saved = pageLayouts.get(other.number);
+                pageLayouts.set(other.number, {
+                    grid: {
+                        boxes: targetBoxes,
+                        rows,
+                        tilts,
+                        spans: fitSpans(spans, rows.length),
+                        bends: bends ? fitBends(bends, rows.length, ledgerColumns(targetBoxes).length) : [],
+                        estimated: saved?.grid?.estimated ?? [],
+                        byHand: saved?.grid?.byHand ?? false,
+                    },
+                    autoFields: saved?.autoFields ?? new Map(),
+                    rowsSource: saved?.rowsSource ?? null,
+                    history: saved?.history ?? [],
+                });
+            }
+
+            clearOcrError();
+            // Off this page (one undoable change here), then both pages and the list redrawn.
+            marker.removeBox(index);
+            companionGridKey = '';
+            renderCompanionGrid(companionGridFor(other.number, other.mate));
+            renderFieldList(marker.toJSON());
+            if (batchState.active) {
+                scheduleBatchSync();
+                renderBatchQueueBanner();
+            }
+        }
+
         function renderFieldList(boxes) {
             const list = el('fieldList');
             list.innerHTML = '';
@@ -9531,15 +10202,30 @@
                 name.textContent = box.name;
                 // A long name is cut short with "…": the whole name shows on hover.
                 name.title = box.name;
-                li.querySelector('button').setAttribute('aria-label', `Remove ${box.name}`);
+                const remove = li.querySelector('.field-list-item__remove');
+                remove.setAttribute('aria-label', `Remove ${box.name}`);
                 li.addEventListener('click', (event) => marker.selectBox(index, {
                     additive: event.shiftKey,
                     toggle: event.shiftKey,
                 }));
-                li.querySelector('button').addEventListener('click', (event) => {
+                remove.addEventListener('click', (event) => {
                     event.stopPropagation();
                     marker.removeBox(index);
                 });
+                // Two pages side by side: a column can go to the other page (page 1 ⇄ page 2).
+                if (other && box.kind === 'column') {
+                    const move = document.createElement('button');
+                    move.type = 'button';
+                    move.className = 'btn btn-sm btn-icon btn-outline-secondary rounded-pill field-list-item__move';
+                    move.title = `Move this column to page ${other.number}`;
+                    move.setAttribute('aria-label', `Move ${box.name} to page ${other.number}`);
+                    move.innerHTML = '<i class="icon-base bx bx-transfer-alt icon-sm" aria-hidden="true"></i>';
+                    move.addEventListener('click', (event) => {
+                        event.stopPropagation();
+                        moveColumnToOtherPage(index);
+                    });
+                    remove.before(move);
+                }
                 list.appendChild(li);
             });
 
@@ -9648,7 +10334,7 @@
 
         function updateSelectionUI(indexes, context = {}) {
             // A marker and a row line are never selected together.
-            if (indexes.length > 0 && selectedRow !== null) selectRow(null);
+            if (indexes.length > 0 && (selectedRow !== null || allRowsSelected)) selectRow(null);
             const selected = new Set(indexes);
             document.querySelectorAll('#fieldList .field-list-item').forEach((item) => {
                 item.classList.toggle('is-selected', selected.has(Number(item.dataset.fieldIndex)));
@@ -9695,7 +10381,7 @@
         function restoreTemplateFields() {
             rowsSource = null;
             const target = resetTarget();
-            setGrid(cloneBoxes(target.boxes), [...target.rows], { remember: true, tilts: target.tilts });
+            setGrid(cloneBoxes(target.boxes), [...target.rows], { remember: true, tilts: target.tilts, spans: target.spans, bends: target.bends });
             marker.resetZoom();
             el('docViewport').scrollTo({ top: 0, left: 0 });
             clearOcrError();
@@ -9759,6 +10445,57 @@
 
             const commandPressed = event.ctrlKey || event.metaKey;
             const key = event.key.toLowerCase();
+
+            // A square on a row line clicked: the arrow keys move it (Shift: 10 px), Delete
+            // puts it back (an added point goes), Esc lets go of it (the line stays selected).
+            if (rowLines.hasPicked && !commandPressed && !event.altKey) {
+                if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+                    event.preventDefault();
+                    rowLines.nudgePicked((event.key === 'ArrowUp' ? -1 : 1) * (event.shiftKey ? 10 : 1));
+                    return;
+                }
+                if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+                    // A square that can slide sideways does; one that cannot leaves the key to the page.
+                    if (rowLines.nudgePickedSideways((event.key === 'ArrowLeft' ? -1 : 1) * (event.shiftKey ? 10 : 1))) {
+                        event.preventDefault();
+                        return;
+                    }
+                }
+                if (event.key === 'Delete' || event.key === 'Backspace') {
+                    event.preventDefault();
+                    rowLines.removePicked();
+                    return;
+                }
+                if (event.key === 'Escape') {
+                    rowLines.clearPicked();
+                    return;
+                }
+            }
+
+            // Every row line selected: the arrow keys move them all (Shift: 10 px), Esc lets go.
+            // Delete does nothing (a ledger keeps its lines).
+            if (allRowsSelected && !commandPressed && !event.altKey) {
+                if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+                    event.preventDefault();
+                    nudgeAllRows((event.key === 'ArrowUp' ? -1 : 1) * (event.shiftKey ? 10 : 1));
+                    return;
+                }
+                if (event.key === 'Escape') {
+                    selectRow(null);
+                    return;
+                }
+                if (event.key === 'Delete' || event.key === 'Backspace') {
+                    event.preventDefault();
+                    return;
+                }
+            }
+
+            // Ctrl+A on a row line (or with every line already selected): every row line.
+            if (commandPressed && !event.shiftKey && key === 'a' && (selectedRow !== null || allRowsSelected)) {
+                event.preventDefault();
+                selectAllRows();
+                return;
+            }
 
             // A selected row line: the arrow keys move it (Shift: 10 px), Delete
             // removes it, Esc lets go of it.
@@ -9888,9 +10625,10 @@
             });
             el('gridTiltValue').addEventListener('blur', () => updateGridCard());
             el('addColumnBtn').addEventListener('click', () => addLedgerColumn());
+            el('selectAllRowsBtn').addEventListener('click', () => (allRowsSelected ? selectRow(null) : selectAllRows()));
             // A click on the page around the markers lets go of the row line.
             markerOverlay.addEventListener('pointerdown', (event) => {
-                if (event.target === markerOverlay && selectedRow !== null) selectRow(null);
+                if (event.target === markerOverlay && (selectedRow !== null || allRowsSelected)) selectRow(null);
             });
         }
 
@@ -10139,7 +10877,7 @@
             ocrProgressTimer = null;
         }
 
-        async function completeOcrProgress(title = 'Scan complete', note = 'Opening the results in Verify.') {
+        async function completeOcrProgress(title = 'Scan complete', note = 'Opening the results in Check & Save.') {
             endOcrPhases('Done');
             stopOcrProgress();
             setOcrProgress(100, title, note);
@@ -10152,20 +10890,61 @@
          * works with. Rows set by hand are marked, so Detect keeps them.
          */
         function currentGeometry() {
-            return alignedGeometry(marker.toJSON(), gridRows, { keepRows: rowsByHand });
+            return alignedGeometry(marker.toJSON(), gridRows, {
+                keepRows: rowsByHand,
+                tilts: rowTilts,
+                spans: fitSpans(rowSpans, gridRows.length),
+                bends: rowBends,
+                aspect: pageAspect(),
+            });
+        }
+
+        /**
+         * The geometry a grid kept for another page is read with (`canvas`: where
+         * that page is drawn): its row lines' own turns and bends included.
+         */
+        function gridGeometry(grid, canvas, keepRows) {
+            const { width, height } = canvas;
+            return alignedGeometry(grid.boxes, grid.rows, {
+                keepRows,
+                tilts: grid.tilts ?? null,
+                spans: grid.spans ?? null,
+                bends: grid.bends ?? null,
+                aspect: width > 0 && height > 0 ? width / height : 1,
+            });
         }
 
         // ------------------------------------------------------- snap to table
-        // The page's printed table lines, found in well under a second: "Snap to
-        // table" fits every column and row marker onto them, and while a marker
-        // is dragged its edges snap to them (Alt places it freely).
+        // "Snap to table" bends the grid onto the page's table (a few seconds:
+        // faint, broken and curled rules too), and while a marker is dragged with
+        // Alt held its edges snap to the page's printed lines (free otherwise).
 
         let snapToken = 0;
 
         /** The page's printed lines and the markers fitted to them (this page, or another drawn off-screen). */
-        async function requestSnap(signal = null, { canvas = marker.canvas, geometry = currentGeometry() } = {}) {
+        async function requestSnap(signal = null, {
+            canvas = marker.canvas, geometry = currentGeometry(), linesOnly = false, corners = null, rows = null,
+            columns = null, edgePoints = [],
+        } = {}) {
             const form = new FormData();
             form.set('geometry_json', JSON.stringify(geometry));
+            // Only the printed lines (for magnetic edges): nothing is fitted.
+            if (linesOnly) form.set('lines_only', '1');
+            // "4 corners": the table's corners clicked by hand (page fractions), and its rows.
+            if (Array.isArray(corners)) {
+                corners.forEach(([x, y], index) => {
+                    form.set(`corners[${index}][0]`, String(x));
+                    form.set(`corners[${index}][1]`, String(y));
+                });
+                if (Number.isInteger(rows)) form.set('rows', String(rows));
+                // A page with no columns left: a new grid of this many columns.
+                if (Number.isInteger(columns)) form.set('columns', String(columns));
+                // Extra dots double-clicked onto the outline where the page curls.
+                edgePoints.forEach(([x, y], index) => {
+                    form.set(`edge_points[${index}][0]`, String(x));
+                    form.set(`edge_points[${index}][1]`, String(y));
+                });
+            }
             form.set('page', await canvasBlob(canvas), 'page.png');
             const response = await fetch(config.snapUrl, {
                 method: 'POST',
@@ -10186,16 +10965,17 @@
             const token = ++snapToken;
             marker.setSnapLines(null);
             try {
-                const payload = await requestSnap();
+                const payload = await requestSnap(null, { linesOnly: true });
                 if (token === snapToken) marker.setSnapLines(payload.lines);
             } catch (error) {
                 console.warn('Printed lines for snapping could not be found:', error);
             }
         }
 
-        // While it works, the button shows a spinner in place of its icon; its
-        // size is held so nothing around it shifts. Detect and Scan wait meanwhile.
-        function setSnapBusy(busy) {
+        // While it works, light runs over the grid's own lines (snap-wave.js) and the
+        // button says so; its size is held so nothing around it shifts. Detect and
+        // Scan wait meanwhile. `snapped`: it ended with the grid on the table.
+        function setSnapBusy(busy, { snapped = false } = {}) {
             const button = el('snapTableBtn');
             const { width, height } = button.getBoundingClientRect();
             button.style.inlineSize = busy ? `${width}px` : '';
@@ -10203,6 +10983,9 @@
             button.classList.toggle('is-loading', busy);
             button.setAttribute('aria-busy', busy ? 'true' : 'false');
             button.disabled = busy;
+            el('snapTableLabel').textContent = busy ? 'Snapping…' : 'Snap to table';
+            if (busy) snapWave.start();
+            else snapWave.stop({ snapped });
         }
 
         /**
@@ -10213,6 +10996,7 @@
         function applySnapFit(payload) {
             const rows = payload.geometry?.ruled_ys ?? gridRows;
             rowsSource = payload.rows ?? null;
+            const historyMark = fieldHistory.length;
             const before = marker.toJSON();
             const kept = handPlacedFields(before);
             const keptBoxes = new Map(before.filter((box) => kept.has(nameKey(box.name)) && box.kind !== 'column')
@@ -10222,7 +11006,15 @@
             setGrid(snapped, rows, {
                 estimated: (payload.rows?.estimated ?? []).filter((index) => rows[index] !== undefined)
                     .map((index) => rowKey(rows[index])),
+                // A grid bent onto a curled page: each line's own turn and its bends at the column edges.
+                tilts: Array.isArray(payload.tilts) ? payload.tilts : null,
+                bends: Array.isArray(payload.bends) ? payload.bends : null,
             });
+            // The columns' tops and bottoms on the page's first and last row lines, as they
+            // slope, and side by side (no overlap).
+            keepColumnsOnLines({ tidy: true });
+            // One undo step: the grid in between (set, then its columns lined up on its lines) is not kept.
+            if (fieldHistory.length > historyMark + 1) fieldHistory.splice(historyMark + 1);
             // The fields Snap placed are the new starting point; the ones kept stay as placed by hand.
             rememberAutoFields(snapped, kept);
             if (keptBoxes.size > 0) {
@@ -10241,16 +11033,20 @@
             setSnapBusy(true);
             el('detectBtn').disabled = true;
             el('scanNowBtn').disabled = true;
+            let snapped = false;
 
             try {
                 const payload = await requestSnap(controller.signal);
                 if (token !== snapToken) return;
-                marker.setSnapLines(payload.lines);
+                // A bent grid sends its own lines: the page's printed ones, found as it
+                // opened, stay the magnets when there are any.
+                if (!payload.flexible || !marker.snapLines) marker.setSnapLines(payload.lines);
                 if (!payload.fitted) {
                     showOcrError(payload.reason || 'No printed table matching these markers was found on this page.');
                     return;
                 }
                 applySnapFit(payload);
+                snapped = true;
             } catch (error) {
                 showOcrError(error.name === 'AbortError'
                     ? 'Snap to table timed out. Check that the web app is running, then try again.'
@@ -10258,12 +11054,547 @@
             } finally {
                 window.clearTimeout(timeoutId);
                 scanInProgress = false;
-                setSnapBusy(false);
+                setSnapBusy(false, { snapped });
                 const boxes = marker.toJSON();
                 el('scanNowBtn').disabled = boxes.length === 0 || markerSetValidationMessage(boxes) !== null;
                 el('detectBtn').disabled = el('scanNowBtn').disabled;
             }
         });
+
+        // ------------------------------------------------------- 4 corners
+        // When Snap to table cannot find the table by itself (worn, faded or
+        // curled rules), its four corners are clicked by hand: the area inside
+        // lights up, a dot can be dragged to fine-tune it, and Set scan area bends the
+        // layout's own columns and row lines onto the page's printed lines from
+        // there, as Snap does (one undo step, Ctrl+Z). On a page curled too far
+        // for four corners, more dots are double-clicked onto the outline (and
+        // dragged onto the table's edge there): the grid starts bent through them.
+
+        // At most this many extra dots (the server takes as many).
+        const MAX_EDGE_POINTS = 40;
+        // Two presses within this long, and this close (px): a double-click.
+        const DOUBLE_PRESS_MS = 400;
+        const DOUBLE_PRESS_PX = 6;
+
+        // Each corner: which one, where on the table, and of which column.
+        const CORNER_STEPS = [
+            ['top-left', 'top of the first row (just under the header)', 'first'],
+            ['top-right', 'top of the first row', 'last'],
+            ['bottom-right', 'bottom of the last row', 'last'],
+            ['bottom-left', 'bottom of the last row', 'first'],
+        ];
+
+        /** Four corners in table order (top-left, top-right, bottom-right, bottom-left), whatever order they were clicked in. */
+        function cornersInOrder(points) {
+            if (points.length !== 4) return points;
+            const byHeight = [...points].sort((a, b) => a[1] - b[1]);
+            const top = byHeight.slice(0, 2).sort((a, b) => a[0] - b[0]);
+            const bottom = byHeight.slice(2).sort((a, b) => b[0] - a[0]);
+            return [...top, ...bottom];
+        }
+
+        function showCornerStep() {
+            if (!cornerPicking) return;
+            const step = el('cornersStep');
+            const strong = (text) => Object.assign(document.createElement('strong'), { textContent: text });
+            const key = (text) => Object.assign(document.createElement('kbd'), { textContent: text });
+            const done = cornerPicking.points.length;
+            if (cornersFitting) {
+                step.textContent = 'Setting the scan area: placing the rows and columns inside the outline…';
+                return;
+            }
+            if (done >= 4) {
+                // Short enough for one line: the bar stays one row tall on a laptop.
+                step.replaceChildren('Only the area inside the outline is scanned. Drag a dot to adjust; ',
+                    strong('double-click'), ' the outline to add one; ', key('Del'), ' removes the selected dot. ',
+                    ...(cornerPicking.fresh ? ['Check ', strong('Columns'), '. '] : []),
+                    'Then ', strong('Set scan area'), ' (', key('Enter'), ').');
+                return;
+            }
+            // Built from nodes: a column's name is typed by people. A corner taken
+            // away (Delete) is asked for again by name, whichever it was.
+            const role = done === 3 && Number.isInteger(cornerPicking.missing) ? cornerPicking.missing : done;
+            const [corner, where, end] = CORNER_STEPS[role];
+            const columns = ledgerColumns(marker.toJSON()).sort((a, b) => a.x - b.x);
+            const column = end === 'first' ? columns[0] : columns[columns.length - 1];
+            const name = String(column?.name ?? '').trim();
+            step.replaceChildren(`${done + 1} of 4: Click the `, strong(corner), ' corner of ',
+                ...(name ? ['the ', strong(`“${name}”`), ' column'] : [`the table’s ${end} column`]),
+                `, at the ${where}. `, key('Esc'), ' cancels.');
+        }
+
+        /**
+         * The outline through the corners and the extra dots, in order round the
+         * table: each extra dot on the side it is nearest (top, right, bottom,
+         * left), where along that side it falls. Page fractions.
+         */
+        function cornerOutline(points, extras) {
+            const ordered = cornersInOrder(points);
+            if (ordered.length !== 4 || extras.length === 0) return ordered;
+            return outlineSides(ordered, extras).flatMap((side) => side.slice(0, -1));
+        }
+
+        /**
+         * The outline's four sides as polylines, each from its corner to the next
+         * (top: top-left to top-right, then right, bottom right to left, left
+         * bottom to top), through the extra dots nearest it. `ordered`: the corners
+         * in table order.
+         */
+        function outlineSides(ordered, extras) {
+            const aspect = pageAspect();
+            const sides = [[], [], [], []];
+            extras.forEach((point) => {
+                let best = null;
+                ordered.forEach((a, side) => {
+                    const b = ordered[(side + 1) % 4];
+                    const dx = (b[0] - a[0]) * aspect;
+                    const dy = b[1] - a[1];
+                    const px = (point[0] - a[0]) * aspect;
+                    const py = point[1] - a[1];
+                    const length = dx * dx + dy * dy;
+                    const t = length > 0 ? Math.min(1, Math.max(0, (px * dx + py * dy) / length)) : 0;
+                    const distance = Math.hypot(px - t * dx, py - t * dy);
+                    if (best === null || distance < best.distance) best = { side, t, distance };
+                });
+                sides[best.side].push({ point, t: best.t });
+            });
+            return ordered.map((corner, side) => [corner,
+                ...sides[side].sort((a, b) => a.t - b.t).map(({ point }) => point), ordered[(side + 1) % 4]]);
+        }
+
+        /** The point `share` (0..1) of the way along a polyline, by its length on screen. */
+        function alongPolyline(polyline, share, aspect) {
+            const lengths = polyline.slice(1).map((point, k) => Math.hypot(
+                (point[0] - polyline[k][0]) * aspect, point[1] - polyline[k][1]));
+            let left = share * lengths.reduce((sum, length) => sum + length, 0);
+            for (let k = 0; k < lengths.length; k += 1) {
+                if (left <= lengths[k] || k === lengths.length - 1) {
+                    const t = lengths[k] > 0 ? Math.min(1, left / lengths[k]) : 0;
+                    const [a, b] = [polyline[k], polyline[k + 1]];
+                    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+                }
+                left -= lengths[k];
+            }
+            return polyline[0];
+        }
+
+        /** A rough row count for the light while the rows are counted: the page's printed rules between the corners. */
+        function previewRowCount(ordered) {
+            const horizontal = marker.snapLines?.horizontal;
+            const top = (ordered[0][1] + ordered[1][1]) / 2;
+            const bottom = (ordered[2][1] + ordered[3][1]) / 2;
+            if (Array.isArray(horizontal) && horizontal.length > 0 && bottom > top) {
+                const reach = Math.max(0.004, (bottom - top) * 0.01);
+                const inside = horizontal.map(Number).filter((y) => y > top + reach && y < bottom - reach)
+                    .sort((a, b) => a - b);
+                const rules = inside.filter((y, index) => index === 0 || y - inside[index - 1] > reach);
+                if (rules.length >= 1 && rules.length < MAX_ROWS) return rules.length + 1;
+            }
+            return gridRows.length > 1 ? gridRows.length - 1 : 10;
+        }
+
+        /**
+         * The grid Set scan area is placing, inside the outline as clicked (dots too):
+         * `rows` row lines across and the column edges down, for the light to run
+         * over while the page is read. Each line follows the outline's sides,
+         * blended from one side to the opposite one, as the server starts the grid.
+         */
+        function cornerPreviewGrid({ points, extras }, rows, columns) {
+            const ordered = cornersInOrder(points);
+            if (ordered.length !== 4) return null;
+            const aspect = pageAspect();
+            const [top, right, bottomBack, leftBack] = outlineSides(ordered, extras);
+            const bottom = [...bottomBack].reverse();
+            const left = [...leftBack].reverse();
+            const [topLeft, topRight, bottomRight, bottomLeft] = ordered;
+            const at = (u, v) => {
+                const [tx, ty] = alongPolyline(top, u, aspect);
+                const [bx, by] = alongPolyline(bottom, u, aspect);
+                const [lx, ly] = alongPolyline(left, v, aspect);
+                const [rx, ry] = alongPolyline(right, v, aspect);
+                const corner = (k) => (1 - u) * (1 - v) * topLeft[k] + u * (1 - v) * topRight[k]
+                    + u * v * bottomRight[k] + (1 - u) * v * bottomLeft[k];
+                return {
+                    x: (1 - v) * tx + v * bx + (1 - u) * lx + u * rx - corner(0),
+                    y: (1 - v) * ty + v * by + (1 - u) * ly + u * ry - corner(1),
+                };
+            };
+            const count = Number.isInteger(rows) ? rows : previewRowCount(ordered);
+            // Column edges: the layout's own, as shares of its width; or as many even ones as typed.
+            const layoutColumns = ledgerColumns(marker.toJSON());
+            let edges;
+            if (layoutColumns.length > 0) {
+                const xs = [...new Set(layoutColumns.flatMap((box) => [box.x, box.x + box.w]))].sort((a, b) => a - b);
+                const span = xs[xs.length - 1] - xs[0];
+                edges = span > 0 ? xs.map((x) => (x - xs[0]) / span) : [0, 1];
+            } else {
+                const typed = Number.isInteger(columns) && columns > 0 ? columns : 1;
+                edges = Array.from({ length: typed + 1 }, (_, k) => k / typed);
+            }
+            const samples = Array.from({ length: 25 }, (_, k) => k / 24);
+            const lines = [
+                ...Array.from({ length: count + 1 }, (_, k) => samples.map((u) => at(u, k / count))),
+                ...edges.map((u) => samples.map((v) => at(u, v))),
+            ];
+            return { lines, boxes: [] };
+        }
+
+        /** The dots and the lit-up area between them, as the corners now stand. */
+        function drawCorners() {
+            if (!cornerPicking) return;
+            const { points, extras, picker } = cornerPicking;
+            picker.querySelectorAll('.corner-picker__dot').forEach((dot) => dot.remove());
+            const { selected } = cornerPicking;
+            const addDot = ([x, y], kind, index) => {
+                const dot = document.createElement('span');
+                dot.className = kind === 'extra' ? 'corner-picker__dot corner-picker__dot--extra' : 'corner-picker__dot';
+                // Delete or Backspace removes this one.
+                if (selected?.kind === kind && selected.index === index) dot.classList.add('is-selected');
+                dot.dataset.kind = kind;
+                dot.dataset.index = String(index);
+                dot.style.left = `${x * 100}%`;
+                dot.style.top = `${y * 100}%`;
+                dot.title = kind === 'extra'
+                    ? 'Drag onto the table’s edge where the page curves · double-click or Delete to remove'
+                    : 'Drag to move this corner · Delete to remove it';
+                if (kind === 'corner') {
+                    dot.append(Object.assign(document.createElement('span'), { textContent: String(index + 1) }));
+                }
+                picker.appendChild(dot);
+            };
+            points.forEach((point, index) => addDot(point, 'corner', index));
+            extras.forEach((point, index) => addDot(point, 'extra', index));
+            picker.querySelector('polygon').setAttribute('points',
+                cornerOutline(points, points.length === 4 ? extras : [])
+                    .map(([x, y]) => `${x * 100},${y * 100}`).join(' '));
+            picker.classList.toggle('is-closed', points.length === 4);
+            // A new grid: the columns the page's printed rules suggest, until one is typed.
+            if (cornerPicking.fresh && points.length === 4 && el('cornersColumns').value === '') {
+                const suggested = suggestedColumns(points);
+                if (suggested !== null) el('cornersColumns').value = String(suggested);
+            }
+            el('cornersFitBtn').disabled = points.length < 4 || cornersFitting;
+            showCornerStep();
+        }
+
+        /** Where the pointer is on the page, as page fractions (kept on the page). */
+        function cornerAt(event) {
+            const box = markerOverlay.getBoundingClientRect();
+            return [
+                Math.min(1, Math.max(0, (event.clientX - box.left) / Math.max(1, box.width))),
+                Math.min(1, Math.max(0, (event.clientY - box.top) / Math.max(1, box.height))),
+            ];
+        }
+
+        // A dot only moves once the pointer has gone this far (px) with the button
+        // held: a click, and the hand's tremble during it, leave it where it was put.
+        const DOT_DRAG_PX = 4;
+
+        /** The corners or the extra dots, as a dot names them. */
+        const dotList = (kind) => (kind === 'extra' ? cornerPicking.extras : cornerPicking.points);
+
+        // A click puts the next corner (until there are four); a dot is dragged to move it.
+        // With all four down, a double-click on the page adds a dot to the outline
+        // there, and a double-click on an added dot takes it away. (Counted here from
+        // the presses: the drag's pointer capture keeps the browser's dblclick away.)
+        // The dot last put or pressed is the selected one: Delete or Backspace removes it.
+        function cornerPointerDown(event) {
+            if (!cornerPicking || event.button !== 0 || cornersFitting) return;
+            // Ctrl/⌘ + drag still moves the page.
+            if (event.ctrlKey || event.metaKey) return;
+            // Every other press is the outline's alone: nothing under it selects or moves.
+            event.preventDefault();
+            event.stopPropagation();
+            // Enter then fits the grid, not the button clicked last (4 corners, Start over).
+            if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
+            const last = cornerPicking.lastPress;
+            const double = last !== null && event.timeStamp - last.time < DOUBLE_PRESS_MS
+                && Math.hypot(event.clientX - last.x, event.clientY - last.y) < DOUBLE_PRESS_PX;
+            cornerPicking.lastPress = double ? null : { time: event.timeStamp, x: event.clientX, y: event.clientY };
+            const dot = event.target.closest('.corner-picker__dot');
+
+            // A corner double-clicked is only dragged: it is removed with Delete.
+            if (double && cornerPicking.points.length === 4 && dot?.dataset.kind !== 'corner') {
+                if (dot) {
+                    cornerPicking.extras.splice(Number(dot.dataset.index), 1);
+                    cornerPicking.selected = null;
+                } else {
+                    if (cornerPicking.extras.length >= MAX_EDGE_POINTS) {
+                        showOcrError(`That is the most dots the outline takes (${MAX_EDGE_POINTS}). Drag the ones there instead.`);
+                        return;
+                    }
+                    cornerPicking.extras.push(cornerAt(event));
+                    cornerPicking.selected = { kind: 'extra', index: cornerPicking.extras.length - 1 };
+                }
+                drawCorners();
+                return;
+            }
+
+            let target;
+            if (dot) target = { kind: dot.dataset.kind, index: Number(dot.dataset.index) };
+            else if (cornerPicking.points.length < 4) {
+                cornerPicking.points.push(cornerAt(event));
+                cornerPicking.missing = null;
+                target = { kind: 'corner', index: cornerPicking.points.length - 1 };
+            } else {
+                // A press beside the outline lets go of the selected dot.
+                cornerPicking.selected = null;
+                drawCorners();
+                return;
+            }
+            // Dragged by where it was grabbed, so the dot does not jump to the pointer.
+            const pointer = cornerAt(event);
+            const [x, y] = dotList(target.kind)[target.index];
+            cornerPicking.selected = target;
+            cornerPicking.drag = {
+                ...target,
+                startX: event.clientX,
+                startY: event.clientY,
+                offset: [x - pointer[0], y - pointer[1]],
+                moving: false,
+            };
+            cornerPicking.picker.setPointerCapture(event.pointerId);
+            drawCorners();
+        }
+
+        function cornerPointerMove(event) {
+            if (!cornerPicking || cornerPicking.drag === null) return;
+            const drag = cornerPicking.drag;
+            if (!drag.moving) {
+                if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < DOT_DRAG_PX) return;
+                drag.moving = true;
+                cornerPicking.picker.classList.add('is-dragging');
+            }
+            const [x, y] = cornerAt(event);
+            dotList(drag.kind)[drag.index] = [
+                Math.min(1, Math.max(0, x + drag.offset[0])),
+                Math.min(1, Math.max(0, y + drag.offset[1])),
+            ];
+            drawCorners();
+        }
+
+        function cornerPointerUp() {
+            if (!cornerPicking) return;
+            cornerPicking.drag = null;
+            cornerPicking.picker.classList.remove('is-dragging');
+        }
+
+        /**
+         * Delete or Backspace: the selected dot, else the one put last (an extra dot
+         * first, then a corner). A corner taken away is clicked again where it belongs.
+         */
+        function removeCornerDot() {
+            if (!cornerPicking || cornersFitting) return;
+            const { points, extras } = cornerPicking;
+            const target = cornerPicking.selected
+                ?? (extras.length > 0 ? { kind: 'extra', index: extras.length - 1 }
+                    : points.length > 0 ? { kind: 'corner', index: points.length - 1 } : null);
+            if (target === null) return;
+            if (target.kind === 'corner') {
+                // Which corner it was, so the step asks for that one again.
+                cornerPicking.missing = points.length === 4
+                    ? cornersInOrder(points).indexOf(points[target.index])
+                    : null;
+                points.splice(target.index, 1);
+            } else {
+                extras.splice(target.index, 1);
+            }
+            cornerPicking.selected = null;
+            cornerPicking.drag = null;
+            drawCorners();
+        }
+
+        /**
+         * A page with no columns: how many the printed rules between the left and
+         * right corners suggest (the page's vertical lines found as it opened), or null.
+         */
+        function suggestedColumns(points) {
+            const vertical = marker.snapLines?.vertical;
+            if (points.length !== 4 || !Array.isArray(vertical) || vertical.length === 0) return null;
+            const [topLeft, topRight, bottomRight, bottomLeft] = cornersInOrder(points);
+            const left = (topLeft[0] + bottomLeft[0]) / 2;
+            const right = (topRight[0] + bottomRight[0]) / 2;
+            const reach = Math.max(0.005, (right - left) * 0.02);
+            const inside = vertical.map(Number).filter((x) => x > left + reach && x < right - reach).sort((a, b) => a - b);
+            // Two lines found for one thick rule count once.
+            const rules = inside.filter((x, index) => index === 0 || x - inside[index - 1] > reach);
+            const columns = rules.length + 1;
+            return columns >= 2 && columns <= 60 ? columns : null;
+        }
+
+        function startCornerPicking() {
+            if (cornerPicking || scanInProgress || !isLedger) return;
+            // Every column deleted: the corners place a new grid, of the rows and columns typed.
+            const fresh = ledgerColumns(marker.toJSON()).length === 0;
+            clearOcrError();
+            showGridMessage(null);
+            // Both pages side by side: zoom onto the page being aligned first, so the clicks land on it.
+            if (el('docViewport').classList.contains('is-spread') && Math.abs(marker.zoom - 1) <= 0.01) focusMainPage();
+            marker.clearSelection();
+            if (selectedRow !== null || allRowsSelected) selectRow(null);
+
+            const picker = document.createElement('div');
+            picker.className = 'corner-picker corner-picker--movable';
+            picker.innerHTML = '<svg class="corner-picker__area" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">'
+                + '<polygon vector-effect="non-scaling-stroke"></polygon></svg>';
+            markerOverlay.appendChild(picker);
+            // points: the four corners; extras: dots double-clicked onto the outline;
+            // selected: the dot Delete removes; missing: which corner was removed (0-3).
+            cornerPicking = {
+                points: [], extras: [], picker, drag: null, lastPress: null, selected: null, missing: null, fresh,
+            };
+            picker.addEventListener('pointerdown', cornerPointerDown);
+            picker.addEventListener('pointermove', cornerPointerMove);
+            picker.addEventListener('pointerup', cornerPointerUp);
+            picker.addEventListener('pointercancel', cornerPointerUp);
+
+            // Auto: the rows are counted on the page when the grid is fitted.
+            el('cornersRows').value = '';
+            el('cornersColumns').value = '';
+            el('cornersColumns').classList.toggle('d-none', !fresh);
+            el('cornersColumnsLabel').classList.toggle('d-none', !fresh);
+            el('cornersBar').classList.remove('d-none');
+            el('cornersSnapBtn').classList.add('active');
+            el('cornersSnapBtn').setAttribute('aria-pressed', 'true');
+            drawCorners();
+        }
+
+        function stopCornerPicking() {
+            if (!cornerPicking) return;
+            cornerPicking.picker.remove();
+            cornerPicking = null;
+            el('cornersBar').classList.add('d-none');
+            el('cornersSnapBtn').classList.remove('active');
+            el('cornersSnapBtn').setAttribute('aria-pressed', 'false');
+        }
+
+        function setCornersBusy(busy) {
+            const button = el('cornersFitBtn');
+            button.classList.toggle('is-loading', busy);
+            button.setAttribute('aria-busy', busy ? 'true' : 'false');
+            el('cornersFitLabel').textContent = busy ? 'Setting area…' : 'Set scan area';
+            cornerPicking?.picker.classList.toggle('is-fitting', busy);
+            el('cornersClearBtn').disabled = busy;
+            el('cornersRows').disabled = busy;
+            el('cornersColumns').disabled = busy;
+            el('snapTableBtn').disabled = busy;
+            el('cornersSnapBtn').disabled = busy;
+            drawCorners();
+        }
+
+        /** Set scan area: the layout's columns and row lines bent onto the page from the four corners. */
+        async function fitGridFromCorners() {
+            if (!cornerPicking || cornerPicking.points.length < 4 || cornersFitting || scanInProgress) return;
+            // Empty: counted on the page (null). Typed: that many.
+            const typedRows = el('cornersRows').value.trim();
+            const rows = typedRows === '' ? null : Math.round(Number(typedRows));
+            if (rows !== null && !(rows >= 1 && rows <= MAX_ROWS)) {
+                showOcrError(`Type how many rows the table has (1 to ${MAX_ROWS}), or clear the box to count them, then press Set scan area.`);
+                el('cornersRows').focus();
+                return;
+            }
+            // A page with no columns left: the new grid's columns, typed.
+            const columns = cornerPicking.fresh ? Math.round(Number(el('cornersColumns').value)) : null;
+            if (cornerPicking.fresh && !(columns >= 1 && columns <= 60)) {
+                showOcrError('Type how many columns the table has (1 to 60), then press Set scan area.');
+                el('cornersColumns').focus();
+                return;
+            }
+            const picking = cornerPicking;
+            const corners = cornersInOrder(picking.points).map(([x, y]) => [x, y]);
+            const edgePoints = picking.extras.map(([x, y]) => [x, y]);
+            const token = ++snapToken;
+            const controller = new AbortController();
+            const timeoutId = window.setTimeout(() => controller.abort(), 60 * 1000);
+
+            scanInProgress = true;
+            cornersFitting = true;
+            clearOcrError();
+            showGridMessage(null);
+            setCornersBusy(true);
+            // As Snap to table: the light runs over the grid being placed, here inside the outline.
+            cornerPreview = cornerPreviewGrid(picking, rows, columns);
+            snapWave.start();
+            el('detectBtn').disabled = true;
+            el('scanNowBtn').disabled = true;
+            let fitted = false;
+
+            try {
+                const payload = await requestSnap(controller.signal, { corners, rows, columns, edgePoints });
+                if (token !== snapToken || cornerPicking !== picking) return;
+                if (!payload.fitted) {
+                    showOcrError(payload.reason || 'The grid could not be placed inside those corners.');
+                    return;
+                }
+                if (!marker.snapLines) marker.setSnapLines(payload.lines);
+                applySnapFit(payload);
+                fitted = true;
+                stopCornerPicking();
+                const faint = Array.isArray(payload.rows?.estimated) ? payload.rows.estimated.length : 0;
+                const count = Number(payload.rows?.count);
+                // Counted on the page: say how many, so a wrong count is caught at once.
+                const found = payload.rows?.counted && count > 0
+                    ? `Found ${count} row${count === 1 ? '' : 's'} between the corners. `
+                    : '';
+                if ((found || faint > 0) && el('fieldAddMessage').classList.contains('d-none')) {
+                    showGridMessage(found + (faint > 0
+                        ? `${faint} row line${faint === 1 ? ' has' : 's have'} hardly any printed line under ${faint === 1 ? 'it' : 'them'} (amber): check ${faint === 1 ? 'it' : 'them'} before scanning.`
+                        : 'Not right? Use 4 corners again and type the rows.'));
+                }
+            } catch (error) {
+                showOcrError(error.name === 'AbortError'
+                    ? 'Setting the scan area timed out. Check that the web app is running, then try again.'
+                    : (error.message || 'The grid could not be placed inside those corners.'));
+            } finally {
+                window.clearTimeout(timeoutId);
+                scanInProgress = false;
+                cornersFitting = false;
+                setCornersBusy(false);
+                // The grid placed lights up once, as after Snap to table (or the waves just fade).
+                cornerPreview = null;
+                snapWave.stop({ snapped: fitted });
+                const boxes = marker.toJSON();
+                el('scanNowBtn').disabled = boxes.length === 0 || markerSetValidationMessage(boxes) !== null;
+                el('detectBtn').disabled = el('scanNowBtn').disabled;
+            }
+        }
+
+        el('cornersSnapBtn').addEventListener('click', () => {
+            if (cornerPicking) stopCornerPicking();
+            else startCornerPicking();
+        });
+        el('cornersCancelBtn').addEventListener('click', stopCornerPicking);
+        el('cornersClearBtn').addEventListener('click', () => {
+            if (!cornerPicking || cornersFitting) return;
+            cornerPicking.points = [];
+            cornerPicking.extras = [];
+            cornerPicking.lastPress = null;
+            cornerPicking.selected = null;
+            cornerPicking.missing = null;
+            drawCorners();
+        });
+        el('cornersFitBtn').addEventListener('click', fitGridFromCorners);
+        // Esc lets go of the corners (and Enter fits the grid) before anything else hears it.
+        window.addEventListener('keydown', (event) => {
+            if (!cornerPicking) return;
+            if (event.key === 'Escape' && !cornersFitting) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                stopCornerPicking();
+            } else if (event.key === 'Enter' && cornerPicking.points.length === 4
+                && !(event.target instanceof HTMLButtonElement)) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                fitGridFromCorners();
+            } else if ((event.key === 'Delete' || event.key === 'Backspace')
+                && !(event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement
+                    || event.target?.isContentEditable)) {
+                // A dot, not a field under the outline (and not the Rows or Columns box being typed in).
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                removeCornerDot();
+            }
+        }, true);
 
         /**
          * Send the page exactly as rendered here, with the markers as they stand,
@@ -10451,9 +11782,15 @@
             const unsavedLines = detectionIsCurrent() ? unsavedLineCount() : 0;
             if (unsavedLines > 0) {
                 const plural = unsavedLines === 1 ? 'line has an outline change' : 'lines have outline changes';
-                if (!window.confirm(`${unsavedLines} ${plural} that ${unsavedLines === 1 ? 'is' : 'are'} not saved.\n\nOK: save and scan.\nCancel: go back without scanning.`)) {
-                    return;
-                }
+                const saveFirst = await confirmDialog({
+                    title: 'Save the outline changes?',
+                    message: `${unsavedLines} ${plural} that ${unsavedLines === 1 ? 'is' : 'are'} not saved. `
+                        + 'They are saved first, then the page is scanned.',
+                    confirmText: 'Save and scan',
+                    cancelText: 'Go back',
+                    icon: 'bx-save',
+                });
+                if (!saveFirst) return;
                 await saveAllUnsavedLines();
                 if (unsavedLineCount() > 0) {
                     showOcrError('Some outline changes could not be saved. Check the lines marked not saved and try again.');
@@ -10466,12 +11803,15 @@
             if (canReoutline()) {
                 const adjusted = detection.page.lines.filter((line) => line.adjusted || isLineUnsaved(line)).length;
                 const plural = adjusted === 1 ? 'adjustment' : 'adjustments';
-                if (adjusted > 0 && !window.confirm(
-                    `You moved a marker after Detect, so every line is worked out again `
-                    + `and your ${adjusted} outline ${plural} will be lost.\n\n`
-                    + `OK: scan from the markers as they are.\n`
-                    + `Cancel: go back (Ctrl+Z brings the Detect result back).`,
-                )) {
+                if (adjusted > 0 && !(await confirmDialog({
+                    title: 'Lose your outline changes?',
+                    message: 'You moved a marker after Detect, so every line is worked out again '
+                        + `and your ${adjusted} outline ${plural} will be lost.`,
+                    details: ['Go back, and Ctrl+Z brings the Detect result back.'],
+                    confirmText: 'Scan anyway',
+                    cancelText: 'Go back',
+                    tone: 'warning',
+                }))) {
                     return;
                 }
             }
@@ -10556,7 +11896,7 @@
                         : await uploadPage({
                             detect: false,
                             canvas: companionMarker.canvas,
-                            geometry: alignedGeometry(partner.grid.boxes, partner.grid.rows, { keepRows: Boolean(partner.grid.byHand) }),
+                            geometry: gridGeometry(partner.grid, companionMarker.canvas, Boolean(partner.grid.byHand)),
                             templateId: layoutFor(partner.number).templateId,
                         }, controller.signal);
                     // The progress window's × stops both.
@@ -10614,7 +11954,7 @@
                 el('summaryModel').textContent = processedPage.model || '—';
 
                 endOcrPhases('Almost done');
-                setOcrProgress(96, 'Preparing Verify', partner
+                setOcrProgress(96, 'Preparing Check & Save', partner
                     ? 'Putting both pages side by side, one person to a row.'
                     : 'The handwriting results are ready for your review.');
                 renderVerifyRows();
@@ -10629,6 +11969,8 @@
                     showStep('mark');
                     throw error;
                 }
+                // Set up in Verify and moved on at once: each value is checked in the table.
+                openReview({ switching: true });
             } catch (error) {
                 readSpan = null;
                 scanKind = 'full';
@@ -10718,7 +12060,7 @@
                     ? uploadPage({
                         detect: true,
                         canvas: companionMarker.canvas,
-                        geometry: alignedGeometry(otherGrid.boxes, otherGrid.rows, { keepRows: Boolean(otherGrid.byHand) }),
+                        geometry: gridGeometry(otherGrid, companionMarker.canvas, Boolean(otherGrid.byHand)),
                         templateId: layoutFor(otherPage).templateId,
                     }, controller.signal)
                     : null;
@@ -11160,6 +12502,8 @@
 
         /** One page in Verify: its labels, its width and the Submit wording. */
         function setVerifySpreadLayout() {
+            // A view-only page 2 still loading for the record before is not shown now.
+            viewOnlyPageToken += 1;
             const pill = el('validationPagePill');
             pill.textContent = `Page ${scanPageNumber} of ${scanPageCount}`;
             pill.classList.toggle('d-none', !multiPage());
@@ -11263,6 +12607,68 @@
                 if (initialGroup) focusFirstVerifyField(initialGroup);
             });
             companionLines.clear();
+            // A two-page register whose page 2 has nothing to read: that page is shown
+            // beside this one all the same (view only), as the record's other page.
+            showViewOnlyOtherPage();
+        }
+
+        /**
+         * The other page of this record when the layout's page 2 is empty (nothing on
+         * it is read), with the file it is drawn from: { file, page, main }, or null.
+         */
+        function viewOnlyOtherPage() {
+            if (!config.pageTwo || (config.pageTwo.boxes ?? []).length > 0) return null;
+            if (batchState.active) {
+                const item = batchState.items[batchState.currentIndex];
+                if (!item?.file || !(item.pageTotal > 1)) return null;
+                const other = item.pageNo % 2 === 1 ? item.pageNo + 1 : item.pageNo - 1;
+                return other >= 1 && other <= item.pageTotal ? { file: item.file, page: other, main: item.pageNo } : null;
+            }
+            const other = companionPageFor(scanPageNumber);
+            return scanFile && other !== null ? { file: scanFile, page: other, main: scanPageNumber } : null;
+        }
+
+        let viewOnlyPageToken = 0;
+
+        /**
+         * Verify (and Review & Export, which shows the same pane) on page 1 of a
+         * register whose page 2 has no fields: page 2 is drawn beside it, with no
+         * outlines, so the whole document is in view. Nothing on it is read.
+         */
+        async function showViewOnlyOtherPage() {
+            const token = ++viewOnlyPageToken;
+            const other = viewOnlyOtherPage();
+            if (!other) return;
+
+            const companion = el('validationCompanionPage');
+            companion.classList.remove('d-none', 'is-live');
+            companion.style.order = other.page < other.main ? '-1' : '1';
+            companion.title = `Page ${other.page} has no fields in this layout: shown for reference, nothing on it is read`;
+            el('validationCompanionLabel').textContent = `Page ${other.page} · view only`;
+            el('validationMainLabel').textContent = `Page ${other.main}`;
+            el('validationMainLabel').classList.remove('d-none');
+            const pill = el('validationPagePill');
+            pill.textContent = `Pages ${Math.min(other.page, other.main)}–${Math.max(other.page, other.main)} · page ${other.page} has nothing to read`;
+            pill.classList.remove('d-none');
+            document.querySelector('#step-verify .validation-comparison-grid')?.classList.add('is-two-page');
+            window.dispatchEvent(new Event('crms:verify-layout'));
+            validationMarker.fitShare = 0.5;
+            validationCompanionMarker.setBoxes([]);
+            companionLines.clear();
+
+            try {
+                await validationCompanionMarker.load(other.file, { page: other.page });
+            } catch (error) {
+                console.warn(`Page ${other.page} could not be drawn beside this one:`, error);
+                if (token === viewOnlyPageToken) setVerifySpreadLayout();
+                return;
+            }
+            // Another record or scan opened meanwhile: this page is not its.
+            if (token !== viewOnlyPageToken || verifyDoc) return;
+            window.requestAnimationFrame(() => {
+                validationMarker.resetZoom();
+                el('validationDocViewport').scrollTo({ top: 0, left: 0 });
+            });
         }
 
         // On while the first field gets the cursor after a scan, so the view stays whole.
@@ -11625,8 +13031,9 @@
         // The field the view is sliding to. One click on a card focuses it and then
         // clicks it: the slide already on its way is left to finish, not restarted.
         let glidingToField = null;
-        // Step 4: a picked cell's writing is shown this close (500%, the most the view zooms).
-        const REVIEW_CELL_ZOOM = 5;
+        // Check & Save: a picked cell's writing is shown at least this close (700%;
+        // the view zooms to 1000%, and a closer zoom set by hand is kept).
+        const REVIEW_CELL_ZOOM = 7;
         function revealValidationMarker(index, { alignTo = null } = {}) {
             if (quietVerifyReveal) return;
             if (placedVerifyBoxes([index]).length === 0) return;
@@ -11634,10 +13041,10 @@
             glidingToField = index;
             // Close enough to read the writing: about twice the whole-page size
             // (a two-page document's 100% is half as wide, so it goes further).
-            // Already zoomed in further by hand: that zoom is kept. Review & Export
-            // compares a cell with its writing: every pick glides in to 500% (the most).
+            // Already zoomed in further by hand: that zoom is kept. Check & Save
+            // compares a cell with its writing: every pick glides in to 700% or closer.
             const zoom = reviewing
-                ? REVIEW_CELL_ZOOM
+                ? Math.max(validationMarker.zoom, REVIEW_CELL_ZOOM)
                 : Math.max(validationMarker.zoom, verifyDoc ? 2.2 : 1.6);
             verifyFocus = null;
             verifyFocusZoom = null;
@@ -11835,16 +13242,21 @@
             el('submitVerifiedCount').textContent = String(verified);
             el('submitBtn').disabled = verified === 0 || recordSubmitting;
             el('reviewSaveBtn').disabled = verified === 0 || recordSubmitting;
-            // Nothing ticked yet: Review & Export offers only the way back to Verify.
-            const verifyFirst = verified === 0 && total > 0;
-            el('reviewVerifyFirstBtn').classList.toggle('d-none', !verifyFirst);
-            el('reviewSaveBtn').classList.toggle('d-none', verifyFirst);
-            el('backToVerify').classList.toggle('d-none', verifyFirst);
+            // Check & Save is the only step after Align: Save shows (disabled until something is checked).
+            el('reviewVerifyFirstBtn').classList.add('d-none');
+            el('reviewSaveBtn').classList.remove('d-none');
+            const checkAll = el('reviewCheckAll');
+            checkAll.checked = total > 0 && verified === total;
+            checkAll.indeterminate = verified > 0 && verified < total;
+            checkAll.disabled = total === 0;
+            // A tick changed: the "not checked" warning on Save is said again next time.
+            reviewSaveUnchecked = false;
             updateValidationGroupSummaries();
             updateValidationMarkerStates();
             if (reviewing) {
                 reviewTable?.refresh();
                 updateReviewSummary();
+                renderReviewInspector();
             }
         }
 
@@ -12562,6 +13974,8 @@
             });
             lineOverlay.setLines(processedPage, cropped);
         showPickedFields();
+            // In Check & Save the table is drawn again from the fields as they are now.
+            rebuildReviewTable();
             updateVerificationSummary();
 
             const index = cropped.findIndex((item) => item.lineId === focusLineId);
@@ -12789,6 +14203,8 @@
                 if (before) pushVerifyUndo({ kind: 'moved', ...before });
             } catch (error) {
                 setValidationFieldError(index, error.message || 'The field could not be moved.');
+                // Check & Save shows Verify's rows only through the box above the table: said there too.
+                if (reviewing) showValidationSubmitError(error.message || 'The field could not be moved.');
             }
         }
 
@@ -13013,9 +14429,10 @@
         }
     }
 
-    // Delete crop (the button, or Delete / Backspace on the selected field)
-    // asks first. The keys never act while typing in a box, so correcting a
-    // typo never deletes a crop.
+    // Delete crop (the button, or Delete / Backspace on the selected field:
+    // click its box on the page, or its card) asks first. The keys never act
+    // while typing in a box, so correcting a typo never deletes a crop. With a
+    // table cell picked, the keys clear the cell's value instead (review-table.js).
     let cropToDelete = null;
 
     function askToDeleteCrop(index) {
@@ -13038,14 +14455,23 @@
     });
     document.addEventListener('keydown', (event) => {
         if (!['Delete', 'Backspace'].includes(event.key) || event.ctrlKey || event.metaKey || event.altKey) return;
-        if (!processedPage || el('step-verify').classList.contains('d-none')) return;
+        // Check & Save is where this runs now: Verify's own panel stays hidden behind it.
+        if (!processedPage || (el('step-verify').classList.contains('d-none') && el('step-review').classList.contains('d-none'))) return;
         if (addingMissedField || groupingFields || redrawingLineId !== null || editingLineIndex !== null || recordSubmitting) return;
         if (document.querySelector('.modal.show')) return;
+        // A batch's "Batch complete" card, or a record of it saved already: nothing to delete.
+        if (batchSummaryShown || (batchState.active && pageDone(batchState.items[batchState.currentIndex] ?? {}))) return;
         const target = event.target;
         if (target instanceof HTMLElement && (target.matches('input, textarea, select, button') || target.isContentEditable)) return;
         if (activeValidationIndex === null) return;
         event.preventDefault();
-        askToDeleteCrop(activeValidationIndex);
+        // A box the reviewer added that is on no person yet has Remove, not Delete crop.
+        const item = cropped[activeValidationIndex];
+        const remove = item && isRemovableField(item)
+            ? validationRow(activeValidationIndex)?.querySelector('.validation-field__remove')
+            : null;
+        if (remove instanceof HTMLButtonElement) remove.click();
+        else askToDeleteCrop(activeValidationIndex);
     });
 
     el('redrawFieldCancel').addEventListener('click', stopRedrawField);
@@ -14000,9 +15426,11 @@
             // the table (nor the downloads); one with something typed in step 4 stays.
             const ticked = (index) => Boolean(verifyTickOf(index)?.checked);
             const typedIn = (group) => [...reviewExtras.keys()].some((key) => key.startsWith(`${group.id}|`) && String(reviewExtras.get(key) ?? '').trim() !== '');
+            // Every person is in the table: each value is checked there (Space). A row with
+            // nothing checked or typed is left out of what is saved (see submitRecord).
+            void ticked; void typedIn;
             const people = validationGroups
                 .filter((group) => group.kind === 'person')
-                .filter((group) => group.indexes.some(ticked) || typedIn(group))
                 .map((group, position) => ({
                     id: group.id,
                     // The register row, as the record's CSV numbers it (else the person's place).
@@ -14099,10 +15527,11 @@
                 const automatic = { book_no: 'Automatic (from step 1)', page_no: 'Automatic (from step 1)' }[field.key];
                 select.append(new Option(automatic ?? 'Type by hand', ''));
                 scanned.forEach((column) => {
-                    // A column fills one field: say which one has it, as choosing it here takes it away.
+                    // A column fills one field: one another field uses is not offered here
+                    // (set that field to Type by hand first to free it).
                     const usedBy = reviewModel?.columns.find((other) => other.key === column.key && other.field && !other.manual)?.field;
-                    const text = usedBy && usedBy !== field.key ? `${column.header} · now in ${usedBy}` : column.header;
-                    select.append(new Option(text, column.key, false, column.key === current?.key));
+                    if (usedBy && usedBy !== field.key) return;
+                    select.append(new Option(column.header, column.key, false, column.key === current?.key));
                 });
                 // The second field of a pair (wife_name): the second line of the first one's column.
                 const first = (registry.pairs ?? []).find(([, second]) => second === field.key)?.[0];
@@ -14171,6 +15600,38 @@
             if (lost) parts.push(`${takenFrom} lost that column and is typed by hand now.`);
             if (typed > 0) parts.push(`${typed} ${typed === 1 ? 'value' : 'values'} you typed in ${field} ${typed === 1 ? 'is' : 'are'} hidden (Undo brings ${typed === 1 ? 'it' : 'them'} back).`);
             showFieldMapNotice(parts.join(' '), snapshot, Boolean(lost || typed > 0));
+            keepFieldMapsNow();
+        }
+
+        // A choice is kept on the layout at once (not only when a record is saved), so
+        // the next page, a reload or a resumed batch starts with it and asks nothing again.
+        let fieldMapSaveTimer = 0;
+        function keepFieldMapsNow() {
+            if (!config.fieldMapsUrl) return;
+            window.clearTimeout(fieldMapSaveTimer);
+            fieldMapSaveTimer = window.setTimeout(async () => {
+                const sent = fieldMapsToSend();
+                if (!sent) return;
+                try {
+                    const response = await fetch(config.fieldMapsUrl, {
+                        method: 'PUT',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'X-CSRF-TOKEN': config.csrf,
+                            'X-Requested-With': 'XMLHttpRequest',
+                            Accept: 'application/json',
+                        },
+                        credentials: 'same-origin',
+                        body: JSON.stringify({ doc_type: config.docType, field_maps_json: JSON.stringify(sent) }),
+                    });
+                    if (!response.ok) throw new Error(`The server answered ${response.status}.`);
+                    // The layouts keep these now (the notice and its Undo stay).
+                    Object.entries(sent).forEach(([id, map]) => { keptFieldMaps[id] = { ...map }; });
+                } catch (error) {
+                    // Still sent with the record when it is saved.
+                    console.warn('The column choices could not be kept yet:', error);
+                }
+            }, 500);
         }
 
         /** How many cells of the typed-in column `columnKey` ("m|place_of_birth") hold something. */
@@ -14204,6 +15665,7 @@
             reviewTable.render(reviewModel);
             paintFieldMap();
             updateVerificationSummary();
+            keepFieldMapsNow();
         }
 
         /**
@@ -14310,26 +15772,76 @@
             if (!cell.column.detail) activateValidationGroup(cell.row.id, 'group');
         }
 
-        function updateReviewSummary() {
-            if (!reviewModel) return;
-            const people = reviewModel.rows.length;
-            const pages = docEntries().length;
-            // Values shown greyed: none of their fields ticked Verified, so not saved.
-            const unverified = reviewModel.rows.reduce((count, row) => count + reviewModel.columns.filter((column) => {
+        /** Values shown but not checked yet (greyed): not saved until checked. */
+        function uncheckedReviewValues() {
+            if (!reviewModel) return 0;
+            return reviewModel.rows.filter((row) => reviewRowKept(row)).reduce((count, row) => count + reviewModel.columns.filter((column) => {
                 const refs = row.cells[column.key]?.refs ?? [];
                 return refs.length > 0
                     && refs.every((index) => !verifyTickOf(index)?.checked)
                     && refs.some((index) => verifyValueOf(index).trim() !== '');
             }).length, 0);
-            // Rows left out: nothing on them ticked Verified (see reviewInput).
-            const hiddenRows = validationGroups.filter((group) => group.kind === 'person').length - people;
+        }
+
+        /** A person is saved once something on the row is checked or typed. */
+        function reviewRowKept(row) {
+            const group = validationGroups.find((candidate) => candidate.id === row.id);
+            if (!group) return true;
+            const typed = [...reviewExtras.keys()].some((key) => key.startsWith(`${group.id}|`) && String(reviewExtras.get(key) ?? '').trim() !== '');
+            return typed || group.indexes.some((index) => Boolean(verifyTickOf(index)?.checked));
+        }
+
+        /**
+         * A table cell whose crop was deleted. Its field is left out of the table, so it is
+         * found again from the person and the scanned column it was in (as reviewInput names them).
+         */
+        function cropDeletedAt(cell) {
+            if (cell.column.detail) return false;
+            const lines = cell.row.lines;
+            const lineTwo = cell.column.key.endsWith('#2');
+            const key = lineTwo ? cell.column.key.slice(0, -2) : cell.column.key;
+            // A two-line entry: the first line's column holds row one, its "#2" column row two.
+            const ids = lines
+                ? (lineTwo ? [lines[1]] : (cell.column.line === 1 ? [lines[0]] : lines)).filter(Boolean)
+                : [cell.row.id];
+            return cropped.some((item, index) => {
+                if (!item?.cropDeleted) return false;
+                const group = validationGroups.find((candidate) => candidate.kind === 'person' && candidate.indexes.includes(index));
+                if (!group || !ids.includes(group.id)) return false;
+                const name = item.label || readings[index]?.name || `Field ${index + 1}`;
+                return `${item.pageIndex ?? 0}|${nameKey(name)}` === key;
+            });
+        }
+
+        function updateReviewSummary() {
+            if (!reviewModel) return;
+            const people = reviewModel.rows.length;
+            const pages = docEntries().length;
+            const unchecked = uncheckedReviewValues();
+            const unplaced = (validationGroups.find((group) => group.id === 'needs-review')?.indexes ?? [])
+                .filter((index) => !cropped[index]?.cropDeleted).length;
+            const leftOut = reviewModel.rows.filter((row) => !reviewRowKept(row)).length;
+            // A row is checked once every value read on it is (and at least one is).
+            const rowChecked = (row) => {
+                let any = false;
+                for (const column of reviewModel.columns) {
+                    const refs = row.cells[column.key]?.refs ?? [];
+                    if (refs.length === 0 || !refs.some((index) => verifyValueOf(index).trim() !== '')) continue;
+                    if (refs.every((index) => !verifyTickOf(index)?.checked)) return false;
+                    any = true;
+                }
+                return any;
+            };
+            const checkedRows = reviewModel.rows.filter(rowChecked).length;
             // A register's table: its own columns (scanned columns no field takes are not saved).
             const savedColumns = reviewModel.columns.filter((column) => !column.noExport).length;
             el('reviewPaneSummary').textContent = `${people} ${people === 1 ? 'person' : 'people'} · `
                 + `${savedColumns} column${savedColumns === 1 ? '' : 's'}`
                 + (pages > 1 ? ` · ${pages} pages` : '')
-                + (hiddenRows > 0 ? ` · ${hiddenRows} row${hiddenRows === 1 ? '' : 's'} not verified (left out)` : '')
-                + (unverified > 0 ? ` · ${unverified} not verified (greyed, not saved)` : '');
+                + ` · ${checkedRows} of ${people} ${people === 1 ? 'row' : 'rows'} checked`
+                + (leftOut > 0 ? ` (${leftOut} not saved)` : '')
+                + (unchecked > 0 ? ` · ${unchecked} to check (greyed)` : '')
+                + (unplaced > 0 ? ` · ${unplaced} need a row` : '');
         }
 
         // Required fields left out were accepted on the way in (Continue anyway):
@@ -14355,8 +15867,9 @@
             const verifiedIndexes = rows
                 .filter((row) => requiredInput(row, '.validation-verified').checked)
                 .map((row) => Number(row.dataset.fieldIndex));
+            // The original file is needed only to save (submitRecord asks for it then):
+            // a record resumed without it still opens here, never on Verify's old screen.
             if (switching) {
-                if (!scanFile && !batchScanOnServer()) return false;
                 reviewAllowMissing = false;
             } else {
                 if (verifiedIndexes.length === 0) {
@@ -14383,10 +15896,6 @@
                     return;
                 }
 
-                if (!scanFile && !batchScanOnServer()) {
-                    showValidationSubmitError('The original scan is no longer available. Return to marking and choose the file again.');
-                    return;
-                }
 
                 if (!allowMissing) {
                     const missing = requiredNotSubmitted(verifiedIndexes);
@@ -14402,7 +15911,7 @@
                 if (verifyDoc) {
                     const unchecked = verifyDoc.pages.find((_, side) => !verifiedIndexes.some((index) => (cropped[index]?.pageIndex ?? 0) === side));
                     if (unchecked) {
-                        showValidationSubmitError(`Check Verified on at least one field of page ${unchecked.number}.`);
+                        showValidationSubmitError(`Check at least one value of page ${unchecked.number} before saving.`);
                         return;
                     }
                 }
@@ -14446,31 +15955,42 @@
                         && cell.refs.every((index) => !verifyTickOf(index)?.checked),
                     // A register field every row does not need can be removed from its header.
                     removableFields: true,
+                    // Read with low confidence and not checked yet: marked, to look at first.
+                    isLow: (cell) => cell.refs.some((index) => !cropped[index]?.cropDeleted
+                        && !verifyTickOf(index)?.checked
+                        && normaliseConfidence(readings[index]) < config.threshold),
+                    // Space: the picked cells checked against the handwriting.
+                    onToggle: (cells) => checkReviewCells(cells),
+                    // The picked cell's crop and tools, above the table.
+                    onActive: () => renderReviewInspector(),
+                    // A person with nothing checked or typed is not saved (nor downloaded).
+                    isRowLeftOut: (row) => !reviewRowKept(row),
+                    // A deleted crop: its cell shows red until it is typed in or drawn again.
+                    isCropDeleted: (cell) => cropDeletedAt(cell),
+                    // A checked value shows light green.
+                    showChecked: true,
+                    // The book and page are entered in step 1 (Document), for the whole record:
+                    // shown here, not changed here.
+                    isReadOnly: (cell) => (['book_no', 'page_no'].includes(cell.column.field)
+                        ? 'From step 1 (Document). Go back to step 1 to change it.'
+                        : null),
                 });
                 // Ctrl+Z / Ctrl+Y after a click on the scan or elsewhere on this step.
                 reviewTable.listenForUndoKeys(() => reviewing);
                 attachAddColumn(reviewTable, el('reviewPane'));
-                // How this type's register writes its dates, as last chosen on this computer.
-                const dateOrderKey = `crms.dateOrder.${config.registry?.type ?? config.typeLabel ?? 'any'}`;
-                const dateOrderSelect = el('reviewDateOrder');
-                const chosenOrder = (() => {
-                    try { return window.localStorage.getItem(dateOrderKey) || 'auto'; } catch { return 'auto'; }
-                })();
-                reviewTable.dateOrder = chosenOrder;
-                if (dateOrderSelect) {
-                    dateOrderSelect.value = chosenOrder;
-                    dateOrderSelect.addEventListener('change', () => {
-                        reviewTable.commit();
-                        reviewTable.setDateOrder(dateOrderSelect.value);
-                        try { window.localStorage.setItem(dateOrderKey, dateOrderSelect.value); } catch { /* private mode */ }
-                        updateVerificationSummary();
-                    });
-                }
+                // Dates are read by what each column holds (month or day first is worked out from it).
+                reviewTable.dateOrder = 'auto';
             }
 
             showStep('review');
             updateReviewSaveLabel();
+            // A queued page is aligned again by Re-align (the whole document), not Back to Align.
+            el('backToVerify').classList.toggle('d-none', Boolean(batchState?.active));
+            el('reviewRealignGroup').classList.toggle('d-none', !batchState?.active);
+            reviewSaveUnchecked = false;
+            inspectorKey = null;
             reviewTable.render(reviewModel);
+            renderUnplacedFields();
             updateVerificationSummary();
             // Start on the first cell, without zooming the scan.
             if (reviewModel.rows.length > 0 && reviewModel.columns.length > 0) reviewTable.select(0, 0, { locate: false });
@@ -14491,6 +16011,14 @@
         el('reviewSaveBtn').addEventListener('click', () => {
             // A cell still being typed counts.
             reviewTable?.commit();
+            // Values not checked yet are not saved: said once, and a second click saves without them.
+            const unchecked = uncheckedReviewValues();
+            if (unchecked > 0 && !reviewSaveUnchecked) {
+                reviewSaveUnchecked = true;
+                showValidationSubmitError(`${unchecked} ${unchecked === 1 ? 'value is' : 'values are'} not checked yet and will not be saved. `
+                    + 'Check them (pick a cell, press Space), or click Save again to save without them.');
+                return;
+            }
             // "Continue anyway" is not asked again, but once the cells typed here
             // fill every required field the server checks the record as usual.
             const verifiedNow = [...el('verifyRows').querySelectorAll('.validation-field')]
@@ -14498,12 +16026,326 @@
                 .map((row) => Number(row.dataset.fieldIndex));
             submitRecord({ allowMissing: reviewAllowMissing && requiredNotSubmitted(verifiedNow).length > 0 });
         });
+        // Back to Align (one document): the markers can be moved and the page scanned again.
         el('backToVerify').addEventListener('click', () => {
             reviewTable?.commit();
-            clearValidationSubmitError();
-            showStep('verify');
-            if (activeValidationIndex !== null) revealValidationRow(activeValidationIndex);
+            el('backToMark').click();
         });
+
+        el('reviewCheckAll').addEventListener('change', (event) => {
+            const checked = event.currentTarget.checked;
+            // Checked: every date is written as it is saved (2-18-57 → 1957-02-18).
+            if (checked && reviewTable) {
+                const { rows, columns } = reviewTable.model;
+                reviewTable.writeDates(rows.flatMap((_, row) => columns.map((__, column) => reviewTable.cell(row, column))));
+            }
+            setAllVerified(checked);
+        });
+
+
+        // ------------------------------------------- fields that need a row
+        // Writing the reader could not place in a row (it crosses a row line, or
+        // sits between rows) belongs to no person yet, so it has no cell. Listed
+        // above the table with its crop, what was read, and Verify's own Person /
+        // Column choices (lent from its row); once placed, the table is drawn again.
+        const unplacedLent = new WeakMap();
+        // The "fields need a row" panel folded away by the reviewer: kept while the
+        // table is drawn again (every move redraws it), single scan and batch alike.
+        let unplacedCollapsed = false;
+
+        function renderUnplacedFields() {
+            const box = el('reviewUnplaced');
+            if (!box || !reviewing) return;
+            const group = validationGroups.find((candidate) => candidate.id === 'needs-review');
+            const indexes = (group?.indexes ?? []).filter((index) => !cropped[index]?.cropDeleted);
+            box.replaceChildren();
+            box.classList.toggle('d-none', indexes.length === 0);
+            if (indexes.length === 0) return;
+
+            // The header is the fold button: the icon, the count, and a chevron.
+            const head = document.createElement('button');
+            head.type = 'button';
+            head.className = 'review-unplaced__head';
+            head.setAttribute('aria-controls', 'reviewUnplacedBody');
+            head.innerHTML = '<i class="icon-base bx bx-error-circle" aria-hidden="true"></i>';
+            const title = document.createElement('span');
+            title.className = 'review-unplaced__title';
+            title.innerHTML = `<strong>${indexes.length} ${indexes.length === 1 ? 'field needs' : 'fields need'} a row</strong>`
+                + '<span class="review-unplaced__hint"> · the writing crosses a row line, so its person is not known. '
+                + 'Choose the Person (and Column) to put it in the table.</span>';
+            const chevron = document.createElement('i');
+            chevron.className = 'icon-base bx bx-chevron-down review-unplaced__chevron';
+            chevron.setAttribute('aria-hidden', 'true');
+            head.append(title, chevron);
+            box.append(head);
+
+            // What folds: the list of fields (opened or closed with no animation on a redraw).
+            const body = document.createElement('div');
+            body.id = 'reviewUnplacedBody';
+            body.className = 'review-unplaced__panel';
+            body.hidden = unplacedCollapsed;
+            const setFolded = (folded) => {
+                unplacedCollapsed = folded;
+                box.classList.toggle('is-collapsed', folded);
+                head.setAttribute('aria-expanded', folded ? 'false' : 'true');
+                head.title = folded ? 'Show the fields that need a row' : 'Hide this list';
+            };
+            setFolded(unplacedCollapsed);
+            head.addEventListener('click', () => {
+                setFolded(!unplacedCollapsed);
+                setDisclosureExpanded(body, !unplacedCollapsed);
+            });
+
+            const list = document.createElement('div');
+            list.className = 'review-unplaced__list';
+            indexes.forEach((index) => {
+                const row = validationRow(index);
+                if (!(row instanceof HTMLElement)) return;
+                const item = document.createElement('div');
+                item.className = 'review-unplaced__item';
+
+                const crop = row.querySelector('img.validation-field__crop');
+                if (crop instanceof HTMLImageElement && crop.getAttribute('src')) {
+                    const frame = document.createElement('button');
+                    frame.type = 'button';
+                    frame.className = 'review-unplaced__crop';
+                    frame.title = 'Show it on the page (double-click to enlarge)';
+                    const picture = document.createElement('img');
+                    picture.src = crop.src;
+                    picture.alt = crop.alt;
+                    frame.append(picture);
+                    frame.addEventListener('click', () => activateValidationField(index, 'row'));
+                    frame.addEventListener('dblclick', () => crop.click());
+                    item.append(frame);
+                }
+
+                const body = document.createElement('div');
+                body.className = 'review-unplaced__body';
+                const read = document.createElement('span');
+                read.className = 'review-unplaced__reading';
+                const words = document.createElement('b');
+                words.textContent = row.querySelector('.validation-field__reading-text span')?.textContent.trim() || '(nothing read)';
+                read.append('Read: ', words);
+                body.append(read);
+                // Verify's Person / Column (and Remove) for this field.
+                const place = row.querySelector('.validation-field__place') ?? unplacedLent.get(row);
+                if (place) {
+                    unplacedLent.set(row, place);
+                    body.append(place);
+                }
+                item.append(body);
+                list.append(item);
+            });
+            body.append(list);
+            box.append(body);
+        }
+
+        // ------------------------------------------- the picked cell's handwriting
+        // Above the table: the exact crop TrOCR read for the picked cell, what it
+        // read and how sure it was, Verify's own tools for that field (Adjust
+        // outline, Delete crop) and the cell's Checked tick. The tools are Verify's
+        // own buttons, clicked for the reviewer.
+
+        /** The table drawn again from Verify's fields (one added, deleted, re-read or grouped). */
+        function rebuildReviewTable() {
+            if (!reviewing || !reviewTable) return;
+            reviewTable.commit();
+            reviewBaseModel = buildReviewModel(reviewInput());
+            reviewModel = reviewModelFrom(reviewBaseModel);
+            reviewModel.rows.forEach((row) => reviewModel.columns.forEach((column) => {
+                if ((row.cells[column.key]?.refs.length ?? 0) > 0) reviewExtras.delete(`${row.id}|${column.key}`);
+            }));
+            inspectorKey = null;
+            reviewTable.render(reviewModel);
+            renderUnplacedFields();
+            updateReviewSummary();
+        }
+
+        /**
+         * Tick (or untick) the cells' fields: true when they are checked now, false when
+         * unchecked (or nothing to check), null when an empty value could not be checked.
+         */
+        function checkReviewCells(cells, force = null) {
+            const indexes = [...new Set(cells.flatMap((cell) => cell.refs))].filter((index) => !cropped[index]?.cropDeleted);
+            // A value typed by hand is saved as it is: nothing to check.
+            if (indexes.length === 0) return false;
+            const checked = force ?? !indexes.every((index) => verifyTickOf(index)?.checked);
+            // Checked: a date is written as it is saved (2-18-57 → 1957-02-18).
+            if (checked) reviewTable?.writeDates(cells);
+            const blank = verifyFields(indexes, checked);
+            if (blank.length > 0) {
+                showValidationSubmitError(blank.length === 1
+                    ? 'This cell is empty: type its value first, then check it.'
+                    : `${blank.length} empty cells were left unchecked: type their values first.`);
+            } else {
+                clearValidationSubmitError();
+            }
+            return blank.length > 0 ? null : checked;
+        }
+
+        function inspectorWarnings(row) {
+            return ['.validation-field__error', '.validation-field__ocr-error', '.validation-field__flag', '.validation-field__type']
+                .map((selector) => row.querySelector(selector))
+                .filter((node) => node && !node.classList.contains('d-none'))
+                .map((node) => node.textContent.trim())
+                .filter(Boolean)
+                .join(' ');
+        }
+
+        function syncInspectorCheck(cell) {
+            const box = el('reviewInspector').querySelector('.review-inspector__check input');
+            if (!(box instanceof HTMLInputElement) || !cell) return;
+            const indexes = cell.refs.filter((index) => !cropped[index]?.cropDeleted);
+            const ticks = indexes.map((index) => Boolean(verifyTickOf(index)?.checked));
+            box.disabled = indexes.length === 0;
+            box.checked = ticks.length > 0 && ticks.every(Boolean);
+            box.indeterminate = ticks.some(Boolean) && !box.checked;
+            const panel = el('reviewInspector');
+            panel.classList.toggle('is-checked', box.checked);
+            panel.classList.toggle('is-low', !box.checked && indexes.some((index) => normaliseConfidence(readings[index]) < config.threshold));
+            // A warning can change with the value (an edit, a re-read): shown again.
+            el('reviewInspector').querySelectorAll('.review-inspector__field').forEach((part) => {
+                const row = validationRow(Number(part.dataset.fieldIndex));
+                const warn = part.querySelector('.review-inspector__warn');
+                if (row && warn) warn.textContent = inspectorWarnings(row);
+            });
+        }
+
+        function inspectorField(index, row) {
+            const part = document.createElement('div');
+            part.className = 'review-inspector__field';
+            part.dataset.fieldIndex = String(index);
+
+            // The writing itself is on the page beside the table (zoomed in on, with its
+            // outline): not repeated here. A deleted crop says so.
+            if (cropped[index]?.cropDeleted) {
+                const gone = document.createElement('span');
+                gone.className = 'review-inspector__crop is-deleted';
+                gone.innerHTML = '<i class="icon-base bx bx-trash" aria-hidden="true"></i>Crop deleted';
+                part.append(gone);
+            }
+
+            const body = document.createElement('div');
+            body.className = 'review-inspector__body';
+            const title = document.createElement('div');
+            title.className = 'review-inspector__title';
+            const name = document.createElement('strong');
+            name.textContent = row.querySelector('.validation-field__name')?.textContent ?? '';
+            title.append(name);
+            const badge = row.querySelector('.validation-field__confidence');
+            if (badge) title.append(badge.cloneNode(true));
+            body.append(title);
+
+            const read = row.querySelector('.validation-field__reading-text span');
+            if (read) {
+                const reading = document.createElement('span');
+                reading.className = 'review-inspector__reading';
+                const words = document.createElement('b');
+                words.textContent = read.textContent.trim();
+                reading.append('TrOCR read: ', words);
+                reading.title = read.textContent.trim();
+                body.append(reading);
+            }
+            const warn = document.createElement('span');
+            warn.className = 'review-inspector__warn';
+            warn.textContent = inspectorWarnings(row);
+            body.append(warn);
+
+            // Verify's own buttons for this field, pressed from here.
+            const tools = document.createElement('div');
+            tools.className = 'review-inspector__actions';
+            // Adjust outline and Delete crop (a crop deleted earlier is drawn again).
+            ['.validation-field__adjust:not(.validation-field__delete-crop)', '.validation-field__delete-crop', '.validation-field__draw-again']
+                .map((selector) => row.querySelector(selector))
+                .filter((button) => button instanceof HTMLButtonElement)
+                .forEach((button) => {
+                    const proxy = document.createElement('button');
+                    proxy.type = 'button';
+                    proxy.className = `btn review-inspector__tool${button.classList.contains('validation-field__delete-crop') ? ' is-danger' : ''}`;
+                    proxy.innerHTML = button.innerHTML;
+                    if (button.title) proxy.title = button.title;
+                    proxy.setAttribute('aria-label', button.getAttribute('aria-label') ?? button.textContent.trim());
+                    proxy.addEventListener('click', () => button.click());
+                    tools.append(proxy);
+                });
+            if (tools.childElementCount > 0) body.append(tools);
+            // Move the field: its Person (the table's row) and Column. Verify's own
+            // controls, made again for this field (the row's copy stays hidden in
+            // Verify, or is lent to "N fields need a row"). A crop deleted earlier has none.
+            const item = cropped[index];
+            const place = item && !item.cropDeleted ? fieldPlacementControls(index) : null;
+            if (place) {
+                place.classList.add('review-inspector__place');
+                // Remove is Verify's, for fields without a person: those are listed above the table.
+                place.querySelector('.validation-field__remove')?.remove();
+                body.append(place);
+            }
+            part.append(body);
+            return part;
+        }
+
+        function renderReviewInspector() {
+            const box = el('reviewInspector');
+            if (!box || !reviewing || !reviewTable) return;
+            const at = reviewTable.active;
+            const cell = at ? reviewTable.cell(at.row, at.column) : null;
+            const fields = (cell?.refs ?? [])
+                .map((index) => ({ index, row: validationRow(index) }))
+                .filter(({ row }) => row instanceof HTMLElement);
+            const key = cell ? `${cell.row.id}|${cell.column.key}` : '';
+            const rows = fields.map(({ row }) => row);
+            // The same cell and the same fields: only its tick and warnings change.
+            if (key === inspectorKey && rows.length === inspectorRows.length && rows.every((row, i) => row === inspectorRows[i])) {
+                syncInspectorCheck(cell);
+                return;
+            }
+            inspectorKey = key;
+            inspectorRows = rows;
+            box.replaceChildren();
+            if (!cell) {
+                box.classList.add('d-none');
+                return;
+            }
+            box.classList.remove('d-none');
+
+            if (fields.length === 0) {
+                const note = document.createElement('p');
+                note.className = 'review-inspector__note';
+                const header = reviewTable.headerOf(cell.column);
+                const icon = document.createElement('i');
+                icon.className = 'icon-base bx bx-edit-alt';
+                icon.setAttribute('aria-hidden', 'true');
+                const text = document.createElement('span');
+                note.append(icon, text);
+                box.classList.remove('is-checked', 'is-low');
+                text.textContent = cell.column.manual || cell.column.custom || cell.column.detail || reviewTable.isReadOnly(cell)
+                    ? `${header}: not read from the scan. It is saved as it is typed in the cell.`
+                    : `${header}: nothing was read here. Type it in the cell, or use Add missed field to draw it on the page.`;
+                box.append(note);
+                return;
+            }
+
+            const list = document.createElement('div');
+            list.className = 'review-inspector__fields';
+            fields.forEach(({ index, row }) => list.append(inspectorField(index, row)));
+            box.append(list);
+
+            const check = document.createElement('label');
+            check.className = 'review-inspector__check';
+            check.title = 'Checked against the handwriting: the value is saved';
+            check.innerHTML = '<input class="form-check-input" type="checkbox"><span>Checked</span><kbd>Space</kbd>';
+            const input = check.querySelector('input');
+            input.addEventListener('change', () => {
+                const current = reviewTable.active ? reviewTable.cell(reviewTable.active.row, reviewTable.active.column) : null;
+                const result = current ? checkReviewCells([current], input.checked) : null;
+                syncInspectorCheck(current);
+                // As Space does: on to the next cell to the right (not when the cell was refused).
+                if (result !== null) reviewTable.selectNextCell();
+            });
+            box.append(check);
+            syncInspectorCheck(cell);
+        }
+
         // Grid off: the scan without its field outlines (the picked field and its row stay).
         el('reviewGridToggle').addEventListener('change', (event) => {
             document.querySelector('.validation-document-pane')?.classList.toggle('is-grid-hidden', !event.target.checked);
@@ -14557,47 +16399,6 @@
         // A window crossing 1200px, or a second page, moves a width the user did not set.
         window.addEventListener('resize', () => alignSplit.refresh());
         window.addEventListener('crms:verify-layout', () => verifySplit.refresh());
-
-        /** "births-2splitpages-pages-1-2-2026-11-15" */
-        function reviewFileName() {
-            const today = new Date().toISOString().slice(0, 10);
-            // A register's page: "Book of Birth - Book 12 Page 23 - 2026-11-25".
-            const book = getBookNumber();
-            const page = getPageNumber();
-            if (registry && (book || page)) {
-                return exportFileName(config.typeLabel, [book && `Book ${book}`, page && `Page ${page}`].filter(Boolean).join(' '), today);
-            }
-            const pages = verifyDoc
-                ? `pages ${verifyDoc.pages.map((entry) => entry.number).join(' ')}`
-                : (multiPage() ? `page ${scanPageNumber}` : '');
-            // A queued page's file is cut from its PDF ("… (page 3).pdf"): name the PDF itself.
-            const name = batchState.active ? (batchState.items[batchState.currentIndex]?.sourceName ?? scanFile?.name) : scanFile?.name;
-            return exportFileName(config.typeLabel, name, pages, new Date().toISOString().slice(0, 10));
-        }
-
-        el('reviewExportCsv').addEventListener('click', () => {
-            if (!reviewTable) return;
-            reviewTable.commit();
-            downloadCsv(reviewTable.exportTable(), reviewFileName());
-        });
-        el('reviewExportXlsx').addEventListener('click', async () => {
-            if (!reviewTable) return;
-            reviewTable.commit();
-            // The spinner shows on the Download button (the menu closes on the click).
-            const button = el('reviewDownloadBtn');
-            const spinner = button.querySelector('.spinner-border');
-            button.disabled = true;
-            spinner?.classList.remove('d-none');
-            try {
-                await downloadXlsx(reviewTable.exportTable(), reviewFileName());
-            } catch (error) {
-                console.error('Excel export failed:', error);
-                showValidationSubmitError('The Excel file could not be made. Try CSV instead.');
-            } finally {
-                button.disabled = false;
-                spinner?.classList.add('d-none');
-            }
-        });
 
         /**
          * Values typed into cells where nothing was read, as fields of the
@@ -14860,7 +16661,7 @@
                 .map((row) => Number(row.dataset.fieldIndex));
 
             if (verifiedIndexes.length === 0) {
-                showValidationSubmitError('Check Verified on at least one field before submitting.');
+                showValidationSubmitError('Check at least one value before saving: pick a cell, compare it with the handwriting, and press Space.');
                 if (rows[0]) {
                     const firstIndex = Number(rows[0].dataset.fieldIndex);
                     activateValidationField(firstIndex, 'marker');
@@ -14912,7 +16713,7 @@
                     ]);
                     const unchecked = verifyDoc.pages.find((_, side) => !sides.has(side));
                     if (unchecked) {
-                        showValidationSubmitError(`Check Verified on at least one field of page ${unchecked.number}.`);
+                        showValidationSubmitError(`Check at least one value of page ${unchecked.number} before saving.`);
                         return false;
                     }
                 }
@@ -14925,10 +16726,19 @@
             // The layout this page was aligned and read with (page 2 may have its own).
             data.set('document_template_id', String(config.templateId));
             const currentBatchItem = batchState.active ? batchState.items[batchState.currentIndex] : null;
+            // A resumed record has its file once it is picked again (or this browser kept it).
+            const fileToSend = scanFile ?? currentBatchItem?.file ?? null;
             if (currentBatchItem?.workspaceScanPath) {
                 data.set('workspace_scan_path', currentBatchItem.workspaceScanPath);
+            } else if (fileToSend) {
+                data.set('scan', fileToSend, fileToSend.name);
             } else {
-                data.set('scan', scanFile, scanFile.name);
+                showValidationSubmitError('Pick this document’s file again to save it: the record is kept with its original scan.');
+                const fileless = currentBatchItem
+                    ? recordOf(currentBatchItem).members.filter((it) => !pageDone(it) && !it.file && !it.workspaceScanPath)
+                    : [];
+                if (fileless.length > 0) askForBatchFiles({ also: fileless });
+                return false;
             }
             // A batch kept on the server: its page(s) are marked saved, with the record.
             if (currentBatchItem && batchServer.id) {
@@ -15003,7 +16813,7 @@
                 extraFields.forEach((extra) => pageFields[extra.side]?.push(extra.field));
                 const unchecked = verifyDoc.pages.find((_, side) => pageFields[side].length === 0);
                 if (unchecked) {
-                    showValidationSubmitError(`Check Verified on at least one field of page ${unchecked.number}.`);
+                    showValidationSubmitError(`Check at least one value of page ${unchecked.number} before saving.`);
                     return;
                 }
                 // Field names stay unique in the record: a name both pages have gets its page.

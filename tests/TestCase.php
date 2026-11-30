@@ -2,7 +2,9 @@
 
 namespace Tests;
 
-use Database\Seeders\RoleSeeder;
+use App\Enums\DocumentType;
+use App\Models\DocumentTemplate;
+use App\Models\DocumentTypeDefinition;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use RuntimeException;
 
@@ -48,13 +50,30 @@ abstract class TestCase extends BaseTestCase
     }
 
     /**
-     * Roles are fixed reference data that essentially everything depends on, so
-     * seed them for every test rather than repeating it in each one.
+     * One active layout per register book (Birth, Death, Marriage), with each
+     * book's default field boxes, for tests that need something to scan with.
+     * CRMS itself seeds none: on a new install they are built by hand.
      */
-    protected function setUp(): void
+    protected function makeStarterLayouts(): void
     {
-        parent::setUp();
+        foreach ([DocumentType::Birth, DocumentType::Death, DocumentType::Marriage] as $type) {
+            $template = DocumentTemplate::firstOrCreate(
+                ['doc_type' => $type->value, 'name' => $type->label()],
+                [
+                    'document_type_id' => DocumentTypeDefinition::where('key', $type->value)->firstOrFail()->getKey(),
+                    'description' => 'Test layout.',
+                    'page_ratio' => DocumentTemplate::DEFAULT_PAGE_RATIO,
+                    'is_active' => true,
+                ],
+            );
 
-        $this->seed(RoleSeeder::class);
+            if ($template->fields()->exists()) {
+                continue;
+            }
+
+            foreach ($type->defaultFields() as $index => $field) {
+                $template->fields()->create([...$field, 'sort_order' => $index, 'is_required' => true]);
+            }
+        }
     }
 }

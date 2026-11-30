@@ -20,6 +20,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
@@ -252,7 +253,7 @@ class DocumentPageController extends Controller
      * printed table, and return the printed rules for magnetic edges.
      *
      * Nothing is stored: the page image is read from the upload itself and
-     * the result goes straight back to the Align step. Well under a second,
+     * the result goes straight back to the Align step. About two seconds,
      * because no handwriting is detected.
      */
     public function snap(Request $request): JsonResponse
@@ -261,19 +262,51 @@ class DocumentPageController extends Controller
 
         $validated = $request->validate([
             'page' => ['required', 'file', 'mimes:png', 'max:'.\App\Support\Limits::MAX_PAGE_IMAGE_KB],
+            // Only the printed lines, for magnetic edges as the page opens: nothing is fitted.
+            'lines_only' => ['sometimes', 'boolean'],
+            // "4 corners": the table's corners clicked on the page (page fractions), for a
+            // page Snap cannot find the table on; and how many rows it has.
+            'corners' => ['sometimes', 'array', 'size:4'],
+            'corners.*' => ['required', 'array', 'size:2'],
+            'corners.*.*' => ['required', 'numeric', 'min:0', 'max:1'],
+            'rows' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:200'],
+            // ... and, for a page with no columns left, how many columns its new grid has.
+            'columns' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:60'],
+            // ... and extra dots double-clicked onto the outline where the page curls.
+            'edge_points' => ['sometimes', 'array', 'max:40'],
+            'edge_points.*' => ['required', 'array', 'size:2'],
+            'edge_points.*.*' => ['required', 'numeric', 'min:0', 'max:1'],
             ...GeometryInput::rules(),
         ]);
 
-        $geometry = GeometryInput::checked($validated['geometry']);
+        // Every field deleted: Snap finds the page's table from scratch.
+        $geometry = GeometryInput::checked($validated['geometry'], allowEmpty: true);
         $image = $request->file('page');
         if (! $image instanceof UploadedFile || @getimagesize($image->getRealPath()) === false) {
             throw ValidationException::withMessages(['page' => 'The page could not be read as an image.']);
         }
 
         try {
-            $result = $this->markers->snap($image->getRealPath(), $geometry);
+            $linesOnly = (bool) ($validated['lines_only'] ?? false);
+            $corners = isset($validated['corners'])
+                ? array_map(fn (array $point) => [(float) $point[0], (float) $point[1]], array_values($validated['corners']))
+                : null;
+            $result = match (true) {
+                $linesOnly => $this->printedLines($image, $geometry),
+                $corners !== null => $this->markers->snapFromCorners($image->getRealPath(), $geometry, $corners,
+                    isset($validated['rows']) ? (int) $validated['rows'] : null,
+                    isset($validated['columns']) ? (int) $validated['columns'] : null,
+                    array_map(fn (array $point) => [(float) $point[0], (float) $point[1]],
+                        array_values($validated['edge_points'] ?? []))),
+                default => $this->markers->snap($image->getRealPath(), $geometry),
+            };
         } catch (LineMarkersException $e) {
-            return response()->json(['message' => $e->getMessage()], 422);
+            // A reason meant for people ("The four corners are too close together ..."), without the script's prefix.
+            $message = $corners !== null && preg_match('/ValueError: (.+)$/s', $e->getMessage(), $match)
+                ? $match[1]
+                : $e->getMessage();
+
+            return response()->json(['message' => $message], 422);
         }
 
         return response()->json([
@@ -283,8 +316,47 @@ class DocumentPageController extends Controller
             // Where the row lines came from: the page's printed rows, or
             // (with a reason) the template's; and which have no printed line.
             'rows' => $result['fit']['rows'] ?? null,
+            // The grid bent onto a curled or faded page: each row line's own turn
+            // (degrees beyond the table's) and its bends at the column edges.
+            'flexible' => (bool) ($result['fit']['flexible'] ?? false),
+            'tilts' => $result['fit']['ruled_tilts'] ?? null,
+            'bends' => $result['fit']['ruled_bends'] ?? null,
             'lines' => $result['lines'] ?? ['vertical' => [], 'horizontal' => []],
         ]);
+    }
+
+    /**
+     * The printed lines of a page, as it opens (nothing is fitted).
+     *
+     * They depend on the page alone, and every page switch, spread and "new
+     * page" asks for them again, each time starting Python afresh (about a
+     * second). The website answers one request at a time on Windows, so a Snap
+     * clicked meanwhile would wait. They are kept for a while under a
+     * fingerprint of the image (and of the script, so a changed detector is not
+     * answered from the old lines).
+     *
+     * @param  array<string, mixed>  $geometry
+     * @return array<string, mixed>
+     */
+    private function printedLines(UploadedFile $image, array $geometry): array
+    {
+        $script = (string) config('services.line_markers.script');
+        $key = 'snap-lines:'.sha1_file($image->getRealPath()).':'.(is_file($script) ? filemtime($script) : 0);
+
+        $lines = Cache::get($key);
+        if (! is_array($lines)) {
+            $lines = $this->markers->snap($image->getRealPath(), $geometry, true)['lines'] ?? null;
+            // Only an answer is remembered, never a missing one.
+            if (is_array($lines)) {
+                Cache::put($key, $lines, now()->addMinutes(30));
+            }
+        }
+
+        return [
+            'fit' => ['fitted' => false, 'reason' => 'Only the printed lines were asked for.'],
+            'geometry' => $geometry,
+            'lines' => $lines ?? ['vertical' => [], 'horizontal' => []],
+        ];
     }
 
     /**

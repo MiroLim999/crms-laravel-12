@@ -2,8 +2,6 @@
 
 namespace App\Console\Commands;
 
-use App\Enums\RoleSlug;
-use App\Models\Role;
 use App\Models\User;
 use App\Services\AuditLogger;
 use Illuminate\Console\Command;
@@ -23,10 +21,10 @@ class ResetPassword extends Command
 
     public function handle(AuditLogger $audit): int
     {
-        $user = User::where('role_id', Role::of(RoleSlug::SuperAdmin)->getKey())->orderBy('id')->first();
+        $user = User::query()->orderBy('id')->first();
 
         if ($user === null) {
-            $this->error('There is no account yet. Run: php artisan db:seed');
+            $this->error('There is no account yet. Open CRMS in the browser to set it up.');
 
             return self::FAILURE;
         }
@@ -39,16 +37,23 @@ class ResetPassword extends Command
             'password_changed_at' => null,
         ])->save();
 
+        // Whoever runs this is at the CRMS computer; the phone may be the thing
+        // that was lost. The authenticator is set up again after the new password.
+        $hadTwoFactor = $user->hasTwoFactor();
+        // Also clears password_recovered_at: the new authenticator is set up next.
+        $user->forgetTwoFactor();
+
         $audit->log(
             'user.password_reset',
             $user,
-            description: 'Password reset from the command line (crms:reset-password).',
+            description: 'Password reset from the command line (crms:reset-password)'.($hadTwoFactor ? '; the authenticator app must be set up again.' : '.'),
             actor: $user,
         );
 
-        $this->info("Email:              {$user->email}");
+        $this->info("Username:           {$user->username}");
         $this->info("Temporary password: {$temporary}");
-        $this->line('Sign in with these. You will then be asked to choose your own password.');
+        $this->line('Sign in with these. You will then be asked to choose your own password,');
+        $this->line('then to set up the authenticator app on your phone again.');
         $this->line('This password is shown only once.');
 
         return self::SUCCESS;

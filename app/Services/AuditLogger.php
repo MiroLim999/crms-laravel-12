@@ -12,9 +12,9 @@ use Illuminate\Support\Facades\Request;
 /**
  * Single entry point for writing audit entries.
  *
- * Every state change on a record, change request, account, or OCR model goes
+ * Every state change on a record, layout, account, or OCR model goes
  * through here. Do not write AuditLog rows directly - routing through this class
- * is what keeps actor, role, and request metadata consistent.
+ * is what keeps actor and request metadata consistent.
  */
 class AuditLogger
 {
@@ -42,7 +42,6 @@ class AuditLogger
         return AuditLog::create([
             'user_id' => $actor?->getKey(),
             'actor_name' => $actor?->name,
-            'actor_role' => $actor?->roleSlug()?->value,
             'action' => $action,
             'auditable_type' => $subject ? $subject::class : null,
             'auditable_id' => $subject?->getKey(),

@@ -10,7 +10,6 @@ use App\Models\DocumentPage;
 use App\Models\DocumentTemplate;
 use App\Models\User;
 use App\Services\Lines\LineMarkers;
-use Database\Seeders\DocumentTemplateSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\File;
@@ -33,7 +32,7 @@ class LedgerTemplateAndExportTest extends TestCase
     public function test_a_ledger_template_stores_columns_and_ruled_lines_instead_of_row_rectangles(): void
     {
         Storage::fake('local');
-        $this->actingAs(User::factory()->superAdmin()->create())->post(route('templates.store'), [
+        $this->actingAs(User::factory()->create())->post(route('templates.store'), [
             'name' => 'Register of births 1950s',
             'doc_type' => DocumentType::Birth->value,
             'page_ratio' => 11 / 8.5,
@@ -60,7 +59,7 @@ class LedgerTemplateAndExportTest extends TestCase
 
     public function test_tilted_fields_and_a_tilted_grid_are_saved_and_offered_to_the_scan(): void
     {
-        $this->actingAs(User::factory()->superAdmin()->create())->post(route('templates.store'), [
+        $this->actingAs(User::factory()->create())->post(route('templates.store'), [
             'name' => 'Tilted register',
             'doc_type' => DocumentType::Birth->value,
             'page_ratio' => 11 / 8.5,
@@ -87,7 +86,7 @@ class LedgerTemplateAndExportTest extends TestCase
         $this->assertSame(0.0, $boxes['Page number']['angle']);
         $this->assertSame(1.5, $boxes["Child's Name"]['angle']);
 
-        $this->actingAs(User::factory()->superAdmin()->create())->post(route('templates.store'), [
+        $this->actingAs(User::factory()->create())->post(route('templates.store'), [
             'name' => 'Over-turned',
             'doc_type' => DocumentType::Birth->value,
             'page_ratio' => 11 / 8.5,
@@ -96,9 +95,58 @@ class LedgerTemplateAndExportTest extends TestCase
         ])->assertSessionHasErrors('fields.0.angle');
     }
 
+    public function test_row_line_column_bends_are_kept_with_the_layout_and_the_scan_starts_from_them(): void
+    {
+        $this->makeStarterLayouts();
+        $admin = User::factory()->create();
+        $this->actingAs($admin)->post(route('templates.store'), [
+            'name' => 'Bent register',
+            'doc_type' => DocumentType::Birth->value,
+            'page_ratio' => 11 / 8.5,
+            'grouping_mode' => 'auto',
+            'fields_json' => json_encode([], JSON_THROW_ON_ERROR),
+            'columns_json' => json_encode(self::COLUMNS, JSON_THROW_ON_ERROR),
+            'ruled_ys_json' => json_encode([0.2, 0.4, 0.6, 0.8], JSON_THROW_ON_ERROR),
+            // Line 1 bent: column 2's left end up, its right end down. An older lone number is a
+            // left end, a shift past ±0.2 is held there, and a line moved nowhere is straight (null).
+            // Line 3 straight at its ends but curved by points added inside column 1: kept, sorted
+            // across the column, those outside it (t not between 0 and 1) dropped, at most 4.
+            'ruled_bends_json' => json_encode([
+                [[0, 0], [-0.01, 0.02]],
+                [0.5, 0],
+                [[0, 0, [[0.7, 0.01], [0.3, -0.005], [1.2, 0.01]]], [0, 0]],
+                // Line 4 straight up and down, but the square where the columns meet slid sideways
+                // (a fourth entry [left, right]); a slide past ±0.5 is held there.
+                [[0, 0, [], [0, 9]], [0, 0, [], [-0.03, 0]]],
+            ], JSON_THROW_ON_ERROR),
+            'publish' => 1,
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $template = DocumentTemplate::where('name', 'Bent register')->firstOrFail();
+        $this->assertEquals([
+            [[0, 0], [-0.01, 0.02]],
+            [[0.2, 0], [0, 0]],
+            [[0, 0, [[0.3, -0.005], [0.7, 0.01]]], [0, 0]],
+            [[0, 0, [], [0, 0.5]], [0, 0, [], [-0.03, 0]]],
+        ], $template->ruled_bends);
+
+        $this->actingAs($admin)->get(route('templates.edit', $template))
+            ->assertOk()
+            ->assertSee('initialRuledBends', false);
+
+        // The Align step starts its row lines from them.
+        // As the birth layout in use, the Align step starts its row lines from its bends.
+        DocumentTemplate::whereKeyNot($template->getKey())->update(['is_active' => false]);
+        $template->forceFill(['is_active' => true])->save();
+        $this->assertTrue(DocumentTemplate::activeFor(DocumentType::Birth)->is($template));
+        $this->actingAs($admin)->get(route('documents.workspace', ['type' => 'birth']))
+            ->assertOk()
+            ->assertViewHas('ruledBends', $template->ruled_bends);
+    }
+
     public function test_each_row_line_keeps_its_own_tilt_and_the_builder_and_scan_are_given_it(): void
     {
-        $admin = User::factory()->superAdmin()->create();
+        $admin = User::factory()->create();
         $this->actingAs($admin)->post(route('templates.store'), [
             'name' => 'Wavy register',
             'doc_type' => DocumentType::Birth->value,
@@ -136,7 +184,7 @@ class LedgerTemplateAndExportTest extends TestCase
 
     public function test_columns_need_ruled_lines_running_top_to_bottom(): void
     {
-        $admin = User::factory()->superAdmin()->create();
+        $admin = User::factory()->create();
         $payload = [
             'name' => 'Broken ledger',
             'doc_type' => DocumentType::Birth->value,
@@ -154,7 +202,7 @@ class LedgerTemplateAndExportTest extends TestCase
 
     public function test_a_column_cannot_share_a_name_with_a_field(): void
     {
-        $this->actingAs(User::factory()->superAdmin()->create())->post(route('templates.store'), [
+        $this->actingAs(User::factory()->create())->post(route('templates.store'), [
             'name' => 'Clashing names',
             'doc_type' => DocumentType::Birth->value,
             'page_ratio' => 8.5 / 11,
@@ -168,14 +216,14 @@ class LedgerTemplateAndExportTest extends TestCase
 
     public function test_an_existing_rectangle_template_keeps_working_and_reopens_without_a_grid(): void
     {
-        $this->seed(DocumentTemplateSeeder::class);
+        $this->makeStarterLayouts();
         $template = DocumentTemplate::activeFor(DocumentType::Birth);
 
         $this->assertFalse($template->isLedger());
         $this->assertSame([], $template->columnBoxes());
         $this->assertCount($template->fields->count(), $template->markerBoxes());
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->get(route('templates.edit', $template))
             ->assertOk()
             // The grid controls are offered (the Rows control of the layout card).
@@ -198,7 +246,7 @@ class LedgerTemplateAndExportTest extends TestCase
             }
         });
 
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->post(route('templates.detect-grid'), ['image' => UploadedFile::fake()->image('sample.png', 400, 300)])
             ->assertOk()
             ->assertJson(['ruled_ys' => [0.2, 0.3, 0.4], 'estimated_ys' => 1]);
@@ -206,11 +254,89 @@ class LedgerTemplateAndExportTest extends TestCase
         $this->assertSame([], Storage::disk('local')->allFiles('template-grid'));
     }
 
+    public function test_a_grid_from_four_corners_is_bent_onto_the_sample_and_the_image_discarded(): void
+    {
+        Storage::fake('local');
+        $markers = new class extends LineMarkers
+        {
+            /** @var array<string, mixed> */
+            public array $asked = [];
+
+            public function corners(string $imagePath, array $corners, int $rows, int $columns, ?array $layout = null): array
+            {
+                $this->asked = compact('corners', 'rows', 'columns', 'layout');
+
+                return [
+                    'columns' => [['box' => [0.1, 0.2, 0.3, 0.6], 'angle' => 1.2], ['box' => [0.4, 0.2, 0.4, 0.6]]],
+                    'ruled_ys' => [0.2, 0.5, 0.8],
+                    'tilts' => [0.0, 0.3, 0.0],
+                    'bends' => [null, [[0.0, 0.01], [0.01, 0.0]], null],
+                    'estimated' => [1],
+                ];
+            }
+        };
+        $this->app->instance(LineMarkers::class, $markers);
+        $corners = [[0.1, 0.2], [0.8, 0.21], [0.8, 0.8], [0.1, 0.79]];
+
+        $this->actingAs(User::factory()->create())
+            ->post(route('templates.grid-from-corners'), [
+                'image' => UploadedFile::fake()->image('sample.png', 400, 300),
+                'corners' => $corners,
+                'rows' => 2,
+                'columns' => 2,
+            ])
+            ->assertOk()
+            ->assertJson([
+                'ruled_ys' => [0.2, 0.5, 0.8],
+                'tilts' => [0, 0.3, 0],
+                'bends' => [null, [[0, 0.01], [0.01, 0]], null],
+                'estimated' => [1],
+            ])
+            ->assertJsonPath('columns.0.angle', 1.2);
+
+        $this->assertSame(['corners' => $corners, 'rows' => 2, 'columns' => 2, 'layout' => null], $markers->asked);
+        $this->assertSame([], Storage::disk('local')->allFiles('template-grid'));
+
+        // The layout's own columns go along when there are as many as asked for (kept, not found afresh).
+        $this->actingAs(User::factory()->create())
+            ->post(route('templates.grid-from-corners'), [
+                'image' => UploadedFile::fake()->image('sample.png', 400, 300),
+                'corners' => $corners,
+                'rows' => 2,
+                'columns' => 2,
+                'layout' => [[0, 0.4], [0.55, 1]],
+            ])
+            ->assertOk();
+        $this->assertSame([[0.0, 0.4], [0.55, 1.0]], $markers->asked['layout']);
+
+        // Three corners, or a corner off the page, are refused.
+        $this->actingAs(User::factory()->create())
+            ->withHeader('Accept', 'application/json')
+            ->post(route('templates.grid-from-corners'), [
+                'image' => UploadedFile::fake()->image('sample.png', 400, 300),
+                'corners' => array_slice($corners, 0, 3),
+                'rows' => 2,
+                'columns' => 2,
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('corners');
+        $this->actingAs(User::factory()->create())
+            ->withHeader('Accept', 'application/json')
+            ->post(route('templates.grid-from-corners'), [
+                'image' => UploadedFile::fake()->image('sample.png', 400, 300),
+                'corners' => [[0.1, 0.2], [1.3, 0.2], [0.8, 0.8], [0.1, 0.8]],
+                'rows' => 0,
+                'columns' => 2,
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['corners.1.0', 'rows']);
+    }
+
     public function test_training_export_writes_the_exact_crops_with_their_corrected_text(): void
     {
         Storage::fake('local');
-        $this->seed(DocumentTemplateSeeder::class);
-        $user = User::factory()->superAdmin()->create();
+        $this->makeStarterLayouts();
+        $user = User::factory()->create();
         $record = CivilRecord::create([
             'doc_type' => DocumentType::Birth->value,
             'status' => RecordStatus::Submitted,
@@ -253,8 +379,8 @@ class LedgerTemplateAndExportTest extends TestCase
     public function test_training_export_can_write_a_local_test_set_for_the_evaluation_script(): void
     {
         Storage::fake('local');
-        $this->seed(DocumentTemplateSeeder::class);
-        $user = User::factory()->superAdmin()->create();
+        $this->makeStarterLayouts();
+        $user = User::factory()->create();
         $record = CivilRecord::create([
             'doc_type' => DocumentType::Birth->value,
             'status' => RecordStatus::Submitted,
@@ -298,7 +424,7 @@ class LedgerTemplateAndExportTest extends TestCase
     public function test_unsubmitted_pages_are_pruned_with_their_files(): void
     {
         Storage::fake('local');
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         $make = function (string $age) use ($user) {
             $page = DocumentPage::create([
                 'created_by' => $user->getKey(), 'status' => 'ready', 'image_path' => 'x',
@@ -329,7 +455,7 @@ class LedgerTemplateAndExportTest extends TestCase
     {
         Storage::fake('local');
         $disk = Storage::disk('local');
-        $user = User::factory()->superAdmin()->create();
+        $user = User::factory()->create();
         $make = function (string $age) use ($user, $disk) {
             $page = DocumentPage::create([
                 'created_by' => $user->getKey(), 'status' => 'queued', 'image_path' => 'x',

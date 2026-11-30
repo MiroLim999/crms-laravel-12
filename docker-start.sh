@@ -13,6 +13,67 @@
 
 cd "$(dirname "$0")" || exit 1
 
+# The database passwords and the backup passphrase: Docker secrets, made once
+# here (64 random letters and digits each) and kept in docker-data/secrets.
+# Never shown, never in .env. Keep a copy of that folder somewhere safe.
+make_secrets() {
+    mkdir -p docker-data/secrets
+    chmod 700 docker-data/secrets
+    for name in db_root_password db_owner_password db_app_password backup_passphrase ocr_upload_secret; do
+        file="docker-data/secrets/$name"
+        # "docker compose up" before this script makes an empty folder where a
+        # missing secret file should be; the containers then cannot start.
+        if [ -d "$file" ]; then
+            rmdir "$file" || { echo "$file is a folder, not a file: remove it and run this again." >&2; exit 1; }
+        fi
+        if [ ! -s "$file" ]; then
+            head -c 32 /dev/urandom | od -An -tx1 | tr -d ' 
+' > "$file"
+            echo "Made a new secret: $file"
+        fi
+        # Readable inside the containers (MySQL runs as its own user); the
+        # folder itself is closed to other users of this computer.
+        chmod 644 "$file"
+    done
+}
+make_secrets
+
+# Laravel's APP_KEY, written into .env here the first time. The containers can
+# only read .env (docker-compose.yml), so php artisan key:generate cannot do it.
+make_app_key() {
+    if [ ! -f .env ]; then
+        echo "There is no .env. Copy it first: cp .env.example .env"
+        exit 1
+    fi
+    if grep -Eq '^APP_KEY=[[:space:]]*$' .env || ! grep -q '^APP_KEY=' .env; then
+        key="base64:$(head -c 32 /dev/urandom | base64 | tr -d '\n')"
+        awk -v key="$key" '
+            /^APP_KEY=/ { print "APP_KEY=" key; done = 1; next }
+            { print }
+            END { if (!done) print "APP_KEY=" key }
+        ' .env > .env.tmp && cat .env.tmp > .env && rm -f .env.tmp
+        echo "Made a new APP_KEY in .env"
+    fi
+}
+make_app_key
+
+# The folders the containers write into, made here by this computer's user.
+# The containers run as an ordinary user (crms, number 1000), not root; a folder
+# Docker had to make itself would belong to root, and they could not write it.
+make_data_folders() {
+    mkdir -p docker-data/storage/app docker-data/storage/logs docker-data/backups ml/models
+    # On Linux, folders an older CRMS (whose containers ran as root) wrote into
+    # may still belong to root. Say how to hand them over, once.
+    if [ "$(uname -s)" = Linux ]; then
+        owned_by_root=$(find docker-data/storage ml/models -maxdepth 3 -uid 0 2>/dev/null | head -n 1)
+        if [ -n "$owned_by_root" ]; then
+            echo "Some CRMS files belong to root (from an older CRMS). Hand them to the containers' user with:"
+            echo "  sudo chown -R 1000:1000 docker-data/storage ml/models"
+        fi
+    fi
+}
+make_data_folders
+
 start_crms() {
     if [ "$1" = gpu ]; then
         docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build --force-recreate
@@ -45,6 +106,13 @@ if ! start_crms "$mode"; then
         echo "Docker could not start CRMS. See the messages above."
         exit 1
     fi
+fi
+
+# Accounts, grants and encryption; also upgrades a database made before them.
+echo "Securing the database..."
+if ! docker compose exec -T mysql crms-secure-database; then
+    echo "Could not secure the database. See the messages above; CRMS is not safe to use yet."
+    exit 1
 fi
 
 echo "Waiting for the handwriting reader..."

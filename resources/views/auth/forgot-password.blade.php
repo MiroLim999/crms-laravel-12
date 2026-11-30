@@ -2,24 +2,24 @@
 
 @section('title', 'Forgot Password')
 
-@if ($verifiedEmail)
+@if ($verifiedUsername)
     @section('heading', 'Choose a new password')
     @section('subheading', 'Your recovery code is accepted. The code is used up when you save the new password.')
 @else
     @section('heading', 'Forgot your password?')
-    @section('subheading', 'Enter your email and one of your 6-digit recovery codes.')
+    @section('subheading', 'Enter your username and one of your recovery codes.')
 @endif
 
 @section('content')
-    @if ($verifiedEmail)
+    @if ($verifiedUsername)
         {{-- Step 2: the code was accepted; now the new password. --}}
         <form method="POST" action="{{ route('password.recover.reset') }}" class="mb-6" novalidate>
             @csrf
-            <input type="text" name="email" value="{{ $verifiedEmail }}" autocomplete="username" hidden>
+            <input type="text" name="username" value="{{ $verifiedUsername }}" autocomplete="username" hidden>
 
             <div class="alert alert-success d-flex align-items-center gap-2 small mb-6" role="status">
                 <i class="icon-base bx bx-check-circle" aria-hidden="true"></i>
-                <span>Code accepted for <strong>{{ $verifiedEmail }}</strong></span>
+                <span>Code accepted for <strong>{{ $verifiedUsername }}</strong></span>
             </div>
 
             <div class="mb-6 form-password-toggle">
@@ -59,24 +59,24 @@
             </p>
         </form>
     @else
-        {{-- Step 1: email and code. novalidate: the page's own messages show under each field. --}}
+        {{-- Step 1: username and code. novalidate: the page's own messages show under each field. --}}
         <form method="POST" action="{{ route('password.recover.store') }}" class="mb-6" novalidate>
             @csrf
 
             <div class="mb-6">
-                <label for="email" class="form-label">Email</label>
-                <input type="email" id="email" name="email" value="{{ old('email') }}"
-                    class="form-control @error('email') is-invalid @enderror" placeholder="you@example.com" required autofocus
-                    autocomplete="username">
-                @error('email')
+                <label for="username" class="form-label">Username</label>
+                <input type="text" id="username" name="username" value="{{ old('username') }}"
+                    class="form-control @error('username') is-invalid @enderror" placeholder="Your username" required autofocus
+                    autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="255">
+                @error('username')
                     <div class="invalid-feedback">{{ $message }}</div>
                 @enderror
             </div>
 
             <div class="mb-8">
                 <label for="code" class="form-label">Recovery code</label>
-                <input type="text" id="code" name="code" inputmode="numeric" maxlength="12"
-                    class="form-control @error('code') is-invalid @enderror" placeholder="123456" required
+                <input type="text" id="code" name="code" maxlength="32" autocapitalize="characters"
+                    class="form-control @error('code') is-invalid @enderror" placeholder="ABCDE-12345" required
                     autocomplete="one-time-code" spellcheck="false">
                 @error('code')
                     <div class="invalid-feedback">{{ $message }}</div>

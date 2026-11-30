@@ -21,6 +21,7 @@
         $workingRuledYs = old('ruled_ys_json') ? json_decode(old('ruled_ys_json'), true) : $ruledYs;
         $workingRuledTilts = old('ruled_tilts_json') ? json_decode(old('ruled_tilts_json'), true) : ($ruledTilts ?? []);
         $workingRuledSpans = old('ruled_spans_json') ? json_decode(old('ruled_spans_json'), true) : ($ruledSpans ?? []);
+        $workingRuledBends = old('ruled_bends_json') ? json_decode(old('ruled_bends_json'), true) : ($ruledBends ?? []);
         $builderConfig = [
             'initialFields' => $workingFields,
             'baselineFields' => $fields,
@@ -32,11 +33,18 @@
             'baselineRuledTilts' => $ruledTilts ?? [],
             'initialRuledSpans' => is_array($workingRuledSpans) ? $workingRuledSpans : [],
             'baselineRuledSpans' => $ruledSpans ?? [],
+            'initialRuledBends' => is_array($workingRuledBends) ? $workingRuledBends : [],
+            'baselineRuledBends' => $ruledBends ?? [],
             // The layout of page 2 of a two-page spread, drawn beside page 1 (null: one page).
             'pageTwo' => $pageTwo ?? null,
+            // Other layouts of this book: a page takes one's columns in one step (Preset).
+            'columnPresets' => $columnPresets ?? [],
+            // The book's register fields (null: none): "Needed columns" lists those no column fills yet.
+            'registry' => App\Support\RegistryFields::forWorkspace((string) $docType->key),
             // Already published: a save that changes nothing is not a new publish.
             'published' => $published,
             'detectGridUrl' => route('templates.detect-grid'),
+            'gridFromCornersUrl' => route('templates.grid-from-corners'),
             'csrf' => csrf_token(),
             'initialGroupingMode' => $currentGroupingMode,
             'baselineGroupingMode' => $template?->grouping_mode ?? 'auto',
@@ -145,6 +153,13 @@
                                     <i class="icon-base bx bx-grid-alt icon-sm" aria-hidden="true"></i>
                                     <span id="detectGridLabel">Detect from sample</span>
                                 </button>
+                                {{-- For a worn or curled sample Detect cannot read: rows and columns typed, the
+                                     table's four corners clicked, and the grid bends onto the page's rules. --}}
+                                <button type="button" class="btn btn-sm btn-outline-primary template-corners-button" id="cornersGridBtn"
+                                        title="Type the rows and columns, click the table's 4 corners, and the grid bends onto the page">
+                                    <i class="icon-base bx bx-border-outer icon-sm" aria-hidden="true"></i>
+                                    <span>4 corners</span>
+                                </button>
                                 <button type="button" class="btn btn-sm btn-outline-secondary marker-reset-button" id="resetFieldsBtn"
                                         title="Restore the saved layout and document view" disabled>
                                     <i class="icon-base bx bx-refresh icon-sm me-1" aria-hidden="true"></i>
@@ -200,7 +215,7 @@
                                         <div><span>Drag selection</span><small>Move selected fields</small></div>
                                         <div><span>Drag resize handle</span><small>Resize selected fields</small></div>
                                         <div><span>Arrow keys</span><small>Move selected 1 px (<kbd>Shift</kbd>: 10 px)</small></div>
-                                        <div><span><kbd>Alt</kbd> / <kbd>⌥</kbd> + drag</span><small>Place without snapping to printed lines</small></div>
+                                        <div><span><kbd>Alt</kbd> / <kbd>⌥</kbd> + drag</span><small>Snap an edge onto a printed line (fields move freely without)</small></div>
                                         <div><span>Drag the rotate knob below a field</span><small>Tilt that field (<kbd>Shift</kbd>: 5° steps)</small></div>
                                         <div><span><kbd>[</kbd> or <kbd>]</kbd></span><small>Tilt selected 0.5° (<kbd>Shift</kbd>: 5°)</small></div>
                                         <div><span>Double-click the knob</span><small>Straighten</small></div>
@@ -210,9 +225,14 @@
                                         <div class="marker-shortcuts-menu__title">Row lines</div>
                                         <div><span>Drag the dot at a line's end</span><small>Move that line (<kbd>Shift</kbd>: all lines)</small></div>
                                         <div><span>Click a dot, then <kbd>↑</kbd> or <kbd>↓</kbd></span><small>Nudge it (<kbd>Shift</kbd>: 10 px)</small></div>
-                                        <div><span><kbd>Del</kbd> / <kbd>⌫</kbd> or double-click a dot</span><small>Remove that line</small></div>
+                                        <div><span><kbd>Del</kbd> / <kbd>⌫</kbd></span><small>Remove that line</small></div>
                                         <div><span><kbd>Esc</kbd></span><small>Let go of the line</small></div>
-                                        <div><span><kbd>Alt</kbd> / <kbd>⌥</kbd> + drag a dot</span><small>Place the line freely (no snap)</small></div>
+                                        <div><span><kbd>Alt</kbd> / <kbd>⌥</kbd> + drag a dot</span><small>Snap the line onto a printed line (it moves freely without)</small></div>
+                                        <div><span>Point at a line</span><small>Show its squares (one on each column edge)</small></div>
+                                        <div><span>Drag a square</span><small>Move the line there (<kbd>Shift</kbd>: on every line)</small></div>
+                                        <div><span>Click a square, then <kbd>↑</kbd> or <kbd>↓</kbd></span><small>Nudge it (<kbd>Shift</kbd>: 10 px); <kbd>Del</kbd> puts it back</small></div>
+                                        <div><span>Double-click a line in a column</span><small>Add a point to curve it round a capital or tail</small></div>
+                                        <div><span>Double-click a round point</span><small>Take it away</small></div>
                                         <div class="marker-shortcuts-menu__title">Table grid</div>
                                         <div><span>Type a row count, <kbd>Enter</kbd></span><small>Space that many rows evenly</small></div>
                                         <div><span>Tilt <kbd>↺</kbd> <kbd>↻</kbd></span><small>Turn the selected fields, or the table when none is selected, 0.1° (<kbd>Shift</kbd>: 1°); or type the degrees</small></div>
@@ -229,6 +249,17 @@
                                 <span>{{ $message }}</span>
                             </div>
                         @enderror
+
+                        {{-- "4 corners": how many rows and columns, then the corners clicked one by one on the page. --}}
+                        <div class="template-corners-bar d-none" id="cornersBar" role="group" aria-label="Grid from four corners">
+                            <i class="icon-base bx bx-border-outer" aria-hidden="true"></i>
+                            <label for="cornersRows">Rows</label>
+                            <input type="number" class="form-control form-control-sm" id="cornersRows" min="1" max="200" step="1" inputmode="numeric">
+                            <label for="cornersColumns">Columns</label>
+                            <input type="number" class="form-control form-control-sm" id="cornersColumns" min="1" max="60" step="1" inputmode="numeric">
+                            <span class="template-corners-bar__step" id="cornersStep" aria-live="polite"></span>
+                            <button type="button" class="btn btn-sm btn-outline-secondary ms-auto" id="cornersCancelBtn">Cancel</button>
+                        </div>
 
                         <div class="doc-viewport" id="docViewport">
                             {{-- Fields placed with no sample open: the small reminder. --}}
@@ -321,7 +352,7 @@
                                         <strong>Tips</strong>
                                         <ul>
                                             <li>Detect, above the page, finds the columns and row lines of the page being edited from its printed rules.</li>
-                                            <li>Drag a row line by its grip (<kbd>Shift</kbd>: every line). Hold <kbd>Alt</kbd> to place it freely.</li>
+                                            <li>Drag a row line by its grip (<kbd>Shift</kbd>: every line). It stays where you let go; hold <kbd>Alt</kbd> to snap it onto a printed line.</li>
                                             <li>Tilt turns the table for a page scanned a little turned.</li>
                                         </ul>
                                     </div>
@@ -379,6 +410,34 @@
                                                     title="Turn the table clockwise by 0.1° (Shift: 1°)"
                                                     aria-label="Turn the table clockwise">
                                                 <i class="icon-base bx bx-rotate-right icon-sm" aria-hidden="true"></i>
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    {{-- Every row line at once, as in Align: dragged or nudged together. --}}
+                                    <div class="document-grid-card__line">
+                                        <span class="document-grid-card__label" id="ledgerGridLinesLabel">Gridlines</span>
+                                        <button type="button" class="btn btn-sm btn-outline-secondary flex-grow-1" id="selectAllRulesBtn" disabled
+                                                aria-labelledby="ledgerGridLinesLabel selectAllRulesBtn" aria-pressed="false"
+                                                title="Select every row line, to move them all together (Ctrl+A on a line)">
+                                            <i class="icon-base bx bx-select-multiple icon-sm me-1" aria-hidden="true"></i>All lines
+                                        </button>
+                                    </div>
+
+                                    {{-- Another layout of this book's columns, on the page being edited, in one step. --}}
+                                    <div class="document-grid-card__line @if (empty($columnPresets)) d-none @endif" id="columnPresetLine">
+                                        <span class="document-grid-card__label" id="columnPresetLabel">Preset</span>
+                                        <div class="input-group input-group-sm flex-grow-1 flex-nowrap" role="group" aria-labelledby="columnPresetLabel">
+                                            <select class="form-select" id="columnPresetSelect" aria-label="Layout whose columns to use"
+                                                    title="Take the column names and settings of another layout of this book">
+                                                <option value="">Columns from…</option>
+                                                @foreach ($columnPresets ?? [] as $preset)
+                                                    <option value="{{ $preset['id'] }}">{{ $preset['label'] }}</option>
+                                                @endforeach
+                                            </select>
+                                            <button type="button" class="btn btn-outline-primary" id="applyColumnPresetBtn" disabled
+                                                    title="Use that layout's columns on the page being edited">
+                                                Apply
                                             </button>
                                         </div>
                                     </div>
@@ -452,6 +511,18 @@
                                         <i class="icon-base bx bx-trash icon-sm me-1" aria-hidden="true"></i>
                                         <span>Delete</span>
                                     </button>
+                                </div>
+
+                                {{-- The book's register fields no column fills yet (hidden once every one is assigned). --}}
+                                <div class="template-needed-columns d-none" id="neededColumns" aria-labelledby="neededColumnsTitle">
+                                    <div class="template-needed-columns__head">
+                                        <span class="template-needed-columns__title" id="neededColumnsTitle">Not assigned yet</span>
+                                        <span class="template-needed-columns__count" id="neededColumnsCount"></span>
+                                    </div>
+                                    <ul class="template-needed-columns__list list-unstyled mb-0" id="neededColumnsList"></ul>
+                                    <p class="template-needed-columns__hint mb-0">
+                                        Pick each column's field in its list below, or select a column on the page and click a name here.
+                                    </p>
                                 </div>
 
                                 <div class="template-person-record" id="personRecord">

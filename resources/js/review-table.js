@@ -159,8 +159,11 @@ export function fieldKeyOf(name) {
 export const NOT_A_FIELD = '-';
 
 // Words a column name and a field may differ by without meaning something else.
-const FIELD_WORD = { husb: 'husband', number: 'no', num: 'no', nr: 'no', registration: 'reg', registry: 'reg', register: 'reg' };
-const FIELD_FILLER = new Set(['of', 'the', 'a', 's']);
+const FIELD_WORD = {
+    husb: 'husband', number: 'no', num: 'no', nr: 'no', registration: 'reg', registry: 'reg', register: 'reg',
+    minutes: 'mins', minute: 'mins', min: 'mins',
+};
+const FIELD_FILLER = new Set(['of', 'the', 'a', 's', 'and']);
 
 /** A name's words, the same whichever order or spelling: "Mother's Name" -> "mother name". */
 function fieldWords(name) {
@@ -224,7 +227,7 @@ const PAIR_WORDS = new Set(['husband', 'wife', 'groom', 'bride', 'contracting', 
  * without saying whose ("Name", "Age", "Father", "Husband / Wife Nationality"),
  * or null.
  */
-function matchPair(name, pairs) {
+export function matchPair(name, pairs) {
     // "Names of the Contracting Parties" is "name": whose words go, and a plural is one.
     const shared = (text) => fieldWords(text).split(' ')
         .filter((word) => !PAIR_WORDS.has(word))
@@ -236,6 +239,32 @@ function matchPair(name, pairs) {
         const base = shared(first);
         return base !== '' && (base === words || sameWords(words, base));
     })?.[0] ?? null;
+}
+
+/**
+ * The register fields a layout's column names fill, as Review & Export will
+ * match them (same words, a slip of the pen, the two lines of a pair): a Set of
+ * field keys. A manual field is never filled from the scan.
+ */
+export function fieldsFilledBy(names, fields, pairs = []) {
+    const fillable = fields.filter((field) => !field.manual);
+    const filled = new Set();
+    names.forEach((name) => {
+        const field = matchField(name, fillable.filter((candidate) => !filled.has(candidate.key)))
+            ?? matchPair(name, pairs);
+        if (field) filled.add(field);
+    });
+    // A column for the first line of a pair gives the second line too (the wife under the husband).
+    pairs.forEach(([first, second]) => {
+        if (filled.has(first)) filled.add(second);
+    });
+    return filled;
+}
+
+/** A field key as people read it: "husb_nationality" -> "husband nationality". */
+export function fieldLabelOf(key) {
+    const words = { husb: 'husband', reg: 'registration', no: 'number', mins: 'minutes' };
+    return String(key ?? '').split('_').map((word) => words[word] ?? word).join(' ');
 }
 
 /**
@@ -394,6 +423,9 @@ export function csvSafe(value) {
 
 /** One CSV cell, quoted when it has to be. */
 function csvCell(value) {
+    // A date (1957-02-11) is written as ="1957-02-11", so Excel keeps it as text
+    // and does not show it as 2/11/1957. Only an exact date gets it: nothing typed becomes a formula.
+    if (/^\d{4}-\d{2}-\d{2}$/.test(String(value ?? ''))) return `"=""${value}"""`;
     const text = csvSafe(value);
     return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
@@ -471,27 +503,33 @@ export function exportFileName(...parts) {
     return name || 'Records';
 }
 
+/** late_registration downloads as 1 or 0, as the database keeps it (not TRUE / FALSE). */
+const downloadedFlag = (column, value) => {
+    if (column?.field !== 'late_registration') return value;
+    const flag = String(value ?? '').trim().toLowerCase();
+    return flag === 'true' ? '1' : flag === 'false' ? '0' : value;
+};
+
 /** A downloaded value: all capitals, as the registers are kept. */
 const exportCase = (value) => String(value ?? '').toLocaleUpperCase('en-US');
 
 /**
- * Wire the "Add column" dropdown (records.partials.review-add-column) found in
- * `root` to `table`: the form adds a column, the list under it removes one.
+ * Wire the "Removed columns" dropdown (records.partials.review-add-column) found
+ * in `root` to `table`: read columns removed from their header's × are listed,
+ * each with Show again. The button shows only while one is removed. (Adding an
+ * empty column to type into was taken out.)
  */
 export function attachAddColumn(table, root = document) {
     const wrap = root.querySelector('[data-review-add-column]');
-    const form = wrap?.querySelector('[data-add-column-form]');
-    const input = form?.querySelector('input');
-    const list = wrap?.querySelector('[data-added-columns]');
-    if (!wrap || !form || !input || !list) return;
-    const hiddenWrap = wrap.querySelector('[data-hidden-columns-wrap]');
-    const hiddenList = wrap.querySelector('[data-hidden-columns]');
+    const hiddenList = wrap?.querySelector('[data-hidden-columns]');
+    if (!wrap || !hiddenList) return;
+    const toggle = wrap.querySelector('[data-bs-toggle="dropdown"]');
 
-    // Read columns removed from their headers: each can be shown again.
-    const paintHidden = () => {
-        if (!hiddenWrap || !hiddenList) return;
+    const paint = () => {
         const hidden = table.hiddenColumnList();
-        hiddenWrap.classList.toggle('d-none', hidden.length === 0);
+        // Nothing removed: nothing to show again, so no button.
+        if (hidden.length === 0 && wrap.querySelector('.dropdown-menu.show')) toggle?.click();
+        wrap.classList.toggle('d-none', hidden.length === 0);
         hiddenList.replaceChildren(...hidden.map((column) => {
             const item = document.createElement('li');
             item.className = 'd-flex align-items-center justify-content-between gap-2';
@@ -505,48 +543,15 @@ export function attachAddColumn(table, root = document) {
             show.setAttribute('aria-label', `Show column ${column.header} again`);
             show.addEventListener('click', () => {
                 table.showColumn(column.key);
-                paintHidden();
+                paint();
             });
             item.append(label, show);
             return item;
         }));
     };
 
-    const paint = () => {
-        list.replaceChildren(...table.customColumns().map((column) => {
-            const item = document.createElement('li');
-            item.className = 'd-flex align-items-center justify-content-between gap-2';
-            const label = document.createElement('span');
-            label.className = 'text-truncate';
-            label.textContent = column.header;
-            const remove = document.createElement('button');
-            remove.type = 'button';
-            remove.className = 'btn btn-sm btn-link text-danger p-0';
-            remove.textContent = 'Remove';
-            remove.setAttribute('aria-label', `Remove column ${column.header}`);
-            // The same question as the × on the column's header (the list repaints on Delete).
-            remove.addEventListener('click', () => table.confirmRemoveColumn(column.key, remove));
-            item.append(label, remove);
-            return item;
-        }));
-        paintHidden();
-    };
-
-    form.addEventListener('submit', (event) => {
-        event.preventDefault();
-        table.commit();
-        if (!table.addColumn(input.value)) {
-            input.focus();
-            return;
-        }
-        input.value = '';
-        paint();
-        // Close the menu so the new column's first cell can be typed in.
-        wrap.querySelector('[data-bs-toggle="dropdown"]')?.click();
-    });
-    // A new document empties the table's added columns: show what is there when opened.
     wrap.addEventListener('show.bs.dropdown', paint);
-    // A column deleted from its header's × leaves the list as well.
+    // A column removed from its header's ×, or shown again (Ctrl+Z), repaints the list.
     const before = table.onColumnsChange;
     table.onColumnsChange = () => {
         before();
@@ -875,6 +880,14 @@ const MAX_AUTO_WIDTH = 420;
  *   isUnverified(cell)  its value is shown but will not be saved (Verify: no
  *                   field of the cell ticked Verified). Shown greyed, and left
  *                   out of the downloads (optional)
+ *   isLow(cell)     what was read needs a closer look (low confidence): marked (optional)
+ *   onToggle(cells) Space on the picked cells: check them, or uncheck them (optional)
+ *   showChecked     a read value that is checked shows light green (optional)
+ *   onActive(cell)  the picked cell changed (null: none), e.g. to show its crop (optional)
+ *   isRowLeftOut(row)  nothing on the row is checked or typed: shown, but not
+ *                   saved, downloaded or checked for missing values (optional)
+ *   isCropDeleted(cell)  the reviewer deleted the crop that was read for this cell: it
+ *                   shows red while empty, until typed in or drawn again (optional)
  *
  * The picked cell (blue) and its row (orange) are marked is-active. Several
  * cells of one column can be picked together, by dragging down or up it, by
@@ -889,8 +902,19 @@ export class ReviewTable {
         container, valueOf, onChange, onLocate = () => {}, onIssues = () => {},
         snapshotOf = () => null, restore = () => {}, onRange = () => {}, onCleared = () => {},
         isUnverified = () => false, onColumnsChange = () => {}, removableFields = false,
+        isReadOnly = () => null, isLow = () => false, onToggle = null, onActive = () => {},
+        isRowLeftOut = () => false, showChecked = false, isCropDeleted = () => false,
     }) {
-        // An added column was deleted from its header (the Add column menu lists them).
+        this.showChecked = showChecked;
+        this.isCropDeleted = isCropDeleted;
+        this.isRowLeftOut = isRowLeftOut;
+        this.isLow = isLow;
+        this.onToggle = onToggle;
+        this.onActive = onActive;
+        // A cell that cannot be changed here (step 4's book_no and page_no come from step 1):
+        // answers why, as its tooltip, or null when it can be typed into.
+        this.isReadOnly = isReadOnly;
+        // A column was removed from its header, or shown again (the Removed columns menu lists them).
         this.onColumnsChange = onColumnsChange;
         // A register field that is not required may be removed too (its values then
         // stay blank in the register). Step 4 only: a saved record keeps its fields.
@@ -1051,6 +1075,8 @@ export class ReviewTable {
         this.hiddenColumns.clear();
         this.range = null;
         this.onCleared([]);
+        // Nothing removed any more: the Removed columns button goes.
+        this.onColumnsChange();
     }
 
     /** The model with the added columns after the others, each cell empty of fields. */
@@ -1075,7 +1101,7 @@ export class ReviewTable {
         return this.removableFields && !column.type?.required;
     }
 
-    /** The removed read columns, to show again (the Add column menu lists them): [{ key, header }]. */
+    /** The removed read columns, to show again (the Removed columns menu lists them): [{ key, header }]. */
     hiddenColumnList() {
         const all = this.sourceModel?.columns ?? [];
         return [...this.hiddenColumns]
@@ -1512,6 +1538,7 @@ export class ReviewTable {
             this._mark(keep.row, keep.column);
         } else {
             this.active = null;
+            this.onActive(null);
         }
     }
 
@@ -1533,9 +1560,34 @@ export class ReviewTable {
             if (problem?.kind === 'empty') empty += 1;
         }));
         this.issueCounts = { invalid, empty };
+        this._paintRowChecks();
         this.onIssues(this.issueCounts);
         this._reportCleared();
         this._autoSizeColumns();
+    }
+
+    /**
+     * A row with every value it read checked (and at least one) is marked as done: its
+     * row number gets a green bar (the number itself is left as it is), so a checked row
+     * is clear even when it is not picked.
+     */
+    _paintRowChecks() {
+        if (!this.showChecked) return;
+        this.model.rows.forEach((_, rowIndex) => {
+            let checked = 0;
+            let open = 0;
+            this.model.columns.forEach((__, columnIndex) => {
+                const cell = this.cell(rowIndex, columnIndex);
+                if (cell.refs.length === 0 || String(this.valueOf(cell) ?? '').trim() === '') return;
+                if (this.isUnverified(cell)) open += 1;
+                else checked += 1;
+            });
+            const done = checked > 0 && open === 0;
+            this.cellNodes[rowIndex]?.[0]?.parentElement?.classList.toggle('is-row-checked', done);
+            const head = this.rowHeadNodes?.[rowIndex];
+            if (done) head?.setAttribute('aria-label', `Row ${this.rowLabelOf(this.model.rows[rowIndex])}, checked`);
+            else head?.removeAttribute('aria-label');
+        });
     }
 
     /** Tell the page which fields hold an emptied cell, to mark them on the scan. */
@@ -1556,8 +1608,12 @@ export class ReviewTable {
         const problem = cell.column.custom ? null : cellProblem(value, cell.column.type);
         // A cell being typed in keeps its box; it is drawn again once closed.
         if (td.classList.contains('is-editing')) return problem;
-        // A register date shows as it is saved: YYYY-MM-DD.
-        td.textContent = cell.column.type?.date ? (this._isoDate(cell.column, value, rowIndex) ?? value) : value;
+        // Not checked yet: shown, but not saved (greyed, with why; an edit saves it).
+        const unverified = value.trim() !== '' && Boolean(this.isUnverified(cell));
+        // A register date shows as it is saved (YYYY-MM-DD) once checked; until then
+        // as it is written on the page (2-18-57), to compare with the handwriting.
+        const iso = cell.column.type?.date ? this._isoDate(cell.column, value, rowIndex) : null;
+        td.textContent = iso && !unverified ? iso : value;
         // A misread date repaired from its column: red, saying what was read.
         const repaired = Boolean(cell.column.type?.date) && !problem && value.trim() !== ''
             && !toIsoDate(value, this._rowToday(rowIndex), { dayFirst: Boolean(cell.column.type.dayFirst) });
@@ -1565,13 +1621,22 @@ export class ReviewTable {
         td.classList.toggle('is-empty', problem?.kind === 'empty');
         td.classList.toggle('is-cleared', problem?.kind === 'empty' && this.cleared.has(`${cell.row.id}|${cell.column.key}`));
         td.classList.toggle('is-invalid', problem?.kind === 'invalid');
-        // Shown, but not saved: greyed, with why (an edit saves it).
-        const unverified = value.trim() !== '' && Boolean(this.isUnverified(cell));
+        // Its crop was deleted and nothing is typed in yet: red, to be typed in or drawn again.
+        const cropDeleted = value.trim() === '' && Boolean(this.isCropDeleted(cell));
+        td.classList.toggle('is-crop-deleted', cropDeleted);
         td.classList.toggle('is-unverified', unverified);
-        td.title = problem?.message
-            ?? (repaired ? `Read as "${value.trim()}": taken as ${td.textContent} from the other dates in this column. Check it on the scan.` : null)
-            ?? (unverified ? 'Not verified: this value is not saved or downloaded. Edit it, or tick it in Verify, to keep it.' : '');
+        td.classList.toggle('is-low', value.trim() !== '' && Boolean(this.isLow(cell)));
+        // Checked against the handwriting: light green (the text as it is).
+        td.classList.toggle('is-checked', this.showChecked && cell.refs.length > 0 && value.trim() !== '' && !unverified);
+        td.title = (cropDeleted ? 'Crop deleted: type the value in this cell, or draw the field again.' : null)
+            ?? problem?.message
+            ?? (repaired ? `Read as "${value.trim()}": taken as ${iso ?? value.trim()} from the other dates in this column. Check it on the scan.` : null)
+            ?? (unverified ? 'Not checked yet: compare it with the handwriting, then press Space (or edit it) to keep it. Unchecked values are not saved.' : '');
         td.setAttribute('aria-invalid', String(Boolean(problem)));
+        const readOnly = this.isReadOnly(cell);
+        td.classList.toggle('is-readonly', Boolean(readOnly));
+        td.setAttribute('aria-readonly', String(Boolean(readOnly)));
+        if (readOnly && !problem) td.title = String(readOnly);
         return problem;
     }
 
@@ -1751,7 +1816,7 @@ export class ReviewTable {
     /**
      * Ask, in a window, before removing a column: an added one goes with what was
      * typed in it; a read one leaves the table and its downloads; a register field
-     * is not saved for this document (left blank). Ctrl+Z, or Add column's list,
+     * is not saved for this document (left blank). Ctrl+Z, or the Removed columns list,
      * brings it back.
      */
     async _confirmRemove(key) {
@@ -1760,7 +1825,7 @@ export class ReviewTable {
         if (!column) return;
         const header = this.headerOf(column);
         const typed = [...this.addedValues.keys()].filter((id) => id.endsWith(`|${key}`)).length;
-        const back = column.custom ? 'Ctrl+Z brings it back.' : 'Ctrl+Z, or Add column → Removed columns, brings it back.';
+        const back = column.custom ? 'Ctrl+Z brings it back.' : 'Ctrl+Z, or Removed columns, brings it back.';
         const message = column.custom
             ? `${typed > 0 ? `${typed} typed ${typed === 1 ? 'value' : 'values'} in it will be removed too.` : 'Nothing has been typed in it yet.'} ${back}`
             : `It leaves this table and its downloads. ${back}`;
@@ -1944,6 +2009,53 @@ export class ReviewTable {
         return false;
     }
 
+    /**
+     * Pick the cell to the right of the picked one; at the end of a row, the first cell of
+     * the next row (as Tab does), in the middle of the table's view. Cells with nothing
+     * to check (_isFixed) are passed over. Stays put at the last cell.
+     */
+    selectNextCell() {
+        if (!this.active) return false;
+        const columns = this.model.columns.length;
+        const last = this.model.rows.length * columns;
+        for (let index = this.active.row * columns + this.active.column + 1; index < last; index += 1) {
+            const row = Math.floor(index / columns);
+            const column = index % columns;
+            if (this._isFixed(this.cell(row, column))) continue;
+            this.select(row, column, { center: true });
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * A cell checking passes over: it cannot be changed here and was not read from the
+     * scan (step 4's book_no and page_no, from step 1). One a scanned column fills is
+     * still checked, as it is not saved otherwise.
+     */
+    _isFixed(cell) {
+        return Boolean(cell) && cell.refs.length === 0 && Boolean(this.isReadOnly(cell));
+    }
+
+    /**
+     * Write the date cells among `cells` as they are saved (YYYY-MM-DD: "2-18-57"
+     * becomes 1957-02-18), so a checked date is the converted one. One change for
+     * Ctrl+Z; a date that cannot be read whole is left as it is.
+     */
+    writeDates(cells) {
+        const changes = [];
+        cells.forEach((cell) => {
+            if (!cell?.column?.type?.date || cell.refs.length === 0) return;
+            const row = this.model.rows.indexOf(cell.row);
+            const column = this.model.columns.indexOf(cell.column);
+            const value = String(this.valueOf(cell) ?? '').trim();
+            const iso = value === '' ? null : this._isoDate(cell.column, value, row);
+            if (row < 0 || column < 0 || !iso || iso === value) return;
+            changes.push({ row, column, value: iso });
+        });
+        return changes.length > 0 ? this._apply(changes) : 0;
+    }
+
     /** Pick the next empty or invalid cell after the picked one (wraps round). */
     nextIssue() {
         const rows = this.model.rows.length;
@@ -1962,12 +2074,12 @@ export class ReviewTable {
         return false;
     }
 
-    /** Pick a cell and show it on the scan; `edit` opens it for typing. */
-    select(row, column, { edit = false, locate = true } = {}) {
+    /** Pick a cell and show it on the scan; `edit` opens it for typing, `center` scrolls it to the middle. */
+    select(row, column, { edit = false, locate = true, center = false } = {}) {
         this._closeEditor(true);
         this.range = null;
         if (!this._mark(row, column)) return;
-        this._scrollTo(row, column);
+        this._scrollTo(row, column, { center });
         if (locate) this.onLocate(this.cell(row, column));
         if (edit) this.edit();
         else this.cellNodes[row][column].focus({ preventScroll: true });
@@ -2009,10 +2121,12 @@ export class ReviewTable {
         td.parentElement?.classList.add('is-active');
         this.active = { row, column };
         this._showRange();
+        this.onActive(this.cell(row, column));
         return true;
     }
 
-    _scrollTo(row, column) {
+    /** Scroll the cell into view (no further than needed), or with `center` to the middle of it. */
+    _scrollTo(row, column, { center = false } = {}) {
         const td = this.cellNodes[row]?.[column];
         if (!td) return;
         // Clear of the sticky header and Row column.
@@ -2023,6 +2137,13 @@ export class ReviewTable {
         const left = td.offsetLeft - (rowHead?.offsetWidth ?? 0);
         const right = td.offsetLeft + td.offsetWidth;
         const box = this.container;
+        if (center) {
+            // The middle of what the header and Row column leave showing (the browser stops at the table's ends).
+            // A cell larger than that shows from its start.
+            box.scrollTop = Math.min(top, (top + bottom - box.clientHeight) / 2);
+            box.scrollLeft = Math.min(left, (left + right - box.clientWidth) / 2);
+            return;
+        }
         if (top < box.scrollTop) box.scrollTop = top;
         else if (bottom > box.scrollTop + box.clientHeight) box.scrollTop = bottom - box.clientHeight;
         if (left < box.scrollLeft) box.scrollLeft = left;
@@ -2041,8 +2162,16 @@ export class ReviewTable {
         const { column } = this.active;
         const td = this.cellNodes[row][column];
         const cell = this.cell(row, column);
-        const original = String(this.valueOf(cell) ?? '');
+        // Shown, not typed into: it says where it is changed.
+        if (this.isReadOnly(cell)) return;
         const type = cell.column.type;
+        // The box starts from what the cell shows: a checked date as it is saved
+        // (1957-02-18), one not checked yet as written (2-18-57). Left as it is,
+        // the cell is not changed (nor checked).
+        const read = String(this.valueOf(cell) ?? '');
+        const original = type?.date && read.trim() !== '' && !this.isUnverified(cell)
+            ? (this._isoDate(cell.column, read.trim(), row) ?? read)
+            : read;
         // Every column is typed into, choices too (Sex): a typed value that
         // stands for one of them is saved as it ("m" -> M), and any other is
         // shown as invalid, as a value read wrong is.
@@ -2210,7 +2339,8 @@ export class ReviewTable {
         const cells = [];
         changes.forEach(({ row, column, value }) => {
             const cell = this.cell(row, column);
-            if (!cell) return;
+            // Deleted, pasted over or cut: a read-only cell keeps its value.
+            if (!cell || this.isReadOnly(cell)) return;
             const before = String(this.valueOf(cell) ?? '');
             if (before === value) return;
             cells.push({ rowId: cell.row.id, columnKey: cell.column.key, before, after: value, snapshot: this.snapshotOf(cell) });
@@ -2597,6 +2727,16 @@ export class ReviewTable {
             }
             return;
         }
+        // Space: the picked cells checked against the handwriting (or unchecked).
+        if (event.key === ' ' && this.onToggle) {
+            event.preventDefault();
+            event.stopPropagation();
+            const cells = this.selectedRows().map((picked) => this.cell(picked, column)).filter(Boolean);
+            // null: the cell was refused (nothing to check yet), so the pick stays to be fixed.
+            // Otherwise on to the next cell to the right that can be checked.
+            if (this._isFixed(cells[0]) || this.onToggle(cells) !== null) this.selectNextCell();
+            return;
+        }
         // Typing on a picked cell replaces its value, as in a spreadsheet.
         if (event.key.length === 1) {
             event.preventDefault();
@@ -2622,11 +2762,14 @@ export class ReviewTable {
             .filter(({ column }) => !column.noExport && (!register || column.field))
             .sort((a, b) => (register ? (placeOf.get(a.column.key) ?? a.index) - (placeOf.get(b.column.key) ?? b.index) : 0));
         const header = [...(register ? [] : ['Row']), ...shown.map(({ column }) => (register ? (this.headerNames.get(column.key) ?? column.field) : this.headerOf(column)))];
-        // Every value in capitals.
-        const rows = this.model.rows.map((row, rowIndex) => [
-            ...(register ? [] : [this.rowLabelOf(row)]),
-            ...shown.map(({ index }) => exportCase(this._exported(this.cell(rowIndex, index)))),
-        ]);
+        // Every value in capitals. A row with nothing checked or typed is not saved, so not downloaded.
+        const rows = this.model.rows
+            .map((row, rowIndex) => ({ row, rowIndex }))
+            .filter(({ row }) => !this.isRowLeftOut(row))
+            .map(({ row, rowIndex }) => [
+                ...(register ? [] : [this.rowLabelOf(row)]),
+                ...shown.map(({ index }) => exportCase(downloadedFlag(this.model.columns[index], this._exported(this.cell(rowIndex, index))))),
+            ]);
         return [header, ...rows];
     }
 
@@ -2699,10 +2842,13 @@ export class ReviewTable {
         const fields = this.model.columns
             .map((column, index) => ({ column, index }))
             .filter(({ column }) => column.field && !column.noExport);
-        return this.model.rows.map((row, rowIndex) => ({
-            row: this.rowLabelOf(row),
-            values: Object.fromEntries(fields.map(({ column, index }) => [column.field, this._exported(this.cell(rowIndex, index))])),
-        }));
+        return this.model.rows
+            .map((row, rowIndex) => ({ row, rowIndex }))
+            .filter(({ row }) => !this.isRowLeftOut(row))
+            .map(({ row, rowIndex }) => ({
+                row: this.rowLabelOf(row),
+                values: Object.fromEntries(fields.map(({ column, index }) => [column.field, this._exported(this.cell(rowIndex, index))])),
+            }));
     }
 
     /**
@@ -2712,6 +2858,7 @@ export class ReviewTable {
     firstFieldIssue() {
         this._applyDateOrder();
         for (let row = 0; row < this.model.rows.length; row += 1) {
+            if (this.isRowLeftOut(this.model.rows[row])) continue;
             for (let column = 0; column < this.model.columns.length; column += 1) {
                 const cell = this.cell(row, column);
                 if (!cell.column.field || cell.column.noExport) continue;
@@ -2724,42 +2871,12 @@ export class ReviewTable {
                     row,
                     column,
                     message: unverified
-                        ? `${where}: the value is not verified. Edit it here or tick it in Verify.`
+                        ? `${where}: the value is not checked yet. Compare it with the handwriting, then press Space (or edit it).`
                         : `${where}: ${problem.message}.`,
                 };
             }
         }
-        return this._repeatedRegNo();
-    }
-
-    /**
-     * Two rows of one book and page with the same register number: the register
-     * keeps one entry per number, so the second would replace the first. The
-     * second is picked, naming the first ("Row 03, reg_no: 2 is Row 02's too").
-     */
-    _repeatedRegNo() {
-        const at = (field) => this.model.columns.findIndex((column) => column.field === field && !column.noExport);
-        const regColumn = at('reg_no');
-        if (regColumn === -1) return null;
-        const bookColumn = at('book_no');
-        const pageColumn = at('page_no');
-        const valueAt = (row, column) => (column === -1 ? '' : this._exported(this.cell(row, column)).toLowerCase());
-        const seen = new Map();
-        for (let row = 0; row < this.model.rows.length; row += 1) {
-            const reg = valueAt(row, regColumn);
-            if (reg === '') continue;
-            const key = `${valueAt(row, bookColumn)}|${valueAt(row, pageColumn)}|${reg}`;
-            if (seen.has(key)) {
-                const first = this.rowLabelOf(this.model.rows[seen.get(key)]);
-                return {
-                    row,
-                    column: regColumn,
-                    message: `Row ${this.rowLabelOf(this.model.rows[row])}, reg_no: ${this._exported(this.cell(row, regColumn))} is Row ${first}'s register number too. `
-                        + 'Each entry of a page has its own number: check it on the scan and correct one of them.',
-                };
-            }
-            seen.set(key, row);
-        }
+        // A register number may repeat on a page (the books have repeats): not a problem.
         return null;
     }
 }

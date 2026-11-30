@@ -9,6 +9,42 @@
   --crms-brand-font-family: 'Rubik', 'IBM Plex Sans', sans-serif;
 }
 
+// Muted text (hints, "Keep it", counts like "0 of 1 record saved"): the theme's
+// #a7acb2 is too light to read on white (about 2.2:1). This grey is about 5.6:1,
+// readable and still clearly secondary. Light theme only; dark mode keeps its own.
+:root:not([data-bs-theme="dark"]),
+[data-bs-theme="light"] {
+  --bs-secondary-color: #5f6873;
+  --bs-secondary-color-rgb: 95, 104, 115;
+}
+
+// The quiet button (Keep it, Discard, Cancel…): the theme never defined it, so it
+// showed pale. Dark grey text on a light grey fill, darker on hover.
+.btn.btn-label-secondary {
+  --bs-btn-color: #3f4954;
+  --bs-btn-bg: rgba(var(--crms-ink-rgb, 56, 69, 81), .07);
+  --bs-btn-border-color: transparent;
+  --bs-btn-hover-color: #262f38;
+  --bs-btn-hover-bg: rgba(var(--crms-ink-rgb, 56, 69, 81), .13);
+  --bs-btn-hover-border-color: transparent;
+  --bs-btn-active-color: #262f38;
+  --bs-btn-active-bg: rgba(var(--crms-ink-rgb, 56, 69, 81), .18);
+  --bs-btn-active-border-color: transparent;
+  --bs-btn-disabled-color: var(--bs-secondary-color);
+  --bs-btn-disabled-bg: rgba(var(--crms-ink-rgb, 56, 69, 81), .05);
+  --bs-btn-disabled-border-color: transparent;
+  font-weight: 500;
+}
+
+[data-bs-theme="dark"] .btn.btn-label-secondary {
+  --bs-btn-color: #d7d8e6;
+  --bs-btn-bg: rgba(255, 255, 255, .08);
+  --bs-btn-hover-color: #fff;
+  --bs-btn-hover-bg: rgba(255, 255, 255, .14);
+  --bs-btn-active-color: #fff;
+  --bs-btn-active-bg: rgba(255, 255, 255, .18);
+}
+
 // Brand name and big letter headings use Rubik just like the reference picture
 .app-brand-text,
 .sidebar-brand__name,
@@ -163,33 +199,22 @@ textarea,
   vertical-align: middle;
 }
 
-.records-export {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: .5rem .75rem;
-  margin-block-end: .75rem;
-  padding: .55rem .75rem;
-  border: 1px solid var(--bs-border-color);
-  border-radius: .5rem;
-  background: var(--bs-tertiary-bg);
+// Saved Records' From / To: a yyyy-mm-dd text box with a calendar button. The browser's
+// own date box only opens the calendar: unseen, at the button, so the calendar opens there.
+.records-date {
+  position: relative;
 }
 
-.records-export__count {
-  color: var(--bs-secondary-color);
-  font-size: .85rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.records-export__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: .5rem;
-  margin-inline-start: auto;
-}
-
-.records-export__error {
-  flex-basis: 100%;
+.records-date__picker {
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-end: 0;
+  inline-size: 2.5rem;
+  block-size: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
 }
 
 // The pager under every list (resources/views/vendor/pagination/crms.blade.php):
@@ -219,17 +244,6 @@ textarea,
   strong {
     color: var(--bs-heading-color);
     font-weight: 600;
-  }
-}
-
-// The tick column: just wide enough for its box.
-.records-export__check {
-  inline-size: 2.5rem;
-  padding-inline-end: 0 !important;
-
-  .form-check-input {
-    margin: 0;
-    cursor: pointer;
   }
 }
 
@@ -1450,7 +1464,7 @@ html.layout-menu-collapsed .global-sidebar-toggle .bx-chevron-left {
   grid-template-columns: minmax(0, 1fr) auto;
 }
 
-// Find a person or value, and Open all / Close all, beside Compare original.
+// Find a person or value, and Open all / Close all.
 .record-group-tools {
   display: flex;
   align-items: center;
@@ -1528,7 +1542,9 @@ html.layout-menu-collapsed .global-sidebar-toggle .bx-chevron-left {
   position: sticky;
   z-index: 30;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  // One equal column per step (it was fixed at four, so three steps sat off to the left).
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
   max-inline-size: 40rem;
   margin: 0 auto 1rem;
   padding: .3rem .75rem .4rem;
@@ -1837,6 +1853,29 @@ html.layout-menu-collapsed .global-sidebar-toggle .bx-chevron-left {
   pointer-events: auto;
 }
 
+// Choose files and Upload folder: one height, one width, centred on one line.
+.document-dropzone__actions .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 10rem;
+  white-space: nowrap;
+}
+
+// Phones: the buttons stack, each as wide as the other.
+@media (max-width: 575.98px) {
+  .document-dropzone__actions {
+    flex-direction: column;
+    align-items: stretch;
+    inline-size: min(100%, 16rem);
+  }
+
+  .document-dropzone__title {
+    font-size: 1.05rem;
+    text-align: center;
+  }
+}
+
 // Short windows (a 1366x768 laptop leaves about 560px inside the browser): a
 // smaller icon and tighter spacing let the whole upload step fit without
 // scrolling. Phones keep their own rules further down. 780px, not 700px: a
@@ -1858,8 +1897,9 @@ html.layout-menu-collapsed .global-sidebar-toggle .bx-chevron-left {
     }
   }
 
-  .document-dropzone__button {
-    margin-block: 1rem 0;
+  // The two buttons share a row: the space goes above the row, not above one button.
+  .document-dropzone__actions {
+    margin-block-start: 1rem;
   }
 }
 
@@ -2049,14 +2089,68 @@ html.layout-menu-collapsed .global-sidebar-toggle .bx-chevron-left {
   }
 }
 
-// Verify and Review & Export: the bar is its own short card above both panes.
+// The bar's icon: only in Check & Save, where the bar is a card of its own.
+.batch-queue-banner__icon {
+  display: none;
+}
+
+// Check & Save: the bar is its own short card above both panes: an icon, what
+// to do ("Check & save"), which record of how many as a badge, the file on the right.
 .batch-queue-banner.is-standalone {
   margin-block-end: 1rem;
-  border-radius: .65rem;
-  box-shadow: var(--bs-card-box-shadow, 0 .125rem .5rem rgba(var(--crms-shadow-rgb), .12));
+  border: 1px solid var(--bs-border-color);
+  border-radius: .75rem;
+  box-shadow: 0 1px 2px rgba(var(--crms-ink-rgb), .05);
 
   .batch-queue-banner__body {
-    padding: .5rem .9rem;
+    padding: .5rem .75rem .5rem .625rem;
+  }
+
+  .batch-queue-banner__info {
+    align-items: center;
+    gap: .625rem;
+  }
+
+  .batch-queue-banner__icon {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    inline-size: 2rem;
+    block-size: 2rem;
+    border-radius: .5rem;
+    color: var(--bs-primary);
+    background: rgba(var(--bs-primary-rgb), .1);
+    font-size: 1.125rem;
+  }
+
+  [data-phase="done"] & .batch-queue-banner__icon,
+  &[data-phase="done"] .batch-queue-banner__icon {
+    color: var(--bs-success);
+    background: rgba(var(--bs-success-rgb), .12);
+  }
+
+  .batch-queue-banner__heading {
+    font-size: .9375rem;
+  }
+
+  // "Record 1 of 1 · 0 done" as a quiet badge.
+  .batch-queue-banner__sub:not(:empty) {
+    padding: .1875rem .625rem;
+    border-radius: 999px;
+    color: var(--bs-body-color);
+    background: rgba(var(--crms-ink-rgb), .05);
+    font-size: .75rem;
+    font-weight: 500;
+
+    &::before {
+      content: none;
+    }
+  }
+
+  .batch-queue-toggle {
+    border: 1px solid var(--bs-border-color);
+    background: var(--bs-paper-bg);
   }
 
   // The line stays inside the rounded corners.
@@ -3394,15 +3488,22 @@ html.layout-menu-collapsed .global-sidebar-toggle .bx-chevron-left {
   flex-direction: column;
   overflow-y: auto;
   overscroll-behavior: contain;
+  // The Template Builder panel's thin scrollbar.
+  scrollbar-color: rgba(var(--crms-ink-rgb), .28) transparent;
   scrollbar-width: thin;
+
+  // Every card keeps its full height: the panel scrolls, the cards are not squeezed.
+  > * {
+    flex-shrink: 0;
+  }
 }
 
-// The free height of the side panel, at least 18rem (about five rows), so
-// the Detect summary and the buttons below still fit. Only the field list
-// scrolls inside.
+// As in the Template Builder: every card at its full height, and the whole side
+// panel scrolls (Document reference, Fields and every field together), not the
+// field list alone.
 #step-mark .document-fields-card {
   display: flex;
-  flex: 1 0 18rem;
+  flex: 0 0 auto;
   flex-direction: column;
 
   .card-header {
@@ -3424,9 +3525,10 @@ html.layout-menu-collapsed .global-sidebar-toggle .bx-chevron-left {
   // shadows also stop short of the scrollbar's strip, which the covers
   // cannot reach.
   .marker-field-list {
-    min-block-size: 5rem;
+    min-block-size: 0;
     max-block-size: none;
-    flex: 1 1 0;
+    flex: 0 0 auto;
+    overflow: visible;
     margin: 0;
     padding-inline-end: .25rem;
     background:
@@ -3496,8 +3598,14 @@ html.layout-menu-collapsed .global-sidebar-toggle .bx-chevron-left {
     white-space: nowrap;
   }
 
-  .field-list-item__remove {
+  .field-list-item__remove,
+  .field-list-item__move {
     flex: 0 0 auto;
+  }
+
+  // Move to the other page: beside Remove, a little apart from it.
+  .field-list-item__move {
+    margin-inline-end: .25rem;
   }
 
   // Two pages side by side: "Page 1 · aligning" / "Page 2" over each page's fields.
@@ -3617,6 +3725,45 @@ html.layout-menu-collapsed .global-sidebar-toggle .bx-chevron-left {
   flex: 0 0 auto;
 }
 
+// Re-align: Cancel re-align sits under the blue button as its equal, outlined,
+// the same height and type, icon and words centred (not loose text).
+#cancelRealignBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .5rem;
+  padding-inline: .9rem;
+  font-size: 1rem;
+  line-height: 1.2;
+  background: var(--bs-paper-bg);
+
+  &.d-none {
+    display: none;
+  }
+}
+
+// Align: Save / Save Both / Scan stay in sight at the foot of the side panel
+// while the field list scrolls under them. A short panel puts them at its foot too.
+#step-mark .field-marker-actions {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 3;
+  margin-block-start: auto;
+  padding-block: .75rem;
+  background: var(--bs-body-bg);
+
+  // A soft fade above, so the list slides under the buttons instead of being cut.
+  &::before {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    inset-block-end: 100%;
+    block-size: 1rem;
+    pointer-events: none;
+    background: linear-gradient(to bottom, transparent, var(--bs-body-bg));
+  }
+}
+
 // Scan all: its page count in a tag, as on Save, so the label stays on one line.
 #scanNowBtnLabel {
   display: inline-flex;
@@ -3649,6 +3796,15 @@ html.layout-menu-collapsed .global-sidebar-toggle .bx-chevron-left {
     margin: .4rem 0 0;
     font-size: .75rem;
     line-height: 1.4;
+  }
+}
+
+// "Already saved": fades out after its 5 seconds (showScanPagesNotice).
+#scanPagesNotice {
+  transition: opacity .3s ease;
+
+  &.is-leaving {
+    opacity: 0;
   }
 }
 
@@ -3703,11 +3859,62 @@ html.layout-menu-collapsed .global-sidebar-toggle .bx-chevron-left {
   }
 
   .marker-page-select {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .35rem;
     inline-size: auto;
     min-inline-size: 8.75rem;
     border-radius: 0;
     font-variant-numeric: tabular-nums;
     text-align: start;
+  }
+
+  // One height for the three parts, top and bottom edges in line: the picker's (a
+  // small button's, as the zoom value beside it), which the arrows stretch to.
+  align-items: stretch;
+
+  > .btn-icon {
+    align-self: stretch;
+    block-size: auto;
+  }
+
+  .marker-page-dropdown {
+    align-self: stretch;
+  }
+
+  .marker-page-select {
+    block-size: 100%;
+    margin: 0;
+  }
+
+  // One outline for the three parts, like the zoom group beside it: the joins
+  // share a single border (no doubled line between them).
+  .marker-page-dropdown,
+  #scanPageNextBtn {
+    margin-inline-start: calc(-1 * var(--bs-border-width));
+  }
+
+  .btn {
+    position: relative;
+
+    &:hover,
+    &:focus-visible,
+    &.show {
+      z-index: 2;
+    }
+  }
+
+  // At the first or last page an arrow is off: only its icon fades, its border
+  // stays as the others' (Bootstrap fades the whole button, so the outline broke).
+  .btn:disabled {
+    border-color: var(--bs-btn-border-color);
+    background-color: transparent;
+    opacity: 1;
+
+    .bx {
+      opacity: .35;
+    }
   }
 }
 
@@ -3733,7 +3940,8 @@ html.layout-menu-collapsed .global-sidebar-toggle .bx-chevron-left {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: .75rem;
+  flex-wrap: wrap;
+  gap: .5rem .75rem;
   margin-block-end: .55rem;
   padding: .25rem .15rem .65rem;
   border-block-end: 1px solid var(--bs-border-color);
@@ -3991,6 +4199,34 @@ html.layout-menu-collapsed .global-sidebar-toggle .bx-chevron-left {
   border: 1px solid rgba(var(--bs-primary-rgb), .3);
   border-radius: .6rem;
   background: rgba(var(--bs-primary-rgb), .06);
+}
+
+// Tried to upload while an unfinished batch waits: the banner pulses once.
+.batch-resume.is-nudged {
+  animation: batch-resume-nudge .9s ease-out;
+}
+
+@keyframes batch-resume-nudge {
+  0% { box-shadow: 0 0 0 0 rgba(var(--bs-primary-rgb), .45); }
+  100% { box-shadow: 0 0 0 .6rem rgba(var(--bs-primary-rgb), 0); }
+}
+
+// Locked until the unfinished batch is resumed or discarded.
+.document-dropzone.is-locked {
+  cursor: not-allowed;
+
+  .document-dropzone__button,
+  .document-dropzone__folder-btn {
+    pointer-events: none;
+  }
+
+  // Both buttons grayed alike: neither can be used until the batch is resumed or discarded.
+  .document-dropzone__folder-btn {
+    color: var(--bs-secondary-color);
+    background: var(--bs-gray-200, #e9ecef);
+    border-color: transparent;
+    box-shadow: none;
+  }
 }
 
 .batch-resume__icon {
@@ -4360,6 +4596,35 @@ html.layout-menu-collapsed .global-sidebar-toggle .bx-chevron-left {
   background-color: transparent;
   box-shadow: none;
   transform: none;
+  transition: none;
+}
+
+// The × stays where it is: the theme slides it up and right on hover and focus
+// (a dialog's × takes focus as it opens), which took it out of the corner.
+.modal .leave-scan-modal > .btn-close,
+.modal .batch-resume-modal > .btn-close {
+  &:hover,
+  &:focus,
+  &:focus-visible,
+  &:active {
+    transform: none;
+  }
+}
+
+// Every other dialog's × keeps its resting place on hover and focus too.
+.modal .btn-close:hover,
+.modal .btn-close:focus,
+.modal .btn-close:active {
+  transform: translate(23px, -25px);
+}
+
+.modal .modal-fullscreen .btn-close,
+.modal.modal-top .btn-close {
+  &:hover,
+  &:focus,
+  &:active {
+    transform: translate(0, 0);
+  }
 }
 
 // The end of a batch, in step 4's place: a card like the Records table one
@@ -5367,31 +5632,154 @@ html.layout-menu-collapsed .global-sidebar-toggle .bx-chevron-left {
   }
 }
 
-// Snap to table while it works: the grid icon makes way for a spinner on the
-// right, in the same space (icon 1.125rem + .25rem gap), so the button keeps
-// its size; it keeps its colours too, rather than fading like a disabled one.
-.marker-snap-button {
-  .marker-snap-spinner {
-    display: none;
-    flex-shrink: 0;
-    inline-size: .875rem;
-    block-size: .875rem;
-    margin-inline: .375rem .125rem;
-    border-width: .125rem;
+// Snap to table while it works: the waves over the grid show it (.snap-wave);
+// the button keeps its colours, rather than fading like a disabled one.
+.marker-snap-button.is-loading:disabled {
+  opacity: 1;
+}
+
+// The light over the grid while Snap to table works (snap-wave.js): the grid's
+// lines rest in a quiet tint of the app's own colour, and one band of the full
+// colour sweeps across them, as over a loading skeleton.
+.snap-wave {
+  --snap-wave-time: 1.6s;
+  --snap-wave-ease: cubic-bezier(.45, .05, .35, 1);
+
+  position: absolute;
+  inset: 0;
+  // Over the row lines and a selected marker (4 and 5).
+  z-index: 6;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+  animation: snap-wave-in .2s ease-out;
+
+  svg {
+    position: absolute;
+    inset: 0;
+    inline-size: 100%;
+    block-size: 100%;
   }
 
-  &.is-loading {
-    &:disabled {
-      opacity: 1;
-    }
+  path {
+    fill: none;
+    stroke: var(--bs-primary);
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+  }
 
-    .bx-grid-alt {
-      display: none;
-    }
+  &.is-stopped {
+    opacity: 0;
+    transition: opacity .25s ease-out;
+  }
+}
 
-    .marker-snap-spinner {
-      display: inline-block;
-    }
+.snap-wave__edge {
+  stroke-opacity: .16;
+  stroke-width: 6px;
+}
+
+.snap-wave__core {
+  stroke-width: 2px;
+}
+
+.snap-wave__whole {
+  opacity: .22;
+}
+
+// The band moves right while what is in it moves left by as much, so the lines
+// stay where they are: the two share one time and one easing.
+.snap-wave__band {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  inline-size: 50%;
+  overflow: hidden;
+  // A long tail behind, a short soft edge in front.
+  mask-image: linear-gradient(90deg, transparent, rgba(0, 0, 0, .3) 45%, #000 80%, transparent);
+  animation: snap-wave-band var(--snap-wave-time) var(--snap-wave-ease) infinite;
+  will-change: transform;
+}
+
+.snap-wave__still {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  // As wide as the page.
+  inline-size: 200%;
+  animation: snap-wave-still var(--snap-wave-time) var(--snap-wave-ease) infinite;
+  will-change: transform;
+}
+
+// Each in its own width: from just off the page's left (half a page) to just off its right.
+@keyframes snap-wave-band {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(200%);
+  }
+}
+
+@keyframes snap-wave-still {
+  from {
+    transform: translateX(50%);
+  }
+
+  to {
+    transform: translateX(-100%);
+  }
+}
+
+@keyframes snap-wave-in {
+  from {
+    opacity: 0;
+  }
+}
+
+// Snapped: the new lines show once in full and fade.
+.snap-wave.is-snapped {
+  .snap-wave__band {
+    display: none;
+  }
+
+  .snap-wave__whole {
+    animation: snap-wave-out .5s ease-in both;
+  }
+}
+
+@keyframes snap-wave-out {
+  from {
+    opacity: .85;
+  }
+
+  to {
+    opacity: 0;
+  }
+}
+
+// The grid's own lines rest, faint, under the light.
+.field-overlay.is-snapping {
+  > .row-line-layer,
+  > .field-box {
+    opacity: .35;
+  }
+}
+
+// No sweeping: the grid's tint is a little stronger instead, and steady.
+@media (prefers-reduced-motion: reduce) {
+  .snap-wave,
+  .snap-wave.is-snapped .snap-wave__whole {
+    animation: none;
+  }
+
+  .snap-wave__band {
+    display: none;
+  }
+
+  .snap-wave .snap-wave__whole {
+    opacity: .6;
   }
 }
 
@@ -5802,6 +6190,107 @@ html.layout-menu-collapsed .global-sidebar-toggle .bx-chevron-left {
   }
 }
 
+// A bent row line (row-lines.js, bendable): drawn one piece per column instead of
+// as one rule, each piece at its column's own height.
+// (Not the pieces' own rules: a piece is a .row-line too, and is-bent shows its rule.)
+.row-line.is-bent:not(.row-line__piece) > .row-line__rule {
+  display: none;
+}
+
+// A bent line's stretches between its squares (row-lines.js renderPieces).
+// Each is a .row-line too, so it takes the line's colours.
+
+// A column edge a square moved sideways, drawn through the squares on the lines it crosses
+// (row-lines.js renderPieces): the edge the scan cuts the cells along, not the column box's.
+.row-line-layer--edges {
+  z-index: 3;
+
+  .row-line__edge .row-line__rule {
+    border-block-start: 2px solid #6f42c1;
+    filter: drop-shadow(0 0 .5px rgba(255, 255, 255, .9));
+  }
+
+  &.is-locked {
+    opacity: .45;
+  }
+}
+
+// The squares (row-lines.js nodesOf): on every column edge a line crosses (one
+// where two columns meet), and round ones for points added inside a column.
+// Only the selected line's, the line under the pointer's and the picked one
+// show, so they do not cover the writing.
+.row-line__bend {
+  position: absolute;
+  display: none;
+  inline-size: .55rem;
+  block-size: .55rem;
+  background-color: #0a8a96;
+  border: 1px solid #fff;
+  border-radius: .1rem;
+  box-shadow: 0 1px 2px rgba(var(--crms-shadow-rgb), .4);
+  cursor: ns-resize;
+  pointer-events: auto;
+  touch-action: none;
+  transform: translate(-50%, -50%);
+
+  // A little more to take hold of than the square shows.
+  &::before {
+    position: absolute;
+    inset: -.3rem;
+    content: "";
+  }
+
+  &.is-shown,
+  &.is-picked {
+    display: block;
+  }
+
+  // On the line's own end the grip is there: the square sits just inside it, along
+  // the line, so the grip (move the line) and the square (move this end) can both be taken.
+  &.is-line-start {
+    transform: translate(calc(-50% + .8rem), -50%);
+  }
+
+  &.is-line-finish {
+    transform: translate(calc(-50% - .8rem), -50%);
+  }
+
+  // A point added with a double-click.
+  &.is-point {
+    border-radius: 50%;
+  }
+
+  &.is-estimated {
+    background-color: #e59500;
+  }
+
+  &.is-selected {
+    background-color: var(--bs-primary);
+  }
+
+  // Clicked: the arrow keys move it.
+  &.is-picked {
+    background-color: var(--bs-primary);
+    box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--bs-primary);
+  }
+
+  &.is-dragging,
+  &:hover {
+    background-color: var(--bs-danger);
+  }
+}
+
+// Over the column boxes, even a hovered or selected one (z-index 3), as the
+// lines' own end grips are: a column's square is never hidden by its column.
+.row-line-layer--pieces,
+.row-line-layer--handles {
+  z-index: 4;
+
+  &.is-locked .row-line__bend {
+    display: none;
+  }
+}
+
 // The Align and Template Builder toolbars' Grid lines switch: off hides the
 // row lines and every field box (they keep their places), so the page shows
 // as scanned.
@@ -5942,6 +6431,72 @@ html.layout-menu-collapsed .global-sidebar-toggle .bx-chevron-left {
     font-size: .8125rem;
     font-variant-numeric: tabular-nums;
     font-weight: 600;
+  }
+
+  // Align step: Rows (− count +), Tilt, then Gridlines (All lines) as the rows of
+  // one grid. The labels share a column, and All lines is exactly as wide as the
+  // controls above it. Each line's box steps aside (display: contents) so its label
+  // and control sit in the shared grid; the Tilt line's is-row-scope styles still
+  // reach its children.
+  &.document-rows-control {
+    display: grid;
+    // The controls share what is left of the panel (minmax(0, 1fr)), so a narrow
+    // side panel never pushes them past its edge: − and + keep their size, the
+    // number between them gives way.
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: .5rem .75rem;
+
+    > .document-grid-card__line {
+      display: contents;
+    }
+
+    .btn-group {
+      inline-size: 100%;
+      min-inline-size: 0;
+
+      > .btn {
+        flex: 0 0 auto;
+      }
+    }
+
+    // Gives way first, but never so far that the row count or the tilt disappears.
+    .document-grid-card__count {
+      flex: 1 1 0;
+      inline-size: auto;
+      min-inline-size: 2.75rem;
+    }
+
+    > .document-grid-card__source {
+      grid-column: 1 / -1;
+      margin-block-start: 0;
+    }
+
+    #selectAllRowsBtn {
+      justify-self: stretch;
+    }
+  }
+
+  #selectAllRowsBtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+    color: var(--bs-secondary-color);
+
+    &:hover:not(:disabled) {
+      color: var(--bs-primary);
+      border-color: var(--bs-primary);
+      background: rgba(var(--bs-primary-rgb), .08);
+    }
+
+    // Every line selected: the app's blue, like a selected line.
+    &.active {
+      color: var(--bs-primary);
+      border-color: var(--bs-primary);
+      background: rgba(var(--bs-primary-rgb), .16);
+      box-shadow: none;
+    }
   }
 
   // Tilt while a row line is selected: it turns that line alone. The label
@@ -7273,7 +7828,12 @@ img.validation-field__crop {
   }
 }
 
+// Verify and Review & Export: Back / Review & export / Save stay in sight at the
+// foot of the panel, also where the page stacks and scrolls as a whole.
 .validation-submit-bar {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 3;
   display: flex;
   flex: 0 0 auto;
   align-items: center;
@@ -7347,9 +7907,10 @@ img.validation-field__crop {
   #step-mark .document-fields-card {
     flex: 0 0 auto;
 
+    // Stacked: the page scrolls, every field shown in full.
     .marker-field-list {
-      max-block-size: 20rem;
-      flex: 0 1 auto;
+      max-block-size: none;
+      flex: 0 0 auto;
     }
   }
 
@@ -10178,90 +10739,9 @@ $dashboard-reveal-step: 40ms;
   }
 }
 
-.record-split-workspace {
-  --record-scan-width: 58%;
-
-  display: grid;
-  grid-template-areas: 'data';
-  grid-template-columns: minmax(0, 1fr);
-  align-items: start;
-  gap: 0;
-  inline-size: 100%;
-
-  &.has-scan.is-comparing {
-    grid-template-areas: 'scan divider data';
-    grid-template-columns: minmax(0, var(--record-scan-width)) .875rem minmax(0, 1fr);
-    gap: 0;
-  }
-
-  &.is-resizing {
-    cursor: col-resize;
-    user-select: none;
-  }
-}
-
-.record-split-pane {
-  min-inline-size: 0;
-}
-
-.record-data-pane {
-  grid-area: data;
-}
-
-.record-scan-pane {
-  grid-area: scan;
-}
-
-.record-splitter {
-  position: relative;
-  display: none;
-  align-self: stretch;
-  grid-area: divider;
-  min-block-size: 28rem;
-  cursor: col-resize;
-  outline: 0;
-  touch-action: none;
-
-  .record-split-workspace.is-comparing & {
-    display: block;
-  }
-
-  &::before {
-    position: absolute;
-    inset-block: 0;
-    inset-inline-start: 50%;
-    inline-size: 1px;
-    background: var(--bs-border-color);
-    content: '';
-    transform: translateX(-50%);
-    transition: background-color .15s ease, inline-size .15s ease;
-  }
-
-  &:hover::before,
-  &:focus-visible::before,
-  .is-resizing &::before {
-    inline-size: 2px;
-    background: rgba(var(--crms-ink-rgb), .38);
-  }
-}
-
-.record-split-workspace:not(.is-comparing) {
-  .record-scan-card {
-    display: none;
-  }
-
-  .record-detail-sidebar {
-    position: static;
-  }
-
-  .record-scan-pane {
-    display: none;
-  }
-}
-
 .record-values-card {
   overflow: hidden;
-  // Its header lays out by the pane's width, not the window's (the split moves).
+  // Its header lays out by the card's width, not the window's.
   container: record-values / inline-size;
 
   .card-title {
@@ -10297,37 +10777,6 @@ $dashboard-reveal-step: 40ms;
       grid-row: 1;
       align-self: center;
     }
-  }
-}
-
-.record-compare-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  inline-size: 10.25rem;
-  min-inline-size: 10.25rem;
-  color: var(--bs-primary) !important;
-  white-space: nowrap;
-  background: var(--bs-paper-bg) !important;
-  border-color: var(--bs-primary) !important;
-
-  .icon-base {
-    color: currentColor;
-  }
-
-  &:focus,
-  &:focus-visible,
-  &:active,
-  &[aria-pressed='true'] {
-    color: var(--bs-primary) !important;
-    background: var(--bs-paper-bg) !important;
-    border-color: var(--bs-primary) !important;
-  }
-
-  &:hover {
-    color: #fff !important;
-    background: var(--bs-primary) !important;
-    border-color: var(--bs-primary) !important;
   }
 }
 
@@ -10443,25 +10892,9 @@ $dashboard-reveal-step: 40ms;
   padding: .85rem 1rem .85rem 1.35rem;
   background: var(--bs-paper-bg);
   border-block-end: 1px solid var(--bs-border-color);
-  outline: 0;
-  transition: background-color .12s ease, box-shadow .12s ease;
 
   &:last-child {
     border-block-end: 0;
-  }
-
-  &[role='button'] {
-    cursor: pointer;
-  }
-
-  &[role='button']:hover {
-    background: rgba(105, 108, 255, .025);
-  }
-
-  &:focus-visible,
-  &.is-active {
-    background: rgba(105, 108, 255, .055);
-    box-shadow: inset .22rem 0 0 var(--bs-primary);
   }
 }
 
@@ -10516,11 +10949,6 @@ $dashboard-reveal-step: 40ms;
   font-size: .6875rem;
 }
 
-.record-detail-sidebar {
-  position: sticky;
-  inset-block-start: 6.75rem;
-}
-
 .record-scan-card {
   overflow: hidden;
 
@@ -10560,7 +10988,6 @@ $dashboard-reveal-step: 40ms;
   inline-size: 100%;
   min-inline-size: 100%;
   margin: auto;
-  transition: inline-size .16s ease;
 
   img {
     display: block;
@@ -10619,50 +11046,6 @@ $dashboard-reveal-step: 40ms;
 
 .record-scan-zoom-label {
   min-inline-size: 3.75rem;
-}
-
-@media (min-width: 1200px) {
-  .record-split-workspace.has-scan.is-comparing {
-    align-items: stretch;
-    block-size: min(52rem, calc(100dvh - 10rem));
-    min-block-size: 32rem;
-
-    .record-data-pane {
-      block-size: 100%;
-      overflow-y: auto;
-      overscroll-behavior: contain;
-      scrollbar-gutter: stable;
-    }
-
-    .record-scan-pane,
-    .record-detail-sidebar,
-    .record-scan-card {
-      min-block-size: 0;
-      block-size: 100%;
-    }
-
-    .record-detail-sidebar {
-      position: static;
-    }
-
-    .record-scan-card {
-      display: flex;
-      flex-direction: column;
-
-      >.card-body {
-        display: flex;
-        min-block-size: 0;
-        flex: 1 1 auto;
-        flex-direction: column;
-      }
-    }
-
-    .record-scan-viewport {
-      min-block-size: 0;
-      max-block-size: none;
-      flex: 1 1 auto;
-    }
-  }
 }
 
 .record-disclosure-summary {
@@ -10727,22 +11110,6 @@ $dashboard-reveal-step: 40ms;
 }
 
 @media (max-width: 1199.98px) {
-  .record-split-workspace.has-scan.is-comparing {
-    grid-template-areas:
-      'scan'
-      'data';
-    grid-template-columns: minmax(0, 1fr);
-    gap: 1.5rem;
-  }
-
-  .record-splitter {
-    display: none;
-  }
-
-  .record-detail-sidebar {
-    position: static;
-  }
-
   .record-scan-viewport {
     max-block-size: 70vh;
   }
@@ -10751,8 +11118,7 @@ $dashboard-reveal-step: 40ms;
 @media (prefers-reduced-motion: reduce) {
 
   .record-field-group__body,
-  .validation-record-group__body,
-  .record-splitter::before {
+  .validation-record-group__body {
     transition: none !important;
   }
 }
@@ -10770,11 +11136,6 @@ $dashboard-reveal-step: 40ms;
       grid-row: 3;
       margin-block-start: .35rem;
     }
-  }
-
-  .record-compare-toggle {
-    inline-size: 100%;
-    min-inline-size: 0;
   }
 
   .record-field-group__summary {
@@ -11181,6 +11542,158 @@ $dashboard-reveal-step: 40ms;
   font-size: .75rem;
 }
 
+// "4 corners": rows and columns typed, then the table's corners clicked on the page.
+.template-corners-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .45rem .6rem;
+  padding: .5rem .75rem;
+  font-size: .8125rem;
+  color: var(--bs-body-color);
+  background: rgba(var(--bs-primary-rgb), .06);
+  border-block-end: 1px solid rgba(var(--bs-primary-rgb), .18);
+
+  > .bx {
+    color: var(--bs-primary);
+    font-size: 1.1rem;
+  }
+
+  label {
+    margin: 0;
+    font-weight: 500;
+  }
+
+  input[type="number"] {
+    inline-size: 4.75rem;
+  }
+}
+
+.template-corners-bar__step {
+  color: var(--bs-secondary-color);
+
+  strong {
+    color: var(--bs-body-color);
+  }
+}
+
+// While the corners are clicked, the page takes the clicks (not the markers under it).
+.corner-picker {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  cursor: crosshair;
+}
+
+.corner-picker__dot {
+  position: absolute;
+  inline-size: 14px;
+  block-size: 14px;
+  margin: -7px 0 0 -7px;
+  border: 2px solid var(--bs-primary);
+  border-radius: 50%;
+  background: rgba(var(--bs-primary-rgb), .25);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, .85);
+  pointer-events: none;
+
+  span {
+    position: absolute;
+    inset-block-start: -1.35rem;
+    inset-inline-start: 50%;
+    transform: translateX(-50%);
+    padding: 0 .3rem;
+    border-radius: .25rem;
+    color: #fff;
+    background: var(--bs-primary);
+    font-size: .6875rem;
+    font-weight: 600;
+    line-height: 1.1rem;
+  }
+}
+
+// Align's "4 corners": the dots can be dragged, and the table between them lights up.
+.align-corners-bar {
+  border: 1px solid rgba(var(--bs-primary-rgb), .18);
+  border-radius: .5rem;
+  margin-block-end: .5rem;
+}
+
+.align-corners-bar__actions {
+  display: flex;
+  gap: .4rem;
+}
+
+.corner-picker__area {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  overflow: visible;
+  pointer-events: none;
+
+  polygon {
+    fill: none;
+    stroke: var(--bs-primary);
+    stroke-width: 2;
+    stroke-dasharray: 6 4;
+  }
+}
+
+.corner-picker.is-closed .corner-picker__area polygon {
+  fill: rgba(var(--bs-primary-rgb), .14);
+  stroke-dasharray: none;
+}
+
+.corner-picker--movable .corner-picker__dot {
+  inline-size: 18px;
+  block-size: 18px;
+  margin: -9px 0 0 -9px;
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
+
+  &:hover {
+    background: rgba(var(--bs-primary-rgb), .45);
+  }
+}
+
+// A dot double-clicked onto the outline where the page curls: smaller than a
+// corner, with no number, solid so it reads as a bend point.
+.corner-picker--movable .corner-picker__dot--extra {
+  inline-size: 12px;
+  block-size: 12px;
+  margin: -6px 0 0 -6px;
+  background: var(--bs-primary);
+}
+
+.corner-picker.is-dragging,
+.corner-picker.is-dragging .corner-picker__dot {
+  cursor: grabbing;
+}
+
+// The dot Delete or Backspace removes (the one put or pressed last): ringed in
+// the app's blue, so it is clear which one goes.
+.corner-picker--movable .corner-picker__dot.is-selected {
+  background: var(--bs-primary);
+  box-shadow: 0 0 0 2px #fff, 0 0 0 5px rgba(var(--bs-primary-rgb), .45);
+}
+
+// Set scan area at work: the light sweeps over the grid inside the outline (as for
+// Snap to table), so the outline steps back: no fill, the dots faded.
+.corner-picker.is-fitting {
+  cursor: progress;
+
+  .corner-picker__area polygon {
+    fill: none;
+    stroke-opacity: .5;
+  }
+
+  .corner-picker__dot {
+    opacity: .45;
+    pointer-events: none;
+  }
+}
+
 // The panel is the only thing that scrolls: the field lists grow with it. (As
 // small scroll boxes that kept the wheel to themselves, a wheel turn over a
 // list did nothing at all, even with nothing left to scroll in it.)
@@ -11309,6 +11822,81 @@ $dashboard-reveal-step: 40ms;
   font-size: .6875rem;
 }
 
+// The book's register fields a layout must read: ticked once a column fills it,
+// a small "+ name" button while it is missing.
+.template-needed-columns {
+  margin-block-end: .75rem;
+  padding: .5rem .625rem;
+  border: 1px solid var(--bs-border-color);
+  border-radius: .5rem;
+  background: var(--bs-tertiary-bg, var(--bs-light));
+}
+
+.template-needed-columns__head {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  margin-block-end: .375rem;
+
+  .btn {
+    padding-block: .125rem;
+    font-size: .75rem;
+  }
+}
+
+.template-needed-columns__title {
+  color: var(--bs-heading-color);
+  font-size: .75rem;
+  font-weight: 600;
+  letter-spacing: .02em;
+  text-transform: uppercase;
+}
+
+.template-needed-columns__count {
+  color: var(--bs-secondary-color);
+  font-size: .75rem;
+}
+
+.template-needed-columns__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem;
+}
+
+.template-needed-columns__item {
+  display: inline-flex;
+  align-items: center;
+  gap: .125rem;
+  font-size: .75rem;
+  line-height: 1.2;
+}
+
+.template-needed-columns__hint {
+  margin-block-start: .375rem;
+  color: var(--bs-secondary-color);
+  font-size: .6875rem;
+  line-height: 1.3;
+}
+
+.template-needed-columns__add {
+  display: inline-flex;
+  align-items: center;
+  gap: .125rem;
+  padding: .125rem .4375rem;
+  border: 1px dashed var(--bs-border-color);
+  border-radius: 999px;
+  background: var(--bs-body-bg);
+  color: var(--bs-body-color);
+  font-size: .75rem;
+  cursor: pointer;
+
+  &:hover,
+  &:focus-visible {
+    border-color: var(--bs-primary);
+    color: var(--bs-primary);
+  }
+}
+
 // Two pages: the Fields card is one person's record, page 1's part then
 // page 2's (order is set from the script: the page being edited may be 2).
 .template-person-record {
@@ -11410,11 +11998,13 @@ $dashboard-reveal-step: 40ms;
     margin-block-end: .5rem;
   }
 
-  // Name and Rows: the same label width, so both controls start at the same edge
-  // (outranks the ledger card's auto-sized label).
+  // Name, Rows, Gridlines, Preset: the same label width, so every control starts
+  // at the same edge (outranks the ledger card's auto-sized label). Wide enough for
+  // "Gridlines" on one line; a label never wraps.
   &.template-ledger-card .document-grid-card__line .document-grid-card__label {
-    flex: 0 0 2.75rem;
-    inline-size: 2.75rem;
+    flex: 0 0 3.75rem;
+    inline-size: 3.75rem;
+    white-space: nowrap;
   }
 
   .template-layout-name .form-control {
@@ -11489,7 +12079,9 @@ $dashboard-reveal-step: 40ms;
 
 // The side panel never gets too narrow for its controls: at least 20rem, a
 // quarter of the page on a large monitor, at most 26rem. The page takes the rest.
-@media (min-width: 1200px) {
+// From 992px, where the two sit side by side (a third, col-lg-4, was too narrow
+// for Rows and Tilt on a laptop with the menu open).
+@media (min-width: 992px) {
   .template-builder-grid {
     flex-wrap: nowrap;
 
@@ -11594,6 +12186,52 @@ $dashboard-reveal-step: 40ms;
 
   &:focus {
     border-color: var(--bs-primary);
+  }
+}
+
+// A register column whose field is set: its name only (double-click to change).
+.template-builder-field-label {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  padding: .25rem .5rem;
+  overflow: hidden;
+  color: var(--bs-heading-color);
+  font-size: .8125rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: default;
+}
+
+// A register column's field, picked from the register's list (no typing).
+.template-builder-field-pick {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  padding-block: .2rem;
+  border-color: transparent;
+  background-color: transparent;
+  font-size: .8125rem;
+  text-overflow: ellipsis;
+
+  &:hover,
+  &:focus {
+    border-color: var(--bs-border-color);
+    background-color: var(--bs-paper-bg);
+  }
+
+  &:focus {
+    border-color: var(--bs-primary);
+  }
+
+  // No field picked yet: stands out, so none is forgotten.
+  &.is-unassigned {
+    border-color: rgba(var(--bs-warning-rgb), .55);
+    border-style: dashed;
+    color: var(--bs-secondary-color);
+  }
+
+  // "Other…": the name box beside it takes the room.
+  &:not(.d-none) + .template-builder-field-name:not(.d-none) {
+    flex: 1 1 0;
   }
 }
 
@@ -11913,9 +12551,8 @@ $dashboard-reveal-step: 40ms;
     display: flex;
   }
 
-  // Verify's tools that change the outlines stay in Verify, and the narrow
-  // scan has no room for Verify's colour key.
-  .validation-add-field,
+  // Add missed field and Group fields work here too (Check & Save is the one
+  // step after Align); the narrow scan has no room for the colour key.
   .validation-document-pane .validation-pane__hint {
     display: none;
   }
@@ -11973,12 +12610,14 @@ $dashboard-reveal-step: 40ms;
 // enough to show them side by side. Each starts where its layout always put it
 // (set again by attachSplit in workspace.blade.php): Align's page 3 parts of 4
 // (2 of 3 below 1200px), Verify's 1.04 : .96 (two pages 1.4 : .9). The right
-// pane keeps room for its controls however far the bar is dragged.
+// pane keeps room for its controls however far the bar is dragged: Align's at
+// least 20rem, as wide as the Template Builder's panel, so on a laptop (or a
+// window with the menu open) Rows and Tilt keep their numbers.
 @media (min-width: 992px) {
   .field-marker-comparison-grid {
     --align-page-width: 75%;
 
-    grid-template-columns: minmax(0, min(var(--align-page-width), 100% - 14rem - .875rem)) .875rem minmax(0, 1fr);
+    grid-template-columns: minmax(0, min(var(--align-page-width), 100% - 20rem - .875rem)) .875rem minmax(0, 1fr);
     gap: 0;
   }
 
@@ -12015,6 +12654,514 @@ $dashboard-reveal-step: 40ms;
   flex-wrap: wrap;
   align-items: center;
   gap: .5rem;
+}
+
+// Check & Save: the picked cell's handwriting above the table. The crop TrOCR
+// read on its paper, what it read, the field's tools, and the Checked pill.
+// Its border says where the cell stands, the same all round: green (checked),
+// orange (read unsure, not checked), grey (not checked yet).
+.review-inspector {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin: .75rem 1rem;
+  padding: .75rem 1rem;
+  border: 1px solid var(--bs-border-color);
+  border-radius: .75rem;
+  background: var(--bs-paper-bg);
+  box-shadow: 0 1px 2px rgba(var(--crms-ink-rgb), .06), 0 4px 14px rgba(var(--crms-ink-rgb), .05);
+  transition: border-color .15s ease;
+
+  &.is-low {
+    border-color: rgba(var(--bs-warning-rgb), .75);
+  }
+
+  &.is-checked {
+    border-color: rgba(var(--bs-success-rgb), .6);
+  }
+}
+
+.review-inspector__fields {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: .75rem;
+  min-inline-size: 0;
+}
+
+.review-inspector__field {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  min-inline-size: 0;
+}
+
+// The crop on its paper: a click opens it larger.
+.review-inspector__crop {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  inline-size: 15rem;
+  max-inline-size: 42%;
+  block-size: 4.25rem;
+  padding: .25rem;
+  overflow: hidden;
+  border: 1px solid rgba(var(--crms-ink-rgb), .12);
+  border-radius: .5rem;
+  background: #f6efe1;
+  cursor: zoom-in;
+
+  img {
+    max-inline-size: 100%;
+    max-block-size: 100%;
+    object-fit: contain;
+    mix-blend-mode: multiply;
+  }
+
+  .review-inspector__zoom {
+    position: absolute;
+    inset-block-end: .25rem;
+    inset-inline-end: .25rem;
+    display: inline-flex;
+    padding: .125rem;
+    border-radius: .375rem;
+    color: var(--bs-body-color);
+    background: rgba(255, 255, 255, .85);
+    font-size: .875rem;
+    opacity: 0;
+    transition: opacity .15s ease;
+  }
+
+  &:hover .review-inspector__zoom,
+  &:focus-visible .review-inspector__zoom {
+    opacity: 1;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--review-pick, var(--bs-primary));
+    outline-offset: 2px;
+  }
+
+  &.is-deleted {
+    gap: .375rem;
+    color: var(--bs-danger-text-emphasis);
+    background: rgba(var(--bs-danger-rgb), .06);
+    font-size: .8125rem;
+    cursor: default;
+  }
+}
+
+.review-inspector__body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: .25rem;
+  min-inline-size: 0;
+  font-size: .8125rem;
+}
+
+.review-inspector__title {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  min-inline-size: 0;
+
+  strong {
+    overflow: hidden;
+    color: var(--bs-heading-color);
+    font-size: .875rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.review-inspector__reading {
+  overflow: hidden;
+  color: var(--bs-secondary-color);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  b {
+    color: var(--bs-body-color);
+    font-weight: 500;
+  }
+}
+
+.review-inspector__warn {
+  color: var(--bs-danger-text-emphasis);
+
+  &:empty {
+    display: none;
+  }
+}
+
+// The field's tools and its person, on one quiet line.
+.review-inspector__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .375rem .5rem;
+  margin-block-start: .25rem;
+}
+
+.review-inspector__tool {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  padding: .1875rem .5rem;
+  border: 1px solid transparent;
+  border-radius: .375rem;
+  color: var(--bs-secondary-color);
+  background: rgba(var(--crms-ink-rgb), .04);
+  font-size: .75rem;
+  line-height: 1.4;
+  transition: color .15s ease, background-color .15s ease, border-color .15s ease;
+
+  .icon-base {
+    font-size: .875rem;
+  }
+
+  &:hover,
+  &:focus-visible {
+    color: var(--bs-primary);
+    background: rgba(var(--bs-primary-rgb), .08);
+    border-color: rgba(var(--bs-primary-rgb), .2);
+  }
+
+  &.is-danger:hover,
+  &.is-danger:focus-visible {
+    color: var(--bs-danger);
+    background: rgba(var(--bs-danger-rgb), .08);
+    border-color: rgba(var(--bs-danger-rgb), .2);
+  }
+}
+
+.review-inspector__note {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: .5rem;
+  margin: 0;
+  color: var(--bs-secondary-color);
+  font-size: .8125rem;
+
+  .icon-base {
+    flex: none;
+    font-size: 1.125rem;
+  }
+}
+
+// Checked: a pill that turns green once the value is checked.
+.review-inspector__check {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: .5rem;
+  margin: 0;
+  padding: .4375rem .75rem;
+  border: 1px solid var(--bs-border-color);
+  border-radius: 999px;
+  color: var(--bs-body-color);
+  background: var(--bs-paper-bg);
+  font-size: .8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color .15s ease, background-color .15s ease, border-color .15s ease;
+  user-select: none;
+
+  .form-check-input {
+    inline-size: 1.125rem;
+    block-size: 1.125rem;
+    margin: 0;
+  }
+
+  kbd {
+    padding: .0625rem .375rem;
+    border: 1px solid var(--bs-border-color);
+    border-radius: .25rem;
+    color: var(--bs-secondary-color);
+    background: rgba(var(--crms-ink-rgb), .04);
+    box-shadow: none;
+    font-size: .6875rem;
+    font-weight: 500;
+  }
+
+  &:hover {
+    border-color: rgba(var(--bs-success-rgb), .5);
+  }
+
+  &:has(.form-check-input:checked) {
+    border-color: rgba(var(--bs-success-rgb), .55);
+    color: var(--bs-success-text-emphasis);
+    background: rgba(var(--bs-success-rgb), .1);
+
+    .form-check-input {
+      border-color: var(--bs-success);
+      background-color: var(--bs-success);
+    }
+  }
+
+  &:has(.form-check-input:disabled) {
+    opacity: .55;
+    cursor: default;
+  }
+}
+
+// Check & Save's strip, compact: one short band above the table, so the table
+// keeps the height. Crop, then the name with its reading and tools on two lines,
+// then the Checked pill.
+.review-pane .review-inspector {
+  gap: .75rem;
+  margin: .5rem .75rem;
+  padding: .375rem .625rem;
+  border-radius: .625rem;
+  box-shadow: 0 1px 2px rgba(var(--crms-ink-rgb), .05);
+}
+
+.review-pane .review-inspector__fields {
+  gap: .375rem;
+}
+
+.review-pane .review-inspector__field {
+  gap: .75rem;
+}
+
+.review-pane .review-inspector__crop {
+  inline-size: auto;
+  max-inline-size: 30%;
+  block-size: 2.25rem;
+  padding: .125rem;
+  border-radius: .375rem;
+}
+
+.review-pane .review-inspector__body {
+  flex-flow: row wrap;
+  align-items: center;
+  gap: .125rem .625rem;
+  font-size: .75rem;
+}
+
+.review-pane .review-inspector__title strong {
+  font-size: .8125rem;
+}
+
+// The name and the reading share the first line; the tools take the second.
+.review-pane .review-inspector__reading {
+  flex: 1 1 8rem;
+  min-inline-size: 0;
+}
+
+.review-pane .review-inspector__warn {
+  flex-basis: 100%;
+}
+
+.review-pane .review-inspector__actions {
+  flex: 1 0 100%;
+  flex-wrap: nowrap;
+  gap: .375rem;
+  margin: 0;
+}
+
+.review-pane .review-inspector__tool {
+  // Plain text links: no chip behind them.
+  padding: 0;
+  border: 0;
+  background: none;
+  white-space: nowrap;
+
+  &:hover,
+  &:focus-visible {
+    border: 0;
+    background: none;
+    text-decoration: underline;
+  }
+
+  &.is-danger:hover,
+  &.is-danger:focus-visible {
+    background: none;
+  }
+}
+
+.review-pane .review-inspector__actions {
+  gap: .875rem;
+}
+
+.review-pane .review-inspector__check {
+  gap: .375rem;
+  padding: .25rem .625rem;
+  font-size: .75rem;
+
+  .form-check-input {
+    inline-size: 1rem;
+    block-size: 1rem;
+  }
+}
+
+.review-pane .review-inspector__note {
+  font-size: .75rem;
+}
+
+// Check & Save: writing that could not be placed in a row, above the table.
+.review-unplaced {
+  display: flex;
+  flex-direction: column;
+  gap: .5rem;
+  margin: .75rem 1rem 0;
+  padding: .625rem .875rem;
+  border: 1px solid rgba(var(--bs-danger-rgb), .35);
+  border-radius: .75rem;
+  background: rgba(var(--bs-danger-rgb), .04);
+  font-size: .8125rem;
+}
+
+// The header folds the list away: a button with no button look.
+.review-unplaced__head {
+  display: flex;
+  align-items: flex-start;
+  inline-size: 100%;
+  gap: .5rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--bs-body-color);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+
+  .icon-base {
+    flex: none;
+    color: var(--bs-danger);
+    font-size: 1.125rem;
+  }
+
+  strong {
+    color: var(--bs-danger-text-emphasis);
+  }
+
+  &:focus-visible {
+    border-radius: .375rem;
+    outline: 2px solid rgba(var(--bs-danger-rgb), .5);
+    outline-offset: 2px;
+  }
+
+  .review-unplaced__title {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+  }
+
+  // Folded: one line, "6 fields need a row" and the chevron.
+  .review-unplaced.is-collapsed & .review-unplaced__hint {
+    display: none;
+  }
+
+  .review-unplaced__chevron {
+    margin-inline-start: auto;
+    color: var(--bs-secondary-color);
+    transition: transform .2s ease;
+  }
+
+  .review-unplaced.is-collapsed & .review-unplaced__chevron {
+    transform: rotate(-90deg);
+  }
+}
+
+.review-unplaced__panel {
+  display: flex;
+  flex-direction: column;
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .review-unplaced__head .review-unplaced__chevron {
+    transition: none;
+  }
+}
+
+.review-unplaced__list {
+  display: flex;
+  flex-direction: column;
+  gap: .5rem;
+  max-block-size: 12rem;
+  overflow-y: auto;
+}
+
+.review-unplaced__item {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  padding: .375rem .5rem;
+  border-radius: .5rem;
+  background: var(--bs-paper-bg);
+}
+
+.review-unplaced__crop {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  inline-size: 9rem;
+  block-size: 2.75rem;
+  padding: .125rem;
+  overflow: hidden;
+  border: 1px solid rgba(var(--crms-ink-rgb), .12);
+  border-radius: .375rem;
+  background: #f6efe1;
+  cursor: pointer;
+
+  img {
+    max-inline-size: 100%;
+    max-block-size: 100%;
+    object-fit: contain;
+    mix-blend-mode: multiply;
+  }
+}
+
+// Person and Column of the picked cell's field, under its tools: moves the field.
+.review-inspector__place {
+  max-inline-size: 24rem;
+  margin-block-start: .375rem;
+}
+
+.review-unplaced__body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: .25rem;
+  min-inline-size: 0;
+
+  .validation-field__place {
+    margin: 0;
+  }
+}
+
+.review-unplaced__reading {
+  overflow: hidden;
+  color: var(--bs-secondary-color);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  b {
+    color: var(--bs-body-color);
+    font-weight: 500;
+  }
+}
+
+.review-check-all {
+  display: inline-flex;
+  align-items: center;
+  gap: .375rem;
+  margin: 0;
+  font-size: .8125rem;
+  cursor: pointer;
+
+  .form-check-input {
+    margin: 0;
+  }
 }
 
 .review-table-scroll {
@@ -12230,12 +13377,20 @@ body.review-table-dragging {
     z-index: 3;
   }
 
-  // The picked cell's row: orange, as its person on the scan.
+  // The picked cell's row: a light blue, as the picked cell (orange is kept for
+  // values read with low confidence, so the two are never confused).
   tr.is-active > .review-table__row-head {
-    color: var(--bs-warning-text-emphasis);
+    color: var(--review-pick, var(--bs-primary));
     font-weight: 600;
     // Solid: the Row column stays over the cells as the table scrolls sideways.
-    background: linear-gradient(rgba(var(--bs-warning-rgb), .22), rgba(var(--bs-warning-rgb), .22)), var(--bs-paper-bg);
+    background: linear-gradient(rgba(var(--review-pick-rgb, 37, 99, 235), .22), rgba(var(--review-pick-rgb, 37, 99, 235), .22)), var(--bs-paper-bg);
+  }
+
+  // A row with every value it read checked: a green tick after its number (kept
+  // when the row is picked, whose blue shows through the number's colour).
+  // Only a bar on the left: the row number itself stays exactly as it was.
+  tr.is-row-checked > .review-table__row-head {
+    box-shadow: inset 3px 0 0 var(--bs-success);
   }
 
   tbody .review-table__row-head,
@@ -12264,6 +13419,16 @@ body.review-table-dragging {
   background: var(--bs-paper-bg);
   outline: 0;
 
+  // Checked against the handwriting: light green, the text as it is.
+  &.is-checked {
+    background-color: rgba(var(--bs-success-rgb), .1);
+  }
+
+  // Read with low confidence and not checked yet: filled light orange, to look at first.
+  &.is-low {
+    background-color: rgba(var(--bs-orange-rgb, 253, 126, 20), .12);
+  }
+
   &.is-empty {
     background: rgba(var(--bs-warning-rgb), .14);
   }
@@ -12274,26 +13439,41 @@ body.review-table-dragging {
   }
 
   // A misread date repaired from its column (one stray digit): red, as any date
-  // that is not as written on the scan, with a bar on its edge, to check.
+  // that is not as written on the scan, to check.
   &.is-guessed {
     color: var(--bs-danger-text-emphasis);
     background: rgba(var(--bs-danger-rgb), .13);
-    box-shadow: inset 3px 0 0 rgba(var(--bs-danger-rgb), .9);
   }
 
   tr.is-active > &.is-guessed {
     background-color: rgba(var(--bs-danger-rgb), .16);
   }
 
-  // Not ticked Verified: shown, but not saved or downloaded (greyed, in italics).
+  // Not checked yet: shown, but not saved or downloaded (greyed, in italics).
   &.is-unverified {
     color: rgba(var(--bs-secondary-rgb), .75);
     font-style: italic;
   }
 
-  // The rest of the picked cell's row: orange.
+  // Shown, not typed into (step 4's book_no and page_no come from step 1): a soft grey.
+  &.is-readonly {
+    color: var(--bs-secondary-color);
+    background-color: rgba(var(--crms-ink-rgb), .035);
+    cursor: default;
+  }
+
+  // The rest of the picked cell's row: a light blue (each cell's own colour shows over it).
   tr.is-active > & {
-    background-color: rgba(var(--bs-warning-rgb), .16);
+    background-color: rgba(var(--review-pick-rgb, 37, 99, 235), .12);
+  }
+
+  tr.is-active > &.is-low {
+    background-color: rgba(var(--bs-orange-rgb, 253, 126, 20), .2);
+  }
+
+  // A checked cell stays green in the picked row.
+  tr.is-active > &.is-checked {
+    background-color: rgba(var(--bs-success-rgb), .16);
   }
 
   tr.is-active > &.is-empty {
@@ -12301,8 +13481,11 @@ body.review-table-dragging {
   }
 
   // Emptied by the reviewer (Delete, cut): red, over the row's orange.
+  // A deleted crop shows red the same way (nothing is typed in its cell yet).
   &.is-cleared,
-  tr.is-active > &.is-cleared {
+  &.is-crop-deleted,
+  tr.is-active > &.is-cleared,
+  tr.is-active > &.is-crop-deleted {
     color: var(--bs-danger-text-emphasis);
     background-color: rgba(var(--bs-danger-rgb), .13);
   }
@@ -12319,14 +13502,17 @@ body.review-table-dragging {
 
   &.is-active,
   tr.is-active > &.is-active {
-    background-color: rgba(var(--review-pick-rgb), .16);
+    background-color: rgba(var(--review-pick-rgb), .22);
     box-shadow: inset 0 0 0 2px var(--review-pick);
   }
 
   // Emptied and picked: still red; the blue frame marks the pick.
   &.is-selected.is-cleared,
   &.is-active.is-cleared,
-  tr.is-active > &.is-active.is-cleared {
+  &.is-selected.is-crop-deleted,
+  &.is-active.is-crop-deleted,
+  tr.is-active > &.is-active.is-cleared,
+  tr.is-active > &.is-active.is-crop-deleted {
     background-color: rgba(var(--bs-danger-rgb), .16);
   }
 
@@ -12416,9 +13602,44 @@ body.is-resizing-column {
 
 .review-field-map__row {
   display: grid;
-  grid-template-columns: minmax(0, 9.5rem) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 10.5rem) minmax(0, 1fr);
   gap: .5rem;
   align-items: center;
+
+  // A long field name (parents_marriage_place) wraps instead of being cut off.
+  .form-label {
+    overflow: visible;
+    white-space: normal;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+  }
+}
+
+// Tablets: one field per line, the list as wide as the window allows.
+@media (max-width: 767.98px) {
+  .review-field-map {
+    inline-size: calc(100vw - 16px);
+    padding: .875rem !important;
+  }
+
+  .review-field-map__rows {
+    grid-template-columns: 1fr;
+  }
+}
+
+// Phones: each field's name above its list.
+@media (max-width: 479.98px) {
+  .review-field-map__row {
+    grid-template-columns: 1fr;
+    gap: .2rem;
+    padding-block: .2rem;
+  }
+
+  .review-field-map__notice {
+    flex-wrap: wrap;
+
+    .btn-link { margin-inline-start: 0 !important; }
+  }
 }
 
 // "Delete column …?" under an added column's ×: Cancel / Delete (ReviewTable._confirmRemove).
@@ -12540,5 +13761,100 @@ body.is-resizing-column {
     .review-pane {
       min-block-size: 32rem;
     }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// CRMS dialogs (resources/js/dialog.js): in place of the browser's confirm()
+// and alert(). Centred, an icon in a soft circle, buttons in the middle.
+// ---------------------------------------------------------------------------
+.crms-dialog {
+  --crms-dialog-tone: var(--bs-primary);
+  --crms-dialog-tone-rgb: var(--bs-primary-rgb);
+  z-index: 1070;
+
+  &--warning {
+    --crms-dialog-tone: var(--bs-warning);
+    --crms-dialog-tone-rgb: var(--bs-warning-rgb);
+  }
+
+  &--danger {
+    --crms-dialog-tone: var(--bs-danger);
+    --crms-dialog-tone-rgb: var(--bs-danger-rgb);
+  }
+
+  &--info {
+    --crms-dialog-tone: var(--bs-info);
+    --crms-dialog-tone-rgb: var(--bs-info-rgb);
+  }
+}
+
+.modal-backdrop.crms-dialog-backdrop {
+  z-index: 1065;
+}
+
+.crms-dialog__dialog {
+  max-inline-size: 27rem;
+  margin-inline: auto;
+  padding-inline: 1rem;
+}
+
+.crms-dialog__body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 2.25rem 1.75rem 1.25rem;
+}
+
+.crms-dialog__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 3.5rem;
+  block-size: 3.5rem;
+  margin-block-end: 1rem;
+  border-radius: 50%;
+  background: rgba(var(--crms-dialog-tone-rgb), 0.16);
+  color: var(--crms-dialog-tone);
+  font-size: 1.75rem;
+}
+
+.crms-dialog__title {
+  margin-block-end: 0.5rem;
+}
+
+.crms-dialog__message {
+  margin-block-end: 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.crms-dialog__details {
+  align-self: stretch;
+  margin: 1rem 0 0;
+  padding: 0.75rem 1rem 0.75rem 2rem;
+  border-radius: 0.5rem;
+  background: var(--bs-tertiary-bg, rgba(0, 0, 0, 0.04));
+  font-size: 0.875rem;
+
+  li + li {
+    margin-block-start: 0.25rem;
+  }
+}
+
+.crms-dialog__footer {
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0 1.75rem 1.75rem;
+  border-block-start: 0;
+
+  > .btn {
+    margin: 0;
+    min-inline-size: 7rem;
+  }
+
+  @media (max-width: 400px) {
+    flex-direction: column-reverse;
+    align-items: stretch;
   }
 }

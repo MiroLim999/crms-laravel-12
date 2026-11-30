@@ -17,8 +17,9 @@ services:
   ocr:
     build:
       args:
-        # CUDA 12.4 build of torch 2.6.0, the one the Windows environment uses.
-        TORCH_BUILD: cu124
+        # CUDA 12.6 build of torch 2.14.0 (2.14 has no CUDA 12.4 build). Needs an
+        # NVIDIA driver from 560 on.
+        TORCH_BUILD: cu126
     image: crms-ocr-gpu
     deploy:
       resources:

@@ -32,7 +32,7 @@ class TwoPageRecordTest extends TestCase
         Storage::fake('local');
         OcrModel::create(['key' => 'test-model', 'label' => 'Test model']);
 
-        $this->actingAs(User::factory()->superAdmin()->create())->post(route('templates.store'), [
+        $this->actingAs(User::factory()->create())->post(route('templates.store'), [
             'name' => 'Death register',
             'doc_type' => DocumentType::Death->value,
             'page_ratio' => 11 / 8.5,
@@ -48,8 +48,7 @@ class TwoPageRecordTest extends TestCase
 
         $this->template = DocumentTemplate::firstOrFail();
         $this->assertTrue($this->template->is_active);
-        // The duplicate file check is off unless an account turns it on.
-        $this->account = User::factory()->superAdmin()->create(['duplicate_file_check' => true]);
+        $this->account = User::factory()->create();
     }
 
     /**
@@ -268,53 +267,6 @@ class TwoPageRecordTest extends TestCase
         $this->assertSame(0, CivilRecord::count());
     }
 
-    public function test_both_pages_of_a_saved_spread_count_as_saved(): void
-    {
-        $this->postSpread()->assertCreated();
-        $record = CivilRecord::firstOrFail();
-
-        $pages = $this->actingAs($this->account)
-            ->getJson(route('documents.sources.pages', str_repeat('ab', 32)))
-            ->assertOk()
-            ->json('pages');
-
-        $this->assertSame([1, 2], array_column($pages, 'page'));
-        $this->assertSame([$record->getKey(), $record->getKey()], array_column($pages, 'recordId'));
-    }
-
-    public function test_a_page_saved_in_a_spread_is_not_saved_again_without_asking(): void
-    {
-        $this->postSpread()->assertCreated();
-        $record = CivilRecord::firstOrFail();
-
-        // Page 2 alone.
-        [$page, $line] = $this->readPage('again-2');
-        $this->actingAs($this->account)->withHeader('Accept', 'application/json')
-            ->post(route('documents.store'), [
-                'doc_type' => DocumentType::Death->value,
-                'document_template_id' => $this->template->getKey(),
-                'ocr_model_key' => 'test-model',
-                'scan' => UploadedFile::fake()->create('book (page 2).pdf', 12, 'application/pdf'),
-                'allow_missing' => true,
-                'document_page_id' => $page->getKey(),
-                'source_name' => 'book.pdf',
-                'source_page' => 2,
-                'source_page_count' => 4,
-                'source_hash' => str_repeat('ab', 32),
-                'fields' => [$this->field('Deceased', 'Juan Cruz', $line)],
-            ])
-            ->assertStatus(409)
-            ->assertJsonPath('duplicate_page', true)
-            ->assertJsonPath('record.page', 2)
-            ->assertJsonPath('record.recordId', $record->getKey())
-            ->assertJsonPath('message', "Page 2 of this file is already saved as record #{$record->getKey()}.");
-
-        // The same spread again: asked about, and saved once the user says so.
-        $this->postSpread()->assertStatus(409)->assertJsonPath('record.page', 1);
-        $this->postSpread(['allow_duplicate' => true])->assertCreated();
-        $this->assertSame(2, CivilRecord::count());
-    }
-
     public function test_a_single_page_record_has_no_extra_pages(): void
     {
         [$first, $firstLine, $firstScan] = $this->readPage('only');
@@ -340,7 +292,7 @@ class TwoPageRecordTest extends TestCase
     {
         [$first, $firstLine, $firstScan] = $this->readPage('p1');
         [$second, $secondLine, $secondScan] = $this->readPage('p2');
-        $second->update(['created_by' => User::factory()->superAdmin()->create()->getKey()]);
+        $second->update(['created_by' => User::factory()->create()->getKey()]);
 
         $this->actingAs($this->account)->withHeader('Accept', 'application/json')
             ->post(route('documents.store'), [
@@ -365,7 +317,7 @@ class TwoPageRecordTest extends TestCase
     /** A second published-or-draft layout of the type, to be page 2. */
     private function pageTwoLayout(string $fieldName): DocumentTemplate
     {
-        $this->actingAs(User::factory()->superAdmin()->create())->post(route('templates.store'), [
+        $this->actingAs(User::factory()->create())->post(route('templates.store'), [
             'name' => 'Death register - right page',
             'doc_type' => DocumentType::Death->value,
             'page_ratio' => 11 / 8.5,
@@ -383,7 +335,7 @@ class TwoPageRecordTest extends TestCase
     public function test_a_template_can_name_another_layout_as_its_page_two(): void
     {
         $right = $this->pageTwoLayout('Informant');
-        $admin = User::factory()->superAdmin()->create();
+        $admin = User::factory()->create();
 
         $this->actingAs($admin)->put(route('templates.update', $this->template), [
             'name' => $this->template->name,
@@ -496,7 +448,7 @@ class TwoPageRecordTest extends TestCase
 
     public function test_the_builder_saves_both_pages_of_a_two_page_layout(): void
     {
-        $admin = User::factory()->superAdmin()->create();
+        $admin = User::factory()->create();
         $pageTwo = [
             'grouping_mode' => 'custom',
             'fields' => [['name' => 'Informant', 'x' => 0.2, 'y' => 0.2, 'width' => 0.3, 'height' => 0.05, 'role' => 'name']],
@@ -534,7 +486,7 @@ class TwoPageRecordTest extends TestCase
 
     public function test_a_bad_page_two_is_reported_and_nothing_is_saved(): void
     {
-        $this->actingAs(User::factory()->superAdmin()->create())
+        $this->actingAs(User::factory()->create())
             ->post(route('templates.store'), $this->builderPayload('Broken spread', [
                 'grouping_mode' => 'auto',
                 'fields' => [['name' => 'Informant', 'x' => 0.9, 'y' => 0.2, 'width' => 0.3, 'height' => 0.05]],

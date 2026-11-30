@@ -6,6 +6,7 @@ use App\Enums\RecordStatus;
 use App\Models\AuditLog;
 use App\Models\BirthRecord;
 use App\Models\CivilRecord;
+use App\Support\FileVault;
 use App\Models\DeathRecord;
 use App\Models\DocumentTypeDefinition;
 use App\Models\MarriageRecord;
@@ -66,8 +67,8 @@ class RecordController extends Controller
             'batch' => ['nullable', 'string', 'regex:/^(single|[1-9][0-9]{0,9})$/'],
             // A register book of the chosen type (birth, death, marriage): its records.
             'book' => ['nullable', 'string', 'max:32'],
-            'from' => ['nullable', 'date'],
-            'to' => ['nullable', 'date', 'after_or_equal:from'],
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from'],
         ];
     }
 
@@ -116,12 +117,17 @@ class RecordController extends Controller
 
         return $model === null
             ? []
-            : $model::query()->distinct()->pluck('book_no')->filter()->sort(SORT_NATURAL)->values()->all();
+            : $model::query()->distinct()->pluck('book_no')
+                // Book 0 is a book: only no book at all is left out (filter() would drop "0").
+                ->filter(fn ($book) => $book !== null && trim((string) $book) !== '')
+                ->map(fn ($book) => (string) $book)->sort(SORT_NATURAL)->values()->all();
     }
 
     public function index(Request $request): View
     {
-        $validator = Validator::make($request->all(), $this->filterRules(), [], ['q' => 'search', 'from' => 'from date', 'to' => 'to date']);
+        $validator = Validator::make($request->all(), $this->filterRules(), [
+            'date_format' => 'The :attribute must be written yyyy-mm-dd, for example 1957-02-11.',
+        ], ['q' => 'search', 'from' => 'from date', 'to' => 'to date']);
 
         // The filters come from the query string, so an edited URL can carry a
         // bad one. Its message is shown on this page and the filter left out,
@@ -157,6 +163,10 @@ class RecordController extends Controller
             'documentTypes' => DocumentTypeDefinition::ordered(),
             // The Book filter, shown once a register type (birth, death, marriage) is picked.
             'books' => $this->booksOf($filters['type'] ?? null),
+            // "Download one book as CSV": each register type's book numbers.
+            'booksByType' => collect(['birth', 'death', 'marriage'])
+                ->mapWithKeys(fn (string $type) => [$type => $this->booksOf($type)])
+                ->all(),
         ]);
     }
 
@@ -338,6 +348,13 @@ class RecordController extends Controller
             }
         }
 
+        // Who looked at whose record is part of the trail for a civil registry.
+        app(AuditLogger::class)->log(
+            'record.viewed',
+            $record,
+            description: 'Opened '.$record->typeShortLabel().': '.$record->title().'.',
+        );
+
         return view('records.show', [
             'record' => $record,
             'fieldGroups' => $fieldGroups,
@@ -384,7 +401,7 @@ class RecordController extends Controller
             fwrite($handle, "\u{FEFF}");
             fputcsv($handle, $table['header']);
             foreach ($table['rows'] as $row) {
-                fputcsv($handle, $row);
+                fputcsv($handle, array_map([CsvCell::class, 'forCsv'], $row));
             }
             fclose($handle);
         }, $csv->filename($record), [
@@ -461,7 +478,7 @@ class RecordController extends Controller
                 $row = [];
                 foreach ($columns as $column) {
                     // A value starting with = + - @ is not run as a formula by Excel.
-                    $row[] = CsvCell::safe(RegistryFields::exportCell($column, $record->getAttribute($column)));
+                    $row[] = CsvCell::forCsv(CsvCell::safe(RegistryFields::exportCell($column, $record->getAttribute($column))));
                 }
                 fputcsv($handle, $row);
             }
@@ -544,9 +561,9 @@ class RecordController extends Controller
         abort_if($record->scan_path === null, 404);
         abort_unless(Storage::disk('local')->exists($record->scan_path), 404);
 
-        return Response::file(
+        return FileVault::response(
             Storage::disk('local')->path($record->scan_path),
-            ['Content-Type' => $record->scan_mime ?? 'application/octet-stream'],
+            ['Content-Type' => $record->scan_mime ?? 'application/octet-stream', 'X-Content-Type-Options' => 'nosniff'],
         );
     }
 
@@ -562,7 +579,7 @@ class RecordController extends Controller
         abort_if($record->page_image_path === null, 404);
         abort_unless(Storage::disk('local')->exists($record->page_image_path), 404);
 
-        return Response::file(
+        return FileVault::response(
             Storage::disk('local')->path($record->page_image_path),
             ['Content-Type' => 'image/png', 'X-Content-Type-Options' => 'nosniff'],
         );
@@ -575,7 +592,7 @@ class RecordController extends Controller
         abort_if($page->page_image_path === null, 404);
         abort_unless(Storage::disk('local')->exists($page->page_image_path), 404);
 
-        return Response::file(
+        return FileVault::response(
             Storage::disk('local')->path($page->page_image_path),
             ['Content-Type' => 'image/png', 'X-Content-Type-Options' => 'nosniff'],
         );
@@ -588,7 +605,7 @@ class RecordController extends Controller
         abort_if($page->scan_path === null, 404);
         abort_unless(Storage::disk('local')->exists($page->scan_path), 404);
 
-        return Response::file(
+        return FileVault::response(
             Storage::disk('local')->path($page->scan_path),
             ['Content-Type' => $page->scan_mime ?? 'application/octet-stream', 'X-Content-Type-Options' => 'nosniff'],
         );

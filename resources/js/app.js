@@ -7,6 +7,7 @@
 
 // Bootstrap, PerfectScrollbar, and the SNEAT runtime are global-oriented scripts.
 // Keep these imports ordered by dependency rather than alphabetically.
+import './fonts'; // Public Sans, Rubik, IBM Plex Sans: served by CRMS, not Google
 import './sneat/runtime-globals';
 import './sneat/helpers';
 import './sneat/theme-config';
@@ -15,6 +16,8 @@ import './sneat/main';
 import './theme';
 import './record-search';
 import './dropdown-motion';
+import './code-spacing'; // "123 456" in the authenticator code boxes
+import './dialog'; // window.crmsDialog, in place of confirm() and alert()
 
 // Bootstrap drops body.modal-open whenever a modal closes, even while another
 // modal is still open (e.g. the scan progress window closing under "Already
