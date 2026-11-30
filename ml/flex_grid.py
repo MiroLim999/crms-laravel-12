@@ -397,7 +397,11 @@ def outline_map(corners, edge_points=None):
     corners = np.asarray(corners, float)
     h = _homography([(0, 0), (1, 0), (1, 1), (0, 1)], corners)
     if edge_points is None or len(edge_points) == 0:
-        return lambda u, v: _apply_homography(h, u, v)
+        def straight(u, v):
+            return _apply_homography(h, u, v)
+        # Where along each side (top, right, bottom, left) a dot was put: none.
+        straight.side_points = [[], [], [], []]
+        return straight
 
     from scipy.interpolate import PchipInterpolator
 
@@ -446,6 +450,8 @@ def outline_map(corners, edge_points=None):
                  + (1 - u)[..., None] * left + u[..., None] * right)
         return x + moved[..., 0], y + moved[..., 1]
 
+    # Where along each side (0..1: top and bottom left to right, the sides top to bottom) a dot was put.
+    mapped.side_points = [[dot[0] for dot in dots] for dots in sides]
     return mapped
 
 
@@ -839,7 +845,60 @@ def count_rows(image, corners, edge_points=None, evidence=None, most=200):
     return rows if best > 0.05 else None
 
 
-def fit_grid(image, xs, ys, tilt=0.0, corners=None, evidence=None, start=None, edge_points=None):
+def keep_to_outline(nodes, outline):
+    """The grid's nodes (rows, edges, 2) with its frame through every point a
+    person put on the outline, and the rest inside it.
+
+    The frame (first and last row lines, first and last column edges) runs
+    exactly through the corners and the extra dots clicked on its side, and
+    between them follows the page's rule as the fit found it: how far the fit
+    is from each clicked point is made up, shared out along the side between
+    the points (a page's curl between two dots is the rule's, not a straight
+    line's). Every other line stays where the fit put it, but never past the frame.
+
+    `outline`: outline_map's function, in the nodes' pixels.
+    """
+    nodes = np.array(nodes, float)
+    rows, edges = nodes.shape[:2]
+
+    def clicked(side, ts):
+        """The clicked points of one side, in order along it (corners at 0 and 1): (x, y) arrays."""
+        t = np.array([0.0] + sorted(ts) + [1.0])
+        u, v = [(t, 0 * t), (1 + 0 * t, t), (t, 1 + 0 * t), (0 * t, t)][side]
+        x, y = outline(u, v)
+        return np.asarray(x, float), np.asarray(y, float)
+
+    def through(line_along, line_across, at_along, at_across):
+        """A line (positions along it, positions across) moved across so it meets each clicked point."""
+        order = np.argsort(line_along)
+        here = np.interp(at_along, line_along[order], line_across[order])
+        anchors = np.argsort(at_along)
+        return line_across + np.interp(line_along, at_along[anchors], (at_across - here)[anchors])
+
+    sides = outline.side_points
+    # The outer column edges (x across, along y), then the outer row lines (y across, along x).
+    for e, side in ((0, 3), (-1, 1)):
+        px, py = clicked(side, sides[side])
+        nodes[:, e, 0] = through(nodes[:, e, 1], nodes[:, e, 0], py, px)
+    for k, side in ((0, 0), (-1, 2)):
+        px, py = clicked(side, sides[side])
+        nodes[k, :, 1] = through(nodes[k, :, 0], nodes[k, :, 1], px, py)
+    for (k, e), (u, v) in (((0, 0), (0, 0)), ((0, -1), (1, 0)), ((-1, -1), (1, 1)), ((-1, 0), (0, 1))):
+        nodes[k, e] = [float(np.asarray(value)) for value in outline(np.float64(u), np.float64(v))]
+    # Nothing outside the frame (a pixel inside it).
+    for k in range(1, rows - 1):
+        above = np.interp(nodes[k, :, 0], nodes[0, :, 0], nodes[0, :, 1])
+        below = np.interp(nodes[k, :, 0], nodes[-1, :, 0], nodes[-1, :, 1])
+        nodes[k, :, 1] = np.clip(nodes[k, :, 1], above + 1.0, np.maximum(above + 1.0, below - 1.0))
+    for e in range(1, edges - 1):
+        before = np.interp(nodes[:, e, 1], nodes[:, 0, 1], nodes[:, 0, 0])
+        after = np.interp(nodes[:, e, 1], nodes[:, -1, 1], nodes[:, -1, 0])
+        nodes[:, e, 0] = np.clip(nodes[:, e, 0], before + 1.0, np.maximum(before + 1.0, after - 1.0))
+    return nodes
+
+
+def fit_grid(image, xs, ys, tilt=0.0, corners=None, evidence=None, start=None, edge_points=None,
+             keep_outline=False):
     """Bend a ledger grid onto a page.
 
     `xs`: the layout's column edges, `ys`: its row lines, both in page pixels
@@ -850,7 +909,10 @@ def fit_grid(image, xs, ys, tilt=0.0, corners=None, evidence=None, start=None, e
     bottom-left), when a person clicked them: then no search is made, and the
     grid is bent from there. `edge_points`: with `corners`, extra page points
     clicked on the outline where the page curls (see outline_map): the grid
-    starts bent through them. `start`: the same for rows read off the page
+    starts bent through them. `keep_outline`: with `corners`, the outline as
+    clicked is the table's frame (the area to be read): the grid's outer lines
+    stay on it and the rest inside it (keep_to_outline); else the frame is
+    fitted to the page's rules like every other line. `start`: the same for rows read off the page
     (page_rows): a function taking layout points to page points, in map pixels.
 
     Returns {"nodes": array (len(ys), len(xs), 2) in page pixels, "score",
@@ -958,6 +1020,9 @@ def fit_grid(image, xs, ys, tilt=0.0, corners=None, evidence=None, start=None, e
     best["nodes"] = settle_lines(best["nodes"], h_map, v_map, scale)
     if REFINE:
         best["nodes"] = refine_rows(best["nodes"], h_map, scale)
+    if corners is not None and keep_outline:
+        best["nodes"] = keep_to_outline(best["nodes"], outline_map(
+            np.asarray(corners, float), None if edge_points is None else np.asarray(edge_points, float)))
     best["seconds"] = round(time.time() - started, 2)
     return best
 
@@ -1122,7 +1187,8 @@ def peaks(profile, count, spacing):
     return sorted(chosen)
 
 
-def grid_from_corners(image, corners, rows, columns, evidence=None, edges=None, edge_points=None):
+def grid_from_corners(image, corners, rows, columns, evidence=None, edges=None, edge_points=None,
+                      keep_outline=False):
     """A grid of `rows` rows and `columns` columns inside four clicked corners.
 
     `corners`: the table's rows area on the page (pixels), top-left,
@@ -1178,7 +1244,8 @@ def grid_from_corners(image, corners, rows, columns, evidence=None, edges=None, 
     side_height = float(np.hypot(*(corners[3] - corners[0])))
     xs = [x * top_width for x in edges]
     ys = [y * side_height for y in lines]
-    fitted = fit_grid(image, xs, ys, corners=corners, evidence=(h_map, v_map, scale), edge_points=edge_points)
+    fitted = fit_grid(image, xs, ys, corners=corners, evidence=(h_map, v_map, scale), edge_points=edge_points,
+                      keep_outline=keep_outline)
     fitted["xs"] = edges
     fitted["ys"] = lines
     return fitted

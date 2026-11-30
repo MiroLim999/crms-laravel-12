@@ -4996,6 +4996,10 @@ def corners_snap(page_path, geometry, corners, rows=None, columns=None, edge_poi
     the corners where the page curls: the grid starts bent through them
     (flex_grid.outline_map).
 
+    The outline is the area to be read ("Set scan area"): the grid's frame
+    stays on it as clicked and every other line inside it
+    (flex_grid.keep_to_outline).
+
     Returns what snap_page returns; "fitted" is always true (the person put
     the corners), and lines with hardly a printed rule under them are listed
     in fit["rows"]["estimated"] (drawn amber, to check).
@@ -5027,7 +5031,8 @@ def corners_snap(page_path, geometry, corners, rows=None, columns=None, edge_poi
         ruled = [ruled[0] + (ruled[-1] - ruled[0]) * k / rows for k in range(rows + 1)]
         geometry = _geometry_with_rows(geometry, ruled)
         ys = [y * image.size[1] for y in ruled]
-    found = flex_grid.fit_grid(image, xs, ys, corners=points, evidence=evidence, edge_points=edge_pixels)
+    found = flex_grid.fit_grid(image, xs, ys, corners=points, evidence=evidence, edge_points=edge_pixels,
+                               keep_outline=True)
     fitted, fit = _flex_answer((geometry, found, found["rows"], []), image.size, edge_of, template_rows)
     fit = {**fit, "fitted": True, "corners": True, "rows": {**fit["rows"], "counted": counted is not None}}
     return {
@@ -5043,11 +5048,12 @@ def _corners_fresh_grid(image, geometry, corners, rows, columns, edge_points=Non
     inside the corners (corners_grid), as snap_page answers. `counted`: the
     rows were counted on the page, not typed."""
     if not columns:
-        raise ValueError("This page has no columns: type how many columns the table has, then press Fit grid.")
+        raise ValueError("This page has no columns: type how many columns the table has, then press Set scan area.")
     if not rows:
         raise ValueError("No row lines could be counted between those corners: type how many rows the table has, "
-                         "then press Fit grid.")
-    grid = corners_grid(image, corners, rows, columns, edge_points=edge_points, evidence=evidence)
+                         "then press Set scan area.")
+    grid = corners_grid(image, corners, rows, columns, edge_points=edge_points, evidence=evidence,
+                        keep_outline=True)
     fitted = {
         **geometry,
         "columns": [{"name": f"Column {k + 1}", **column} for k, column in enumerate(grid["columns"])],
@@ -5069,7 +5075,8 @@ def _corners_fresh_grid(image, geometry, corners, rows, columns, edge_points=Non
     return {"size": list(image.size), "fit": fit, "geometry": fitted, "lines": _grid_lines(fitted)}
 
 
-def corners_grid(page, corners, rows, columns, layout=None, edge_points=None, evidence=None):
+def corners_grid(page, corners, rows, columns, layout=None, edge_points=None, evidence=None,
+                 keep_outline=False):
     """Template Builder: a grid of `rows` rows and `columns` columns inside the
     four corners a person clicked on the sample (page fractions: the first row
     line's left and right ends, then the last row line's right and left ends),
@@ -5079,6 +5086,8 @@ def corners_grid(page, corners, rows, columns, layout=None, edge_points=None, ev
     `layout`: the layout's own columns, as [left, right] shares (0..1) of its
     table's width, left to right: kept as they are (names, gaps where printed
     columns are left out) and bent onto the page, instead of finding `columns`.
+    `keep_outline`: the outline as clicked is the grid's frame (the Align
+    step's "Set scan area"); else the frame is fitted to the rules too.
 
     Returns {"size", "columns": [{"box", "angle"?}] left to right, "ruled_ys",
     "tilts", "bends" (as the Align step and the builder draw row lines),
@@ -5107,7 +5116,7 @@ def corners_grid(page, corners, rows, columns, layout=None, edge_points=None, ev
         pairs = [(min(range(len(edges)), key=lambda k: abs(edges[k] - left)),
                   min(range(len(edges)), key=lambda k: abs(edges[k] - right))) for left, right in spans]
     found = flex_grid.grid_from_corners(image, points, rows, columns, edges=edges, evidence=evidence,
-                                        edge_points=_edge_pixels(edge_points, image.size))
+                                        edge_points=_edge_pixels(edge_points, image.size), keep_outline=keep_outline)
     nodes = np.asarray(found["nodes"], float)
     xs = nodes[:, :, 0].mean(axis=0)
     top_y, bottom_y = float(nodes[0, :, 1].min()), float(nodes[-1, :, 1].max())

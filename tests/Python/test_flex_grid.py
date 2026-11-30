@@ -492,6 +492,28 @@ class CornersSnapTest(unittest.TestCase):
         self.assertOnRules(page, snapped, rows=15)
         self.assertEqual(15, snapped["fit"]["rows"]["count"])
 
+    def test_the_outline_clicked_is_the_area_read_even_off_the_rules(self):
+        # The top corners clicked 12 px above the first rule: the area to read
+        # starts there, and the lines inside stay on their own rules.
+        page = Register(shade=35, curl=12.0)
+        corners = [[x, y] for x, y in self.corners(page, wobble=0)]
+        for point in corners:
+            if point[1] * HEIGHT < TOP + PITCH:
+                point[1] -= 12 / HEIGHT
+
+        snapped = lm.corners_snap(page.save(), page.geometry(), corners, rows=ROWS)
+
+        for x in (EDGES[0] + 5, EDGES[-1] - 5):
+            self.assertAlmostEqual(page.y_at(TOP, x) - 12, drawn_row_line(snapped, 0, x), delta=3)
+        for k in range(1, ROWS + 1):
+            x = (EDGES[0] + EDGES[-1]) / 2
+            self.assertAlmostEqual(page.y_at(TOP + k * PITCH, x), drawn_row_line(snapped, k, x), delta=4,
+                                   msg=f"row line {k}")
+        # Nothing outside the frame: every column within the outline's sides.
+        for column in snapped["geometry"]["columns"]:
+            self.assertGreaterEqual(column["box"][0] * WIDTH, EDGES[0] - 3)
+            self.assertLessEqual((column["box"][0] + column["box"][2]) * WIDTH, EDGES[-1] + 3)
+
     def test_without_a_row_count_the_pages_own_rows_are_counted(self):
         # As Snap to table: the page is ruled for 15 rows, the layout has 12, nothing typed.
         page = Register(rows=15, curl=10.0)

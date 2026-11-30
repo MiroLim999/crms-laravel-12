@@ -231,10 +231,10 @@
                                 <span id="snapTableLabel">Snap to table</span>
                             </button>
                             {{-- When Snap to table cannot find the table: its four corners clicked by hand,
-                                 then Fit grid bends the columns and row lines onto the page from there. --}}
+                                 then Set scan area bends the columns and row lines onto the page from there. --}}
                             <button type="button" class="btn btn-sm btn-outline-primary marker-corners-button d-none"
                                 id="cornersSnapBtn"
-                                title="Snap not working? Click the table's 4 corners yourself, then Fit grid">
+                                title="Snap not working? Click the table's 4 corners yourself, then Set scan area: only the area inside is scanned">
                                 <i class="icon-base bx bx-border-outer icon-sm me-1" aria-hidden="true"></i>
                                 <span>4 corners</span>
                             </button>
@@ -248,7 +248,7 @@
                         </div>
                     </div>
 
-                    {{-- "4 corners": the table's corners clicked one by one on the page; then Fit grid. --}}
+                    {{-- "4 corners": the table's corners clicked one by one on the page; then Set scan area. --}}
                     <div class="template-corners-bar align-corners-bar d-none" id="cornersBar" role="group"
                         aria-label="Place the grid from four corners">
                         <i class="icon-base bx bx-border-outer" aria-hidden="true"></i>
@@ -267,9 +267,9 @@
                                 title="Take the dots away and click the corners again">Start over</button>
                             <button type="button" class="btn btn-sm btn-outline-secondary" id="cornersCancelBtn">Cancel</button>
                             <button type="button" class="btn btn-sm btn-primary" id="cornersFitBtn" disabled
-                                title="Place every column and row line inside the 4 corners, on the page's printed lines">
+                                title="Make the area inside the outline the only part scanned: its rows and columns are placed on the printed lines inside it">
                                 <i class="icon-base bx bx-grid-alt icon-sm me-1" aria-hidden="true"></i>
-                                <span id="cornersFitLabel">Fit grid</span>
+                                <span id="cornersFitLabel">Set scan area</span>
                             </button>
                         </div>
                     </div>
@@ -1804,7 +1804,7 @@
         };
         // The step shown now (see showStep).
         let activeStep = 'upload';
-        // "4 corners" in Align: the corners being clicked (null: not picking), and Fit grid at work.
+        // "4 corners" in Align: the corners being clicked (null: not picking), and Set scan area at work.
         let cornerPicking = null;
         let cornersFitting = false;
         const scanFileInput = requiredInput(document, '#scanFile');
@@ -2637,11 +2637,11 @@
             onNotice: (message) => showGridMessage(message),
         });
 
-        // "4 corners" while Fit grid works: the grid it is placing, drawn inside the
+        // "4 corners" while Set scan area works: the grid it is placing, drawn inside the
         // outline (cornerPreviewGrid), for the light to run over. Null otherwise.
         let cornerPreview = null;
 
-        // The light that runs over the grid's lines, as drawn, while Snap to table (or Fit grid) works.
+        // The light that runs over the grid's lines, as drawn, while Snap to table (or Set scan area) works.
         const snapWave = new SnapWave({
             overlay: markerOverlay,
             grid: () => ({
@@ -11064,7 +11064,7 @@
         // ------------------------------------------------------- 4 corners
         // When Snap to table cannot find the table by itself (worn, faded or
         // curled rules), its four corners are clicked by hand: the area inside
-        // lights up, a dot can be dragged to fine-tune it, and Fit grid bends the
+        // lights up, a dot can be dragged to fine-tune it, and Set scan area bends the
         // layout's own columns and row lines onto the page's printed lines from
         // there, as Snap does (one undo step, Ctrl+Z). On a page curled too far
         // for four corners, more dots are double-clicked onto the outline (and
@@ -11100,19 +11100,21 @@
             const key = (text) => Object.assign(document.createElement('kbd'), { textContent: text });
             const done = cornerPicking.points.length;
             if (cornersFitting) {
-                step.textContent = 'Fitting the grid onto the page…';
+                step.textContent = 'Setting the scan area: placing the rows and columns inside the outline…';
                 return;
             }
             if (done >= 4) {
-                step.replaceChildren('Drag a dot to fine-tune. Page curved? ', strong('Double-click'),
-                    ' the outline to add a dot (double-click a dot to remove it)',
-                    ...(cornerPicking.fresh ? ['. Check the ', strong('Columns')] : []),
-                    '. Rows on ', strong('Auto'), ' are counted on the page. Then press ', strong('Fit grid'),
-                    ' (or ', key('Enter'), ').');
+                // Short enough for one line: the bar stays one row tall on a laptop.
+                step.replaceChildren('Only the area inside the outline is scanned. Drag a dot to adjust; ',
+                    strong('double-click'), ' the outline to add one; ', key('Del'), ' removes the selected dot. ',
+                    ...(cornerPicking.fresh ? ['Check ', strong('Columns'), '. '] : []),
+                    'Then ', strong('Set scan area'), ' (', key('Enter'), ').');
                 return;
             }
-            // Built from nodes: a column's name is typed by people.
-            const [corner, where, end] = CORNER_STEPS[done];
+            // Built from nodes: a column's name is typed by people. A corner taken
+            // away (Delete) is asked for again by name, whichever it was.
+            const role = done === 3 && Number.isInteger(cornerPicking.missing) ? cornerPicking.missing : done;
+            const [corner, where, end] = CORNER_STEPS[role];
             const columns = ledgerColumns(marker.toJSON()).sort((a, b) => a.x - b.x);
             const column = end === 'first' ? columns[0] : columns[columns.length - 1];
             const name = String(column?.name ?? '').trim();
@@ -11192,7 +11194,7 @@
         }
 
         /**
-         * The grid Fit grid is placing, inside the outline as clicked (dots too):
+         * The grid Set scan area is placing, inside the outline as clicked (dots too):
          * `rows` row lines across and the column edges down, for the light to run
          * over while the page is read. Each line follows the outline's sides,
          * blended from one side to the opposite one, as the server starts the grid.
@@ -11242,16 +11244,19 @@
             if (!cornerPicking) return;
             const { points, extras, picker } = cornerPicking;
             picker.querySelectorAll('.corner-picker__dot').forEach((dot) => dot.remove());
+            const { selected } = cornerPicking;
             const addDot = ([x, y], kind, index) => {
                 const dot = document.createElement('span');
                 dot.className = kind === 'extra' ? 'corner-picker__dot corner-picker__dot--extra' : 'corner-picker__dot';
+                // Delete or Backspace removes this one.
+                if (selected?.kind === kind && selected.index === index) dot.classList.add('is-selected');
                 dot.dataset.kind = kind;
                 dot.dataset.index = String(index);
                 dot.style.left = `${x * 100}%`;
                 dot.style.top = `${y * 100}%`;
                 dot.title = kind === 'extra'
-                    ? 'Drag onto the table’s edge where the page curves · double-click to remove'
-                    : 'Drag to move this corner';
+                    ? 'Drag onto the table’s edge where the page curves · double-click or Delete to remove'
+                    : 'Drag to move this corner · Delete to remove it';
                 if (kind === 'corner') {
                     dot.append(Object.assign(document.createElement('span'), { textContent: String(index + 1) }));
                 }
@@ -11281,14 +11286,25 @@
             ];
         }
 
+        // A dot only moves once the pointer has gone this far (px) with the button
+        // held: a click, and the hand's tremble during it, leave it where it was put.
+        const DOT_DRAG_PX = 4;
+
+        /** The corners or the extra dots, as a dot names them. */
+        const dotList = (kind) => (kind === 'extra' ? cornerPicking.extras : cornerPicking.points);
+
         // A click puts the next corner (until there are four); a dot is dragged to move it.
         // With all four down, a double-click on the page adds a dot to the outline
         // there, and a double-click on an added dot takes it away. (Counted here from
         // the presses: the drag's pointer capture keeps the browser's dblclick away.)
+        // The dot last put or pressed is the selected one: Delete or Backspace removes it.
         function cornerPointerDown(event) {
             if (!cornerPicking || event.button !== 0 || cornersFitting) return;
             // Ctrl/⌘ + drag still moves the page.
             if (event.ctrlKey || event.metaKey) return;
+            // Every other press is the outline's alone: nothing under it selects or moves.
+            event.preventDefault();
+            event.stopPropagation();
             // Enter then fits the grid, not the button clicked last (4 corners, Start over).
             if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
             const last = cornerPicking.lastPress;
@@ -11297,41 +11313,63 @@
             cornerPicking.lastPress = double ? null : { time: event.timeStamp, x: event.clientX, y: event.clientY };
             const dot = event.target.closest('.corner-picker__dot');
 
-            // A corner double-clicked is only dragged: the four always stay.
+            // A corner double-clicked is only dragged: it is removed with Delete.
             if (double && cornerPicking.points.length === 4 && dot?.dataset.kind !== 'corner') {
                 if (dot) {
                     cornerPicking.extras.splice(Number(dot.dataset.index), 1);
+                    cornerPicking.selected = null;
                 } else {
                     if (cornerPicking.extras.length >= MAX_EDGE_POINTS) {
                         showOcrError(`That is the most dots the outline takes (${MAX_EDGE_POINTS}). Drag the ones there instead.`);
                         return;
                     }
                     cornerPicking.extras.push(cornerAt(event));
+                    cornerPicking.selected = { kind: 'extra', index: cornerPicking.extras.length - 1 };
                 }
-                event.preventDefault();
-                event.stopPropagation();
                 drawCorners();
                 return;
             }
 
-            let drag;
-            if (dot) drag = { kind: dot.dataset.kind, index: Number(dot.dataset.index) };
+            let target;
+            if (dot) target = { kind: dot.dataset.kind, index: Number(dot.dataset.index) };
             else if (cornerPicking.points.length < 4) {
                 cornerPicking.points.push(cornerAt(event));
-                drag = { kind: 'corner', index: cornerPicking.points.length - 1 };
-            } else return;
-            event.preventDefault();
-            event.stopPropagation();
-            cornerPicking.drag = drag;
+                cornerPicking.missing = null;
+                target = { kind: 'corner', index: cornerPicking.points.length - 1 };
+            } else {
+                // A press beside the outline lets go of the selected dot.
+                cornerPicking.selected = null;
+                drawCorners();
+                return;
+            }
+            // Dragged by where it was grabbed, so the dot does not jump to the pointer.
+            const pointer = cornerAt(event);
+            const [x, y] = dotList(target.kind)[target.index];
+            cornerPicking.selected = target;
+            cornerPicking.drag = {
+                ...target,
+                startX: event.clientX,
+                startY: event.clientY,
+                offset: [x - pointer[0], y - pointer[1]],
+                moving: false,
+            };
             cornerPicking.picker.setPointerCapture(event.pointerId);
-            cornerPicking.picker.classList.add('is-dragging');
             drawCorners();
         }
 
         function cornerPointerMove(event) {
             if (!cornerPicking || cornerPicking.drag === null) return;
-            const { kind, index } = cornerPicking.drag;
-            (kind === 'extra' ? cornerPicking.extras : cornerPicking.points)[index] = cornerAt(event);
+            const drag = cornerPicking.drag;
+            if (!drag.moving) {
+                if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < DOT_DRAG_PX) return;
+                drag.moving = true;
+                cornerPicking.picker.classList.add('is-dragging');
+            }
+            const [x, y] = cornerAt(event);
+            dotList(drag.kind)[drag.index] = [
+                Math.min(1, Math.max(0, x + drag.offset[0])),
+                Math.min(1, Math.max(0, y + drag.offset[1])),
+            ];
             drawCorners();
         }
 
@@ -11339,6 +11377,31 @@
             if (!cornerPicking) return;
             cornerPicking.drag = null;
             cornerPicking.picker.classList.remove('is-dragging');
+        }
+
+        /**
+         * Delete or Backspace: the selected dot, else the one put last (an extra dot
+         * first, then a corner). A corner taken away is clicked again where it belongs.
+         */
+        function removeCornerDot() {
+            if (!cornerPicking || cornersFitting) return;
+            const { points, extras } = cornerPicking;
+            const target = cornerPicking.selected
+                ?? (extras.length > 0 ? { kind: 'extra', index: extras.length - 1 }
+                    : points.length > 0 ? { kind: 'corner', index: points.length - 1 } : null);
+            if (target === null) return;
+            if (target.kind === 'corner') {
+                // Which corner it was, so the step asks for that one again.
+                cornerPicking.missing = points.length === 4
+                    ? cornersInOrder(points).indexOf(points[target.index])
+                    : null;
+                points.splice(target.index, 1);
+            } else {
+                extras.splice(target.index, 1);
+            }
+            cornerPicking.selected = null;
+            cornerPicking.drag = null;
+            drawCorners();
         }
 
         /**
@@ -11375,8 +11438,11 @@
             picker.innerHTML = '<svg class="corner-picker__area" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">'
                 + '<polygon vector-effect="non-scaling-stroke"></polygon></svg>';
             markerOverlay.appendChild(picker);
-            // points: the four corners; extras: dots double-clicked onto the outline.
-            cornerPicking = { points: [], extras: [], picker, drag: null, lastPress: null, fresh };
+            // points: the four corners; extras: dots double-clicked onto the outline;
+            // selected: the dot Delete removes; missing: which corner was removed (0-3).
+            cornerPicking = {
+                points: [], extras: [], picker, drag: null, lastPress: null, selected: null, missing: null, fresh,
+            };
             picker.addEventListener('pointerdown', cornerPointerDown);
             picker.addEventListener('pointermove', cornerPointerMove);
             picker.addEventListener('pointerup', cornerPointerUp);
@@ -11406,7 +11472,7 @@
             const button = el('cornersFitBtn');
             button.classList.toggle('is-loading', busy);
             button.setAttribute('aria-busy', busy ? 'true' : 'false');
-            el('cornersFitLabel').textContent = busy ? 'Fitting…' : 'Fit grid';
+            el('cornersFitLabel').textContent = busy ? 'Setting area…' : 'Set scan area';
             cornerPicking?.picker.classList.toggle('is-fitting', busy);
             el('cornersClearBtn').disabled = busy;
             el('cornersRows').disabled = busy;
@@ -11416,21 +11482,21 @@
             drawCorners();
         }
 
-        /** Fit grid: the layout's columns and row lines bent onto the page from the four corners. */
+        /** Set scan area: the layout's columns and row lines bent onto the page from the four corners. */
         async function fitGridFromCorners() {
             if (!cornerPicking || cornerPicking.points.length < 4 || cornersFitting || scanInProgress) return;
             // Empty: counted on the page (null). Typed: that many.
             const typedRows = el('cornersRows').value.trim();
             const rows = typedRows === '' ? null : Math.round(Number(typedRows));
             if (rows !== null && !(rows >= 1 && rows <= MAX_ROWS)) {
-                showOcrError(`Type how many rows the table has (1 to ${MAX_ROWS}), or clear the box to count them, then press Fit grid.`);
+                showOcrError(`Type how many rows the table has (1 to ${MAX_ROWS}), or clear the box to count them, then press Set scan area.`);
                 el('cornersRows').focus();
                 return;
             }
             // A page with no columns left: the new grid's columns, typed.
             const columns = cornerPicking.fresh ? Math.round(Number(el('cornersColumns').value)) : null;
             if (cornerPicking.fresh && !(columns >= 1 && columns <= 60)) {
-                showOcrError('Type how many columns the table has (1 to 60), then press Fit grid.');
+                showOcrError('Type how many columns the table has (1 to 60), then press Set scan area.');
                 el('cornersColumns').focus();
                 return;
             }
@@ -11477,7 +11543,7 @@
                 }
             } catch (error) {
                 showOcrError(error.name === 'AbortError'
-                    ? 'Fit grid timed out. Check that the web app is running, then try again.'
+                    ? 'Setting the scan area timed out. Check that the web app is running, then try again.'
                     : (error.message || 'The grid could not be placed inside those corners.'));
             } finally {
                 window.clearTimeout(timeoutId);
@@ -11503,6 +11569,8 @@
             cornerPicking.points = [];
             cornerPicking.extras = [];
             cornerPicking.lastPress = null;
+            cornerPicking.selected = null;
+            cornerPicking.missing = null;
             drawCorners();
         });
         el('cornersFitBtn').addEventListener('click', fitGridFromCorners);
@@ -11518,6 +11586,13 @@
                 event.preventDefault();
                 event.stopImmediatePropagation();
                 fitGridFromCorners();
+            } else if ((event.key === 'Delete' || event.key === 'Backspace')
+                && !(event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement
+                    || event.target?.isContentEditable)) {
+                // A dot, not a field under the outline (and not the Rows or Columns box being typed in).
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                removeCornerDot();
             }
         }, true);
 

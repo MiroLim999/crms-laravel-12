@@ -11671,7 +11671,14 @@ $dashboard-reveal-step: 40ms;
   cursor: grabbing;
 }
 
-// Fit grid at work: the light sweeps over the grid inside the outline (as for
+// The dot Delete or Backspace removes (the one put or pressed last): ringed in
+// the app's blue, so it is clear which one goes.
+.corner-picker--movable .corner-picker__dot.is-selected {
+  background: var(--bs-primary);
+  box-shadow: 0 0 0 2px #fff, 0 0 0 5px rgba(var(--bs-primary-rgb), .45);
+}
+
+// Set scan area at work: the light sweeps over the grid inside the outline (as for
 // Snap to table), so the outline steps back: no fill, the dots faded.
 .corner-picker.is-fitting {
   cursor: progress;
