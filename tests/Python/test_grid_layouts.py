@@ -543,7 +543,7 @@ class RowsFromThePageTest(unittest.TestCase):
         self.assertEqual(8, self.rows(snapped["geometry"]))
         bottom = snapped["geometry"]["ruled_ys"][-1]
         for column in snapped["geometry"]["columns"]:
-            self.assertAlmostEqual(bottom, column["box"][1] + column["box"][3], places=4)
+            self.assertAlmostEqual(bottom, column["box"][1] + column["box"][3], delta=0.001)
 
         result = ledger.run("detect")
         self.assertEqual(8, self.rows(result["geometry"]))

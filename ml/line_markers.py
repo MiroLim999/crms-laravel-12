@@ -4390,26 +4390,165 @@ def _flex_rows_on_page(found, evidence, size):
     return nodes, strengths, added
 
 
-def flex_snap(image, geometry, evidence=None):
-    """The grid bent onto the page: (geometry, fit), or None without a ledger grid.
+# A grid on the page's own rows this sure of itself is taken without fitting
+# the layout's own rows too (measured: right fits on clean or worn pages score
+# up to 1.9, the layout's rows bent onto a page with other rows 0.9 to 1.6).
+FLEX_SURE_SCORE = 1.6
 
-    fit: {"fitted", "flexible": True, "score", "rows", "ruled_tilts", "ruled_bends"}.
+# Rows read off the page always fit it, so a grid with another number of rows
+# than the layout's rests on its columns alone and must be this sure of itself
+# (measured: right fits at the heaviest wear 1.23 and up, wrong layouts mostly below 1.16).
+FLEX_OTHER_ROWS_SCORE = 1.16
+
+# Carrying a grid on below its last row: how far the next line may lie from
+# where the last row's height puts it, and either end from its middle (rows).
+FLEX_CARRY_REACH = 0.25
+FLEX_CARRY_TURN = 0.2
+# The columns may be worn at the table's foot; the next line may not.
+FLEX_CARRY_COLUMN = 0.6
+
+
+def _geometry_with_rows(geometry, ruled):
+    """The grid with other row lines: columns reaching its first or last row line
+    reach the new ones, and one the user shortened keeps its share of the rows."""
+    old = sorted(float(y) for y in geometry.get("ruled_ys") or [])
+    reach = 0.5 * _row_pitch(old)
+    stretch = (ruled[-1] - ruled[0]) / (old[-1] - old[0])
+
+    def moved(y):
+        if abs(y - old[0]) <= reach:
+            return ruled[0]
+        if abs(y - old[-1]) <= reach:
+            return ruled[-1]
+        return min(ruled[-1], max(ruled[0], ruled[0] + (y - old[0]) * stretch))
+
+    columns = []
+    for column in geometry.get("columns") or []:
+        x, y, w, h = [float(v) for v in column["box"]]
+        top, bottom = moved(y), moved(y + h)
+        columns.append({**column, "box": [x, top, w, max(1e-3, bottom - top)]})
+    return {**geometry, "ruled_ys": list(ruled), "columns": columns}
+
+
+def _flex_carry_on(found, evidence, size):
+    """The bent grid's nodes with rows added at the bottom, each on its own printed line
+    (or its last one taken off, when the columns end above it).
+
+    One row at a time: the next line is looked for a row below the last,
+    higher or lower and turned a little, and must be printed as the table's
+    others are, with the column rules running on to it. The rows of a page
+    that shrinks or tilts towards its foot are followed line by line.
+
+    Returns (nodes, row strengths), the added lines' measured as the fit's own.
+    """
+    import flex_grid
+    from scipy import ndimage
+
+    h_map, v_map, scale = evidence
+    sharp = ndimage.gaussian_filter(h_map, (1.2, 0))
+    column_map = ndimage.gaussian_filter(v_map, (0, 2.2))
+    nodes = np.asarray(found["nodes"], float)
+    strengths = [float(v) for v in found["rows"]]
+
+    def along(points, evidence_map, steps=12):
+        points = np.asarray(points, float) * scale
+        t = np.linspace(0, 1, steps)[:, None]
+        path = np.concatenate([(1 - t) * a + t * b for a, b in zip(points[:-1], points[1:])])
+        return float(ndimage.map_coordinates(evidence_map, [path[:, 1], path[:, 0]], order=1, mode="constant").mean())
+
+    def columns_through(upper, lower):
+        return float(np.mean([along([upper[e], lower[e]], column_map) for e in range(len(upper))]))
+
+    measured = [along(line, sharp) for line in nodes]
+    typical_row = float(np.median(measured))
+    typical_column = float(np.median([columns_through(a, b) for a, b in zip(nodes[:-1], nodes[1:])]))
+    if typical_row <= 0:
+        return nodes, strengths
+    to_own = float(np.median(strengths)) / typical_row
+    # A last row no column rule runs through ends on the paper's edge, not on a row line.
+    if len(nodes) > flex_grid.MIN_PAGE_ROWS + 1 \
+            and columns_through(nodes[-2], nodes[-1]) < FLEX_CARRY_COLUMN * typical_column:
+        return nodes[:-1], strengths[:-1]
+    edge = flex_grid.PAGE_EDGE / scale
+    while len(strengths) < 400:
+        step = nodes[-1] - nodes[-2]
+        pitch = float(np.median(step[:, 1]))
+        xs = nodes[-1][:, 0]
+        across = (xs - xs.mean()) / max(1.0, (xs.max() - xs.min()) / 2)
+        best = None
+        for shift in np.arange(-FLEX_CARRY_REACH * pitch, FLEX_CARRY_REACH * pitch + 1e-6, 0.5 / scale):
+            for turn in np.linspace(-FLEX_CARRY_TURN * pitch, FLEX_CARRY_TURN * pitch, 9):
+                line = nodes[-1] + step
+                line[:, 1] += shift + turn * across
+                value = along(line, sharp)
+                if best is None or value > best[0]:
+                    best = (value, line)
+        value, line = best
+        if line[:, 1].max() >= size[1] - edge or value < FLEX_MISSED_ROW * typical_row \
+                or columns_through(nodes[-1], line) < FLEX_CARRY_COLUMN * typical_column:
+            break
+        nodes = np.concatenate([nodes, line[None]])
+        strengths.append(value * to_own)
+    if len(nodes) > len(measured) and flex_grid.REFINE:
+        nodes = flex_grid.refine_rows(nodes, h_map, scale)
+    return nodes, strengths
+
+
+def _flex_on_page_rows(image, geometry, layout, evidence):
+    """The grid bent onto the rows the page itself has (flex_grid.page_rows).
+
+    Returns (geometry with those rows, the fit, row strengths, row lines with
+    nothing printed), or None when the page's rows cannot be read.
     """
     import flex_grid
 
-    layout = _flex_layout(geometry, image.size)
-    if layout is None:
+    xs, ys, _, _ = layout
+    page = flex_grid.page_rows(evidence, xs, ys, tilt=grid_tilt(geometry))
+    if page is None:
         return None
-    xs, ys, edge_of, ruled = layout
-    template_rows = max(0, len(geometry.get("ruled_ys") or []) - 1)
-    geometry = {**geometry, "ruled_ys": ruled}
-    evidence = evidence or flex_grid.line_evidence(image)
+    rows, seen = list(page["ys"]), list(page["seen"])
+    found = flex_grid.fit_grid(image, xs, rows, evidence=evidence, start=page["start"])
+    # A page bent most at its foot can end the run early there, or on the paper's edge.
+    nodes, strength = _flex_carry_on(found, evidence, image.size)
+    added = len(nodes) - len(rows)
+    rows = rows[:len(nodes)] + [rows[-1] + (rows[-1] - rows[-2]) * (k + 1) for k in range(added)]
+    seen = seen[:len(nodes)] + [1.0] * added
+    found = {**found, "nodes": nodes, "rows": strength}
+    unseen = [k for k, value in enumerate(seen) if value < flex_grid.ROW_SEEN]
+    if unseen:
+        # Nothing printed to bend them onto: they lie between their printed neighbours.
+        nodes = np.array(found["nodes"], float)
+        printed = [k for k in range(len(nodes)) if k not in unseen]
+        for k in unseen:
+            for e in range(nodes.shape[1]):
+                for axis in (0, 1):
+                    nodes[k, e, axis] = np.interp(k, printed, nodes[printed, e, axis])
+        found = {**found, "nodes": nodes}
+    stretch = page["column_scale"]
+    on_page = found["map"]
+    found = {
+        **found,
+        "placement": {"row_scale": stretch, "column_scale": stretch},
+        # Fields were drawn over the layout's rows: they keep their distance from its first row line.
+        "map": lambda x, y: on_page(x, rows[0] + (np.asarray(y, float) - ys[0]) * stretch),
+    }
+    height = image.size[1]
+    return _geometry_with_rows(geometry, [y / height for y in rows]), found, found["rows"], unseen
+
+
+def _flex_on_layout_rows(image, geometry, layout, evidence):
+    """The grid bent onto the page with the layout's own rows (some added or taken off at the bottom).
+
+    Returns the same as _flex_on_page_rows.
+    """
+    import flex_grid
+
+    xs, ys, _, ruled = layout
     found = flex_grid.fit_grid(image, xs, ys, tilt=grid_tilt(geometry), evidence=evidence)
     nodes, strength, added = _flex_rows_on_page(found, evidence, image.size)
     if added:
         # The layout's rows as the page has them: carried on at its last row's
         # height, or cut, and every column that reached the bottom still does.
-        ruled = sorted(float(y) for y in geometry.get("ruled_ys") or [])
         step = ruled[-1] - ruled[-2]
         bottom = ruled[-1]
         ruled = ruled[:len(nodes)] if added < 0 else ruled + [bottom + step * (k + 1) for k in range(added)]
@@ -4421,10 +4560,16 @@ def flex_snap(image, geometry, evidence=None):
             columns.append({**column, "box": [x, y, w, max(1e-3, h)]})
         geometry = {**geometry, "ruled_ys": ruled, "columns": columns}
         found = {**found, "nodes": nodes}
-    fitted, tilts, bends = _flex_geometry(geometry, found, image.size, edge_of)
+    return geometry, found, strength, []
+
+
+def _flex_answer(tried, size, edge_of, template_rows):
+    """(geometry, fit) as flex_snap returns them, for one way the grid was bent onto the page."""
+    geometry, found, strength, unseen = tried
+    fitted, tilts, bends = _flex_geometry(geometry, found, size, edge_of)
     strength = np.asarray(strength, float)
     typical = float(np.median(strength)) if len(strength) else 0.0
-    estimated = [k for k, value in enumerate(strength) if value < FLEX_FAINT_LINE * typical]
+    estimated = sorted({k for k, value in enumerate(strength) if value < FLEX_FAINT_LINE * typical} | set(unseen))
     edges = np.asarray(found["columns"], float)
     missed_rows = int(np.sum(strength < FLEX_MISSED_ROW * typical))
     missed_edges = int(np.sum(edges < FLEX_MISSED_COLUMN * float(np.median(edges))))
@@ -4446,6 +4591,48 @@ def flex_snap(image, geometry, evidence=None):
     }
 
 
+def flex_snap(image, geometry, evidence=None):
+    """The grid bent onto the page: (geometry, fit), or None without a ledger grid.
+
+    The page's own rows are read first, however many there are and however
+    tall (_flex_on_page_rows). Unless that fit is sure of itself, the grid is
+    also bent with the layout's rows, and the one that meets more of the
+    page's lines is kept.
+
+    fit: {"fitted", "flexible": True, "score", "rows", "ruled_tilts", "ruled_bends"}.
+    """
+    import flex_grid
+
+    layout = _flex_layout(geometry, image.size)
+    if layout is None:
+        return None
+    _, _, edge_of, ruled = layout
+    template_rows = max(0, len(geometry.get("ruled_ys") or []) - 1)
+    geometry = {**geometry, "ruled_ys": ruled}
+    evidence = evidence or flex_grid.line_evidence(image)
+
+    def answer(tried):
+        return _flex_answer(tried, image.size, edge_of, template_rows)
+
+    # Rows read off the page are about even. A layout with rows of different
+    # heights may well be right about them: the page's are then taken only
+    # when every one is printed and there are more than it has.
+    gaps = np.diff(ruled)
+    even = max(gaps) <= UNEVEN_TEMPLATE_ROWS * min(gaps)
+    tried = _flex_on_page_rows(image, geometry, layout, evidence)
+    on_page = None
+    if tried is not None and (even or (not tried[3] and len(tried[0]["ruled_ys"]) > len(ruled))):
+        on_page = answer(tried)
+        if len(tried[0]["ruled_ys"]) != len(ruled) and on_page[1]["score"] < FLEX_OTHER_ROWS_SCORE:
+            on_page[1]["fitted"] = False
+        if on_page[1]["fitted"] and on_page[1]["score"] >= FLEX_SURE_SCORE:
+            return on_page
+    on_layout = answer(_flex_on_layout_rows(image, geometry, layout, evidence))
+    if on_page is None:
+        return on_layout
+    return max(on_page, on_layout, key=lambda fit: (fit[1]["fitted"], fit[1]["score"]))
+
+
 # Snap turns the grid with the page from this tilt on (degrees). Markers are
 # turned in tenths of a degree, and a tenth across a whole register page moves
 # a row line's ends by a pixel or two.
@@ -4457,8 +4644,8 @@ def snap_page(page_path, geometry, lines_only=False):
 
     The grid is bent onto the page (flex_snap): its columns, row lines, each
     line's own tilt (fit["ruled_tilts"]) and its bends at the column edges
-    (fit["ruled_bends"]), keeping the layout's rows. Only when that finds no
-    such table does the older fit run: the column-and-row fit Detect makes on
+    (fit["ruled_bends"]), with as many rows as the page is ruled for. Only when
+    that finds no such table does the older fit run: the column-and-row fit Detect makes on
     the printed rules it finds one by one (the row lines then are the page's
     own, see _rows_from_page, and a page scanned a little turned gets its grid
     turned with it, see _tilted_grid).

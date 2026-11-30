@@ -278,7 +278,266 @@ def _placements(h_map, v_map, xs, ys, tilt):
     return [(c[0], mapper(c), {"tilt": c[1], "row_scale": c[2], "column_scale": c[4]}) for c in picked]
 
 
-def fit_grid(image, xs, ys, tilt=0.0, corners=None, evidence=None):
+# Rows read off the page (page_rows): the table's width is cut into this many
+# strips, whose rules are lined up one strip after the next.
+ROW_STRIPS = 28
+# Sliding a strip by a map pixel costs this much: where there is nothing to meet
+# (below the table, where the paper's torn edge runs) it follows its neighbours.
+SLIDE_COST = 0.0015
+# Row heights looked for: from this many map pixels up to this share of the page.
+MIN_ROW_HEIGHT = 12
+MAX_ROW_HEIGHT = 0.25
+# A repeat this strong, against the strongest one, can be the row height (the
+# smallest such repeat is: two rows repeat as well as one).
+ROW_REPEAT = 0.5
+# Going from one row line to the next: a row may differ this much from the row
+# height. It costs ROW_UNEVEN times its difference from the row before it,
+# squared, and ROW_DRIFT times that from the row height (in row heights): rows
+# get shorter down a page photographed at a slant, but little by little.
+ROW_GAP = 0.28
+ROW_UNEVEN = 8.0
+ROW_DRIFT = 2.0
+# Fainter than this share of the page's median line, and further than this share
+# of a row from where the good lines around it say it should be: not its rule.
+ROW_GOOD = 0.85
+ROW_STRAY = 0.12
+# What a row line is worth when it is printed, and costs when nothing is there.
+# One missing rule costs more than the line beyond it is worth, so a header
+# band (no rules across it) ends the rows, while a faded rule within the table
+# (several good lines beyond it) does not.
+# It counts as printed from ROW_SEEN of a typical line on.
+ROW_SEEN = 0.6
+ROW_PRINTED = 0.6
+ROW_MISSING = 1.2
+# A header one row tall reads as a row; the layout's own first row line says it
+# is not. Starting further from it than half a layout row costs this per row.
+ROW_START = 0.7
+# This close to the page's top or bottom edge (map pixels) nothing is a rule.
+PAGE_EDGE = 5
+# Not read off the page: fewer rows than this, or more missing rules than this share.
+MIN_PAGE_ROWS = 3
+MAX_MISSING_ROWS = 0.15
+
+
+def _row_height(strips):
+    """The height (map pixels) the strips' rules repeat at, or None."""
+    from scipy import ndimage
+
+    height = strips.shape[1]
+    centred = strips - ndimage.uniform_filter1d(strips, 161, axis=1)
+    spectrum = np.fft.rfft(centred, 2 * height, axis=1)
+    repeat = np.fft.irfft(np.abs(spectrum) ** 2, axis=1)[:, :height].mean(0)
+    # A longer lag has fewer pairs to add up.
+    repeat = repeat * height / np.maximum(height - np.arange(height), 0.4 * height)
+    lags = [k for k in range(MIN_ROW_HEIGHT, int(MAX_ROW_HEIGHT * height))
+            if repeat[k] > 0 and repeat[k] >= repeat[max(0, k - 3):k + 4].max()]
+    if not lags:
+        return None
+    strongest = max(repeat[k] for k in lags)
+    return float(next(k for k in lags if repeat[k] >= ROW_REPEAT * strongest))
+
+
+def _line_up(strips, pitch):
+    """How far each strip's rules lie below the middle strip's, at every height.
+
+    Strip by strip outwards from the middle, each is slid (differently at
+    different heights: a page curls more at its foot than its head, or the
+    other way round) onto the ones before it. Neighbouring strips' rules are
+    far less than half a row apart, so the rows cannot be mixed up even where
+    the curl adds up to more than a row across the page.
+    """
+    from scipy import ndimage
+
+    count, height = strips.shape
+    block = 4
+    blocks = height // block
+    y = np.arange(height)
+    centres = (np.arange(blocks) + 0.5) * block - 0.5
+
+    shifts = np.arange(-max(2.0, 0.4 * pitch), max(2.0, 0.4 * pitch) + 1e-6, 1.0)
+    smooth = 1.5 * pitch / block
+    drops = np.zeros((count, height))
+    middle = count // 2
+    for direction in (1, -1):
+        reference = strips[middle].copy()
+        before, trend = np.zeros(height), np.zeros(height)
+        s = middle + direction
+        while 0 <= s < count:
+            base = before + trend
+            meet = np.stack([reference * np.interp(y + base + shift, y, strips[s]) for shift in shifts])
+            meet = meet[:, :blocks * block].reshape(len(shifts), blocks, block).mean(2)
+            meet = ndimage.gaussian_filter1d(meet, smooth, axis=1) - SLIDE_COST * np.abs(shifts)[:, None]
+            weight = np.maximum(meet.max(0) - np.median(meet, 0), 1e-6)
+            step = ndimage.gaussian_filter1d(shifts[meet.argmax(0)] * weight, smooth) \
+                / ndimage.gaussian_filter1d(weight, smooth)
+            moved = base + np.interp(y, centres, step)
+            trend = 0.5 * trend + 0.5 * (moved - before)
+            before = moved
+            drops[s] = moved
+            reference = 0.7 * reference + 0.3 * np.interp(y + moved, y, strips[s])
+            s += direction
+    return drops
+
+
+def _row_run(profile, pitch, first=None, first_pitch=None):
+    """The best run of about evenly spaced lines in a profile.
+
+    Returns (positions, how much each is printed, 0..1 of a typical line).
+    """
+    height = len(profile)
+    half = max(2, int(0.5 * pitch))
+    near = max(1, int(0.15 * pitch))
+
+    def a_row_away(k):
+        """The stronger line a row above or below k (the weaker of it and k's own)."""
+        away = [profile[max(0, c - near):c + near + 1] for c in (int(k - pitch), int(k + pitch))]
+        return min(profile[k], max((part.max() for part in away if len(part)), default=0.0))
+
+    # A typical line: one with another a row away. The frame's bold rules on
+    # their own would make every faint row rule look missing.
+    tops = sorted((a_row_away(k) for k in range(2, height - 2)
+                   if profile[k] >= profile[max(0, k - half):k + half + 1].max()), reverse=True)
+    if not tops:
+        return [], []
+    typical = float(np.median(tops[:max(3, int(0.3 * height / pitch))]))
+    if typical <= 0:
+        return [], []
+    seen = np.minimum(profile / typical, 1.0)
+    worth = np.where(seen >= ROW_SEEN, (seen - ROW_SEEN) / (1 - ROW_SEEN) * ROW_PRINTED,
+                     (seen - ROW_SEEN) / ROW_SEEN * ROW_MISSING)
+    gaps = np.arange(max(3, math.ceil((1 - ROW_GAP) * pitch)), int((1 + ROW_GAP) * pitch) + 1)
+    drift = ROW_DRIFT * ((gaps - pitch) / pitch) ** 2
+    uneven = ROW_UNEVEN * ((gaps[:, None] - gaps[None, :]) / pitch) ** 2
+    start = np.zeros(height)
+    if first is not None:
+        start = -ROW_START * np.maximum(0.0, np.abs(np.arange(height) - first) / first_pitch - 0.5)
+    # reached[y, g]: the best run whose last row is gaps[g] tall and ends at y; came[y, g]: the
+    # row before it (an index into gaps), or -1 when it is the first.
+    reached = np.full((height, len(gaps)), -np.inf)
+    came = np.full((height, len(gaps)), -1)
+    for y in range(height):
+        for g in np.flatnonzero(y - gaps >= 0):
+            above = y - gaps[g]
+            before = reached[above] - uneven[g]
+            k = int(before.argmax())
+            # The first row: nothing to differ from but the row height.
+            alone = start[above] + worth[above] - ROW_UNEVEN * ((gaps[g] - pitch) / pitch) ** 2
+            if before[k] > alone:
+                reached[y, g], came[y, g] = before[k] + worth[y] - drift[g], k
+            else:
+                reached[y, g] = alone + worth[y] - drift[g]
+    y, g = np.unravel_index(int(reached.argmax()), reached.shape)
+    if not np.isfinite(reached[y, g]):
+        return [], []
+    run = [int(y)]
+    while g >= 0:
+        y, g = run[-1] - int(gaps[g]), int(came[run[-1], g])
+        run.append(int(y))
+    run.reverse()
+    values = [float(seen[k]) for k in run]
+
+    # A line fainter than the rest and out of step with the good lines around
+    # it is writing, where the rule itself has gone.
+    good = [k for k, value in enumerate(values) if value >= ROW_GOOD * float(np.median(values))]
+    if len(good) >= 2:
+        even = np.interp(np.arange(len(run)), good, [run[k] for k in good])
+        values = [0.0 if good[0] < k < good[-1] and abs(run[k] - even[k]) > ROW_STRAY * pitch else value
+                  for k, value in enumerate(values)]
+    # A line with nothing printed lies evenly between its printed neighbours.
+    printed = [k for k, value in enumerate(values) if value >= ROW_SEEN]
+    if len(printed) >= 2:
+        run = [float(y) for y in np.interp(np.arange(len(run)), printed, [run[k] for k in printed])]
+    return run, values
+
+
+def page_rows(evidence, xs, ys, tilt=0.0):
+    """The page's own rows, however many and however tall, or None.
+
+    fit_grid bends the layout's rows onto the page, give or take 10% of their
+    height: a page ruled for 20 rows where the layout has 12 has no place for
+    them, and the 12 are bent onto whichever of its rules are nearest. Here
+    the rows are read off the page instead: the layout only says where the
+    table lies across the page (`xs`, its column edges) and about where its
+    rows begin (`ys`), in page pixels.
+
+    The columns are placed first (turned, stretched and moved). The table's
+    width is then cut into strips, the height at which their rules repeat is
+    the row height (_row_height: it does not matter that a curled page's
+    strips lie at different heights), the strips are lined up (_line_up), and
+    in the profile of them all the row lines are the best run of evenly
+    spaced rules (_row_run). A header or the paper below has none.
+
+    Returns {"ys": row lines (page pixels, at the table's middle), "pitch",
+    "seen": how much each is printed (0..1), "start": where fit_grid should
+    start from (its `start`), "column_scale", "tilt"}.
+    """
+    from PIL import Image
+    from scipy import ndimage
+
+    h_map, v_map, scale = evidence
+    height, width = h_map.shape
+    xs = np.asarray(sorted(float(x) for x in xs)) * scale
+    ys = np.asarray(sorted(float(y) for y in ys)) * scale
+    cx, cy = width / 2, height / 2
+    middle = float(xs.mean())
+
+    # The columns alone, as _placements finds them.
+    shifts = np.arange(-SEARCH_SHIFT * width, SEARCH_SHIFT * width + 1e-6, 2.0 * width / WORK_WIDTH)
+    scales = np.arange(1 - SEARCH_SCALE, 1 + SEARCH_SCALE + 1e-6, SEARCH_SCALE_STEP)
+    blurred_v = ndimage.gaussian_filter(v_map, (0, 3))
+    placed = None
+    for angle in tilt + np.arange(-SEARCH_TILT, SEARCH_TILT + 1e-6, SEARCH_TILT_STEP):
+        level = np.asarray(Image.fromarray(blurred_v).rotate(angle, resample=Image.BILINEAR))
+        scores = _profile_scores(level[int(0.2 * height):int(0.9 * height)].mean(0), xs, scales, shifts)
+        i, j = np.unravel_index(int(scores.argmax()), scores.shape)
+        if placed is None or scores[i, j] > placed[0]:
+            placed = (float(scores[i, j]), float(angle), float(scales[i]), float(shifts[j]))
+    _, angle, stretch, moved = placed
+    left, right = [(x - middle) * stretch + middle + moved for x in (xs[0], xs[-1])]
+
+    level = np.asarray(Image.fromarray(h_map).rotate(angle, resample=Image.BILINEAR))
+    edges = np.linspace(max(0.0, left), min(float(width), right), ROW_STRIPS + 1)
+    if edges[-1] - edges[0] < 4 * ROW_STRIPS:
+        return None
+    strips = np.stack([level[:, int(a):max(int(a) + 1, int(b))].mean(1) for a, b in zip(edges[:-1], edges[1:])])
+    strips = ndimage.gaussian_filter1d(strips, 1.0, axis=1)
+    centres = (edges[:-1] + edges[1:]) / 2
+
+    pitch = _row_height(strips)
+    if pitch is None:
+        return None
+    drops = _line_up(strips, pitch)
+    y = np.arange(height)
+    profile = np.mean([np.interp(y + drops[s], y, strips[s], left=0.0, right=0.0)
+                       for s in range(ROW_STRIPS)], axis=0)
+    profile = ndimage.gaussian_filter1d(profile, 1.2)
+    # The picture's own edge looks like a line, and is not one.
+    profile[:PAGE_EDGE] = profile[-PAGE_EDGE:] = 0.0
+    run, seen = _row_run(profile, pitch, first=float(ys[0]), first_pitch=float(np.median(np.diff(ys))))
+    if len(run) < MIN_PAGE_ROWS + 1 or np.mean(np.asarray(seen) < ROW_SEEN) > MAX_MISSING_ROWS:
+        return None
+
+    cos, sin = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+
+    def start(x, at):
+        x = (np.asarray(x, float) - middle) * stretch + middle + moved
+        at = np.asarray(at, float)
+        strip = np.interp(x, centres, np.arange(ROW_STRIPS))
+        drop = ndimage.map_coordinates(drops, [strip, np.clip(at, 0, height - 1)], order=1, mode="nearest")
+        dx, dy = x - cx, at + drop - cy
+        return dx * cos - dy * sin + cx, dx * sin + dy * cos + cy
+
+    return {
+        "ys": [float(k) / scale for k in run],
+        "pitch": float(np.median(np.diff(run))) / scale,
+        "seen": seen,
+        "start": start,
+        "column_scale": stretch,
+        "tilt": angle,
+    }
+
+
+def fit_grid(image, xs, ys, tilt=0.0, corners=None, evidence=None, start=None):
     """Bend a ledger grid onto a page.
 
     `xs`: the layout's column edges, `ys`: its row lines, both in page pixels
@@ -287,7 +546,8 @@ def fit_grid(image, xs, ys, tilt=0.0, corners=None, evidence=None):
     points where the first row line's left and right ends and the last row
     line's right and left ends are (top-left, top-right, bottom-right,
     bottom-left), when a person clicked them: then no search is made, and the
-    grid is bent from there.
+    grid is bent from there. `start`: the same for rows read off the page
+    (page_rows): a function taking layout points to page points, in map pixels.
 
     Returns {"nodes": array (len(ys), len(xs), 2) in page pixels, "score",
     "rows": each row line's evidence 0..1, "columns": each column edge's,
@@ -315,6 +575,8 @@ def fit_grid(image, xs, ys, tilt=0.0, corners=None, evidence=None):
         def clicked(x, y):
             return _apply_homography(h, x, y)
         placements = [(0.0, clicked, {"corners": True})]
+    elif start is not None:
+        placements = [(0.0, start, {"page_rows": True})]
     else:
         placements = _placements(h_map, v_map, xs, ys, tilt)
 
@@ -387,7 +649,7 @@ def fit_grid(image, xs, ys, tilt=0.0, corners=None, evidence=None):
             score = float(row_seen.mean() + column_seen.mean()) + FRAME_WEIGHT * float(row_seen[0] + row_seen[-1])                 - OUTSIDE_WEIGHT * float(beyond_seen.sum())
             # How far the first row line moved, at the table's middle (see PRIOR_WEIGHT).
             middle = len(xs) // 2
-            if corners is None:
+            if corners is None and start is None:
                 moved = abs(float(placed.reshape(rows, cols, 2)[0, middle, 1]) - ys[0])
                 score -= PRIOR_WEIGHT * max(0.0, moved / pitch - 0.25)
         if best is None or score > best["score"]:

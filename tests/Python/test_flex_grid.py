@@ -37,15 +37,15 @@ class Register:
     """A register page whose rules curl down toward its right edge (the book's
     spine), drawn `shade` grey levels darker than the paper."""
 
-    def __init__(self, shade=80, curl=0.0, rows=ROWS, edges=EDGES, words=False):
-        self.edges, self.rows, self.curl = list(edges), rows, curl
+    def __init__(self, shade=80, curl=0.0, rows=ROWS, edges=EDGES, words=False, pitch=PITCH):
+        self.edges, self.rows, self.curl, self.pitch = list(edges), rows, curl, pitch
         self.image = Image.new("RGB", (WIDTH, HEIGHT), PAPER)
         draw = ImageDraw.Draw(self.image)
         colour = tuple(max(0, c - shade) for c in PAPER)
-        bottom = TOP + rows * PITCH
+        bottom = TOP + rows * pitch
         header = TOP - int(1.4 * PITCH)
         # Every row rule, the header's top, and the columns down to the bottom border.
-        for y in [header] + [TOP + k * PITCH for k in range(rows + 1)]:
+        for y in [header] + [TOP + k * pitch for k in range(rows + 1)]:
             xs = np.arange(self.edges[0], self.edges[-1] + 1, 8)
             draw.line([(float(x), self.y_at(y, x)) for x in xs], fill=colour, width=2)
         for x in self.edges:
@@ -75,7 +75,7 @@ class Register:
         return y + self.drop(x)
 
     def true_rows(self):
-        return [TOP + k * PITCH for k in range(self.rows + 1)]
+        return [TOP + k * self.pitch for k in range(self.rows + 1)]
 
     def geometry(self, rows=None, dy=0.0, curled_paths=False):
         """The layout as the template would put it: level, straight, `dy` px off."""
@@ -173,6 +173,53 @@ class FlexibleSnapTest(unittest.TestCase):
         # The columns reach the new last row line.
         for column in snapped["geometry"]["columns"]:
             self.assertAlmostEqual(page.true_rows()[-1], (column["box"][1] + column["box"][3]) * HEIGHT, delta=3)
+
+    def other_rows(self, page, layout_rows, dy=0.0):
+        """The page's columns with a layout of `layout_rows` rows down a 12-row table."""
+        geometry = page.geometry(dy=dy)
+        top, bottom = (TOP + dy) / HEIGHT, (TOP + ROWS * PITCH + dy) / HEIGHT
+        geometry["ruled_ys"] = [float(y) for y in np.linspace(top, bottom, layout_rows + 1)]
+        geometry["columns"] = [{**c, "box": [c["box"][0], top, c["box"][2], bottom - top]}
+                               for c in geometry["columns"]]
+        return geometry
+
+    def assertRowsFound(self, page, snapped, layout_rows):
+        self.assertTrue(snapped["fit"]["fitted"])
+        self.assertTrue(snapped["fit"]["flexible"])
+        rows = snapped["fit"]["rows"]
+        self.assertEqual((True, page.rows, layout_rows), (rows["from_page"], rows["count"], rows["template"]))
+        self.assertEqual(page.rows + 1, len(snapped["geometry"]["ruled_ys"]))
+        for k, y in enumerate(page.true_rows()):
+            for x in (200, 500, 800, 1100, 1280):
+                self.assertAlmostEqual(page.y_at(y, x), drawn_row_line(snapped, k, x), delta=0.2 * page.pitch,
+                                       msg=f"row line {k} at {x}")
+
+    def test_rows_of_another_height_are_counted_on_the_page(self):
+        # The user's page, 2026-11-30: ruled for 20 rows, read with a layout of 12. The 12 were
+        # bent onto whichever of its rules were nearest.
+        for rows, pitch, layout_rows in ((20, 31, 12), (16, 39, 12), (8, 78, 12), (8, 52, 12), (25, 25, 20)):
+            with self.subTest(rows=rows, layout_rows=layout_rows):
+                page = Register(shade=40, curl=24.0, rows=rows, pitch=pitch)
+
+                self.assertRowsFound(page, lm.snap_page(page.save(), self.other_rows(page, layout_rows, dy=8)),
+                                     layout_rows)
+
+    def test_rows_are_counted_where_the_curl_is_more_than_a_row(self):
+        page = Register(shade=25, curl=60.0, rows=20, pitch=31)
+
+        self.assertRowsFound(page, lm.snap_page(page.save(), self.other_rows(page, 12)), 12)
+
+    def test_a_shortened_column_keeps_its_share_of_the_pages_rows(self):
+        geometry = {"columns": [{"name": "A", "box": [0.1, 0.2, 0.3, 0.6]}, {"name": "B", "box": [0.4, 0.2, 0.3, 0.3]}],
+                    "ruled_ys": [0.2, 0.35, 0.5, 0.65, 0.8]}
+
+        moved = lm._geometry_with_rows(geometry, [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9])
+
+        self.assertEqual(9, len(moved["ruled_ys"]))
+        whole, half = (column["box"] for column in moved["columns"])
+        self.assertAlmostEqual(0.1, whole[1])
+        self.assertAlmostEqual(0.9, whole[1] + whole[3])
+        self.assertAlmostEqual(0.5, half[1] + half[3])
 
     def test_a_page_with_another_table_is_not_bent_onto(self):
         # The layout has seven columns; this page's table has four, in other places.
