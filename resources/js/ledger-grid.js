@@ -784,16 +784,20 @@ export function rowLinePaths(rows, columns, { tilts = [], spans = [], bends = nu
         const r = Number.isFinite(span?.r) ? span.r : right;
         const bend = fitted[index];
         const at = (x, dy = 0) => [round(x), round(rowLineY(y + dy, x, angle, aspect))];
-        const points = [at(l)];
+        const points = [];
         order.forEach((column, c) => {
             const xa = Math.max(column.l, l);
             const xb = Math.min(column.r, r);
             if (xb - xa <= 0.002) return;
-            const dl = bend && column.l > l + 0.002 ? bend[c][0] : 0;
-            const dr = bend && column.r < r - 0.002 ? bend[c][1] : 0;
+            // A column edge inside the line, or on the line's own end, moves with its
+            // square (row-lines.js); an end part way across a column does not.
+            const dl = bend && column.l > l - 0.002 ? bend[c][0] : 0;
+            const dr = bend && column.r < r + 0.002 ? bend[c][1] : 0;
             points.push(at(xa, dl), at(xb, dr));
         });
-        points.push(at(r));
+        // The line's own ends, where no column's piece already starts or finishes it.
+        if (!points.length || points[0][0] > round(l)) points.unshift(at(l));
+        if (points[points.length - 1][0] < round(r)) points.push(at(r));
         return points;
     });
 }

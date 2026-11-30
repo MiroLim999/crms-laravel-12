@@ -19,10 +19,12 @@
  * dragging a grip sideways moves that end only, and Alt+drag pulls that end
  * anywhere (up or down too, which turns the line about its other end).
  *
- * With `bendable`, every column has a small handle on each line, just right of
- * the column's left edge: dragging it moves that column's part of the line up
- * or down (`bends[i][c]`, page fractions; the line is then drawn one piece per
- * column). A bend is what is seen and lined up against only.
+ * With `bendable`, each column's part of a line has a small square at each end
+ * (on the column's left and right edges, the table's own two ends included):
+ * dragging one moves that end up or down (`bends[i][c]` = [left, right], page
+ * fractions; the line is then drawn one piece per column). Shift+drag moves
+ * that same square on every line at once, for a column whose lines all sit a
+ * little off. A line's grip follows its bent end.
  *
  * The layer keeps no rows of its own: the page renders the rows it holds and
  * is told about every change, so undo and the server see one set of rows.
@@ -55,16 +57,20 @@ export class RowLineLayer {
      *   dragged sideways: that end of every line moved by the same amount (each line's new span).
      * @param {boolean} [options.bendable]  Each column's part of a line can be moved up or down.
      * @param {(index: number, column: number, dy: number, side: 'l'|'r') => void} [options.onBend]
+     * @param {(bends: number[][][]) => void} [options.onBendAll]  A square Shift+dragged: that end of that
+     *   column moved on every line (every line's bends, per column [left, right]).
      */
     constructor({
         overlay, printedLines = () => null, onSelect = () => {}, onMove = () => {}, onRemove = () => {},
         stretchable = false, onStretch = () => {}, onStretchAll = () => {}, bendable = false, onBend = () => {},
+        onBendAll = () => {},
     }) {
         this.stretchable = stretchable;
         this.onStretch = onStretch;
         this.onStretchAll = onStretchAll;
         this.bendable = bendable;
         this.onBend = onBend;
+        this.onBendAll = onBendAll;
         this.overlay = overlay;
         this.printedLines = printedLines;
         this.onSelect = onSelect;
@@ -129,13 +135,19 @@ export class RowLineLayer {
             // Bent: drawn one piece per column (renderPieces), not as one rule.
             row.classList.toggle('is-bent', this.isBent(index));
             const angle = this.angleOf(index);
-            // Turned about its left end, a line reaches the table's right edge
-            // when it is that much longer.
-            const length = Math.max(0, lineRight - lineLeft) / Math.cos(angle * Math.PI / 180);
-            row.style.top = `${rowLineY(y, lineLeft, angle, aspect) * 100}%`;
+            // From its left grip to its right one: each where its end's square put it
+            // (the line's own height at its ends when they are not bent).
+            const ends = this.endBends(index);
+            const yLeft = rowLineY(y + ends.l, lineLeft, angle, aspect);
+            const yRight = rowLineY(y + ends.r, lineRight, angle, aspect);
+            const run = Math.max(0, lineRight - lineLeft);
+            // In pixels the run is run * width and the rise (yRight - yLeft) * height (aspect = width / height).
+            const turn = Math.round(Math.atan2(yRight - yLeft, run * aspect) * 180 / Math.PI * 1000) / 1000;
+            const length = Math.hypot(run, (yRight - yLeft) / aspect);
+            row.style.top = `${yLeft * 100}%`;
             row.style.left = `${lineLeft * 100}%`;
             row.style.width = `${length * 100}%`;
-            row.style.transform = angle ? `rotate(${angle}deg)` : '';
+            row.style.transform = turn ? `rotate(${turn}deg)` : '';
             row.querySelectorAll('.row-line__grip').forEach((grip) => {
                 grip.dataset.index = String(index);
                 grip.title = isEstimated
@@ -162,8 +174,9 @@ export class RowLineLayer {
     /**
      * Line `index` as one piece per column it crosses. Each piece has a handle at
      * each end (on the column's left and right edges): dragging one moves that end
-     * only, the piece's other end stays, and no other column changes. An end on the
-     * line's own end has its grip there instead: no handle, and it does not move.
+     * only, the piece's other end stays, and no other column changes. The line's
+     * own ends have one too when they are on a column's edge (`lineEnd`; its grip
+     * goes with it); an end part way across a column has none and does not move.
      */
     piecesOf(index) {
         const { l, r } = this.spanOf(index);
@@ -172,15 +185,26 @@ export class RowLineLayer {
             const xa = Math.max(column.l, l);
             const xb = Math.min(column.r, r);
             if (xb - xa <= 0.002) return;
-            const left = column.l > l + 0.002;
-            const right = column.r < r - 0.002;
+            const startEnd = Math.abs(column.l - l) <= 0.002;
+            const finishEnd = Math.abs(column.r - r) <= 0.002;
+            const left = column.l > l + 0.002 || startEnd;
+            const right = column.r < r - 0.002 || finishEnd;
             pieces.push({
-                column: c, xa, xb, left, right,
+                column: c, xa, xb, left, right, startEnd, finishEnd,
                 dl: left ? this.bendOf(index, c, 'l') : 0,
                 dr: right ? this.bendOf(index, c, 'r') : 0,
             });
         });
         return pieces;
+    }
+
+    /** How far line `index`'s own left and right ends are moved by their squares (0 when not). */
+    endBends(index) {
+        if (!this.bendable) return { l: 0, r: 0 };
+        const pieces = this.piecesOf(index);
+        const first = pieces.find((piece) => piece.startEnd);
+        const last = pieces.find((piece) => piece.finishEnd);
+        return { l: first ? first.dl : 0, r: last ? last.dr : 0 };
     }
 
     isBent(index) {
@@ -237,20 +261,27 @@ export class RowLineLayer {
             node.classList.toggle('is-selected', selected === 'all' || piece.index === selected);
             node.classList.toggle('is-estimated', estimated.has(rowKey(rows[piece.index])));
             node.classList.toggle('is-dragging', Boolean(dragging?.has(piece.index)));
-            // An end on the line's own end has the grip there: no handle.
+            // An end part way across a column has no handle. On the line's own end the
+            // handle sits just inside the grip, so both can be taken.
             node.querySelectorAll('.row-line__bend').forEach((handle) => {
                 const side = handle.dataset.side;
                 const shown = side === 'l' ? piece.left : piece.right;
                 handle.classList.toggle('d-none', !shown);
+                handle.classList.toggle('is-line-end', Boolean(side === 'l' ? piece.startEnd : piece.finishEnd));
                 handle.dataset.index = String(piece.index);
                 handle.dataset.column = String(shown ? piece.column : -1);
                 handle.title = `Row line ${piece.index + 1}, column ${piece.column + 1}, ${side === 'l' ? 'left' : 'right'} end: `
-                    + 'drag up or down to move this end (the other end and the other columns stay)';
+                    + 'drag up or down to move this end (the other end and the other columns stay). '
+                    + 'Shift+drag: this end of this column on every line.';
             });
         });
     }
 
-    /** A column edge's handle dragged: that point of its line moves up or down, between its neighbours. */
+    /**
+     * A column edge's handle dragged: that point of its line moves up or down, between
+     * its neighbours. Shift: that point on every line that has it, by the same amount
+     * (each still kept between its own neighbours).
+     */
     bend(event) {
         const handle = event.target instanceof Element ? event.target.closest('.row-line__bend') : null;
         if (!handle || Number(handle.dataset.column) < 0 || event.button !== 0 || this.state.locked) return;
@@ -260,42 +291,53 @@ export class RowLineLayer {
         const index = Number(handle.dataset.index);
         const column = Number(handle.dataset.column);
         const side = handle.dataset.side === 'r' ? 'r' : 'l';
+        const end = side === 'r' ? 1 : 0;
         const { rows } = this.state;
-        const y = rows[index];
-        const origin = this.bendOf(index, column, side);
         const originalBends = this.state.bends;
         const gap = 0.004;
-        // It stays between the lines above and below.
-        const low = (index > 0 ? rows[index - 1] + gap : 0) - y;
-        const high = (index < rows.length - 1 ? rows[index + 1] - gap : 1) - y;
+        const count = this.state.columns.length;
+        // Every line's bends as they stand, per column [left, right].
+        const start = rows.map((_, line) => Array.from({ length: count }, (_, c) => [this.bendOf(line, c, 'l'), this.bendOf(line, c, 'r')]));
+        // The lines that move: this one, or (Shift) every line with a handle at this point.
+        const hasHandle = (line) => this.piecesOf(line).some((piece) => piece.column === column && (end ? piece.right : piece.left));
+        const moving = event.shiftKey ? rows.map((_, line) => line).filter(hasHandle) : [index];
+        // Each stays between the lines above and below.
+        const limits = new Map(moving.map((line) => [line, {
+            low: (line > 0 ? rows[line - 1] + gap : 0) - rows[line],
+            high: (line < rows.length - 1 ? rows[line + 1] - gap : 1) - rows[line],
+        }]));
         const pageY = (clientY) => {
             const box = this.pieces.getBoundingClientRect();
             return (clientY - box.top) / Math.max(1, box.height);
         };
         const startY = pageY(event.clientY);
-        const count = this.state.columns.length;
-        const withBend = (dy) => rows.map((_, line) => {
-            const own = Array.from({ length: count }, (_, c) => [this.bendOf(line, c, 'l'), this.bendOf(line, c, 'r')]);
-            if (line === index) own[column][side === 'r' ? 1 : 0] = dy;
-            return own;
-        });
-        let current = origin;
+        let current = start;
+        let moved = false;
         this.onSelect(index);
 
         const move = (moveEvent) => {
-            current = Math.min(high, Math.max(low, origin + pageY(moveEvent.clientY) - startY));
-            this.render({ bends: withBend(current) }, new Set([index]));
+            const dy = pageY(moveEvent.clientY) - startY;
+            current = start.map((own, line) => {
+                const limit = limits.get(line);
+                if (!limit) return own;
+                const next = own.map((ends) => [...ends]);
+                next[column][end] = Math.min(limit.high, Math.max(limit.low, own[column][end] + dy));
+                return next;
+            });
+            moved = moving.some((line) => Math.abs(current[line][column][end] - start[line][column][end]) > 1e-9);
+            this.render({ bends: current }, new Set(moving));
         };
-        const end = () => {
+        const finish = () => {
             window.removeEventListener('pointermove', move);
-            window.removeEventListener('pointerup', end);
-            window.removeEventListener('pointercancel', end);
-            if (Math.abs(current - origin) > 1e-9) this.onBend(index, column, current, side);
-            else this.render({ bends: originalBends });
+            window.removeEventListener('pointerup', finish);
+            window.removeEventListener('pointercancel', finish);
+            if (!moved) this.render({ bends: originalBends });
+            else if (moving.length === 1 && moving[0] === index && !event.shiftKey) this.onBend(index, column, current[index][column][end], side);
+            else this.onBendAll(current);
         };
         window.addEventListener('pointermove', move);
-        window.addEventListener('pointerup', end);
-        window.addEventListener('pointercancel', end);
+        window.addEventListener('pointerup', finish);
+        window.addEventListener('pointercancel', finish);
     }
 
     /** Line `index`'s left and right ends (page fractions): its own stretch, else the table's edges. */
@@ -330,7 +372,8 @@ export class RowLineLayer {
         // On a turned line the grip is higher or lower than the line's middle
         // height, which is what a line is held as and snapped by.
         const gripX = isEnd ? span0.r : span0.l;
-        const offset = rowLineY(0, gripX, angle0, this.state.aspect);
+        // A bent end puts its grip that much higher or lower too.
+        const offset = rowLineY(0, gripX, angle0, this.state.aspect) + this.endBends(index)[isEnd ? 'r' : 'l'];
         const bounds = () => this.overlay.getBoundingClientRect();
         const pageY = (clientY) => {
             const box = bounds();

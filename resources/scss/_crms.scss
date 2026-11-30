@@ -6101,6 +6101,16 @@ html.layout-menu-collapsed .global-sidebar-toggle .bx-chevron-left {
     inset-inline-start: 100%;
   }
 
+  // On the line's own end the grip is there: its handle sits just inside it, along
+  // the line, so the grip (move the line) and the square (move this end) can both be taken.
+  .row-line__bend.is-line-end {
+    transform: translate(calc(-50% + .8rem), -50%);
+  }
+
+  .row-line__bend.is-end.is-line-end {
+    transform: translate(calc(-50% - .8rem), -50%);
+  }
+
   &.is-estimated .row-line__bend {
     background-color: #e59500;
   }

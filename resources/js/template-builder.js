@@ -2337,6 +2337,8 @@ const rowLines = new RowLineLayer({
             return shifts;
         }));
     },
+    // A square Shift+dragged: that end of that column on every line, one undo step.
+    onBendAll: (bends) => applyGrid(ruledYs, marker.toJSON(), rowTilts, rowSpans, bends),
 });
 
 const ruleKey = rowKey;

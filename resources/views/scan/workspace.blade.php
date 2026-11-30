@@ -2587,6 +2587,8 @@
             // A handle in each column: that column's part of the line moves up or down (on screen only).
             bendable: true,
             onBend: (index, column, dy, side) => bendRow(index, column, dy, side),
+            // Shift+drag on a square: that end of that column on every line at once.
+            onBendAll: (bends) => bendAllRows(bends),
         });
 
         const ledgerColumns = (boxes) => boxes.filter((box) => box.kind === 'column');
@@ -2930,6 +2932,12 @@
                 shifts[column][side === 'r' ? 1 : 0] = dy;
                 return shifts;
             });
+            rowsChanged();
+        }
+
+        /** Every line's bends at once (a square Shift+dragged), one undo step. */
+        function bendAllRows(bends) {
+            rowBends = fitBends(bends, gridRows.length, bendColumns().length);
             rowsChanged();
         }
 
