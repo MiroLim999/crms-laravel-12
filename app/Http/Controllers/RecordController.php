@@ -13,11 +13,13 @@ use App\Models\ScanBatchPage;
 use App\Services\AuditLogger;
 use App\Support\CsvCell;
 use App\Support\RegistryFields;
+use App\Services\RecordCsv;
 use App\Services\RecordFieldGrouper;
 use App\Support\LocalTime;
 use App\Support\SearchWords;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -35,6 +37,9 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  */
 class RecordController extends Controller
 {
+    /** The most records one download joins (Download ticked, or Download all / these). */
+    public const EXPORT_LIMIT = 1000;
+
     /** See batchesKeptSince(): false until asked. */
     private \Illuminate\Support\Carbon|false|null $batchesKeptSince = false;
 
@@ -428,6 +433,68 @@ class RecordController extends Controller
             'Content-Type' => 'text/csv; charset=UTF-8',
             'Cache-Control' => 'no-store, no-cache',
         ]);
+    }
+
+    /**
+     * Several records' typed tables at once: Saved Records' Download ticked and
+     * Download all / Download these. Each table is the record's values as
+     * RecordCsv gives them (one row per person), so later edits are in it; the
+     * browser joins them into one CSV, or one Excel file with a sheet for all of
+     * them and one per record. Oldest record first.
+     *
+     * `ids` picks the records; without it, `all` takes every record the archive's
+     * filters (q, type, batch, book, from, to) match. At most EXPORT_LIMIT records.
+     */
+    public function export(Request $request, RecordCsv $csv, AuditLogger $audit): JsonResponse
+    {
+        $validated = $request->validate([
+            'ids' => ['required_without:all', 'array', 'min:1', 'max:'.self::EXPORT_LIMIT],
+            'ids.*' => ['integer', 'min:1'],
+            'all' => ['sometimes', 'boolean'],
+            ...$this->filterRules(),
+        ], [
+            'ids.max' => 'Pick at most '.number_format(self::EXPORT_LIMIT).' records for one download.',
+        ]);
+
+        $query = CivilRecord::query()->with(['fields', 'documentTypeDefinition']);
+        if (! empty($validated['ids'])) {
+            $query->whereKey(array_map('intval', $validated['ids']));
+        } else {
+            $this->applyFilters($query, $validated, SearchWords::from($validated['q'] ?? null));
+        }
+
+        $count = (clone $query)->count();
+        if ($count > self::EXPORT_LIMIT) {
+            return response()->json([
+                'message' => number_format($count).' records match. One download takes at most '
+                    .number_format(self::EXPORT_LIMIT).': narrow the search or the dates first.',
+            ], 422);
+        }
+
+        $records = $query->orderBy('id')->get();
+        $tables = $records->map(function (CivilRecord $record) use ($csv) {
+            $table = $csv->table($record);
+
+            return [
+                'id' => $record->getKey(),
+                'type' => $record->typeShortLabel(),
+                'header' => $table['header'],
+                'rows' => $table['rows'],
+            ];
+        })->values();
+
+        $audit->log(
+            'record.exported',
+            new: [
+                'records' => $records->count(),
+                'rows' => $tables->sum(fn (array $table) => count($table['rows'])),
+                'ids' => $records->modelKeys(),
+            ],
+            description: "Downloaded {$records->count()} ".str('record')->plural($records->count()).' as one table.',
+            actor: $request->user(),
+        );
+
+        return response()->json(['records' => $tables], 200, ['Cache-Control' => 'no-store, no-cache']);
     }
 
     /**

@@ -200,6 +200,8 @@ Route::middleware('auth')->group(function () {
         // One register book as one UTF-8 CSV: the Type and Book filters pick it.
         Route::get('records/books/download', [RecordController::class, 'downloadBook'])
             ->name('records.books.download');
+        // Several records' typed tables at once (Download ticked / Download all on Saved Records).
+        Route::get('records/export', [RecordController::class, 'export'])->name('records.export');
         Route::get('records/{record}', [RecordController::class, 'show'])->name('records.show');
         Route::get('records/{record}/scan', [RecordController::class, 'scan'])->name('records.scan');
         Route::get('records/{record}/page', [RecordController::class, 'pageImage'])->name('records.page-image');

@@ -136,10 +136,61 @@
             <x-empty-state icon="bx-folder-open" :title="$hasFilters ? 'No records match' : 'No saved records yet'"
                            :message="$hasFilters ? 'Change the search or the filters, or press Reset.' : 'Digitise a certificate in New Document: it is listed here once saved.'" />
         @else
+            {{-- Several records' tables as one download (CSV or Excel): those ticked (kept from page
+                 to page), or every record the filters match: search, type, book, batch and the From / To dates. --}}
+            @php($exportLimit = \App\Http\Controllers\RecordController::EXPORT_LIMIT)
+            @php($overLimit = $records->total() > $exportLimit)
+            <div class="records-export" id="recordsExport" data-export-url="{{ route('records.export') }}"
+                 data-filters="{{ http_build_query(array_filter($filters, fn ($value) => $value !== null && $value !== '')) }}">
+                <span class="records-export__count" id="recordsSelectedCount" aria-live="polite">Tick records to download only some</span>
+                <button type="button" class="btn btn-sm btn-link d-none" id="recordsClearSelection">Clear</button>
+                <div class="records-export__actions">
+                    {{-- Shown only once something is ticked; then it is the main button. --}}
+                    <div class="dropdown d-none" id="recordsDownloadSelectedWrap">
+                        <button type="button" class="btn btn-sm btn-primary dropdown-toggle" id="recordsDownloadSelected"
+                                data-bs-toggle="dropdown" aria-expanded="false" disabled>
+                            <span class="spinner-border spinner-border-sm me-1 d-none" aria-hidden="true"></span>
+                            <i class="icon-base bx bx-download icon-sm me-1" aria-hidden="true"></i><span id="recordsDownloadSelectedLabel">Download ticked</span>
+                        </button>
+                        <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="recordsDownloadSelected">
+                            <li><button type="button" class="dropdown-item" data-export="selected" data-format="csv">
+                                <i class="icon-base bx bx-file icon-sm me-2" aria-hidden="true"></i>CSV (.csv)</button></li>
+                            <li><button type="button" class="dropdown-item" data-export="selected" data-format="xlsx">
+                                <i class="icon-base bx bx-spreadsheet icon-sm me-2" aria-hidden="true"></i>Excel (.xlsx)</button></li>
+                        </ul>
+                    </div>
+                    @if ($overLimit)
+                        {{-- Said in plain text: a tooltip on a switched-off button often never shows. --}}
+                        <span class="records-export__limit small text-muted align-self-center">
+                            At most {{ number_format($exportLimit) }} per download: narrow the search or dates
+                        </span>
+                    @endif
+                    <div class="dropdown">
+                        {{-- Main (solid) button while nothing is ticked; outline once something is. --}}
+                        <button type="button" class="btn btn-sm btn-primary dropdown-toggle" id="recordsDownloadAll"
+                                data-bs-toggle="dropdown" aria-expanded="false" @disabled($overLimit)>
+                            <span class="spinner-border spinner-border-sm me-1 d-none" aria-hidden="true"></span>
+                            <i class="icon-base bx bx-download icon-sm me-1" aria-hidden="true"></i>{{ $hasFilters ? 'Download these' : 'Download all' }} {{ number_format($records->total()) }}
+                        </button>
+                        <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="recordsDownloadAll">
+                            <li><button type="button" class="dropdown-item" data-export="all" data-format="csv">
+                                <i class="icon-base bx bx-file icon-sm me-2" aria-hidden="true"></i>CSV (.csv)</button></li>
+                            <li><button type="button" class="dropdown-item" data-export="all" data-format="xlsx">
+                                <i class="icon-base bx bx-spreadsheet icon-sm me-2" aria-hidden="true"></i>Excel (.xlsx)</button></li>
+                        </ul>
+                    </div>
+                </div>
+                <div class="records-export__error text-danger small d-none" id="recordsExportError" role="alert"></div>
+            </div>
+
             <div class="table-responsive">
                 <table class="table table-hover align-middle">
                     <thead>
                         <tr>
+                            <th class="records-export__check">
+                                <input type="checkbox" class="form-check-input" id="recordsSelectPage"
+                                       aria-label="Tick every record on this page">
+                            </th>
                             <th>Record</th>
                             <th>Type</th>
                             <th>Source</th>
@@ -149,7 +200,11 @@
                     <tbody>
                         @foreach ($records as $record)
                             <tr>
-                                @php($detail = $details[$record->getKey()] ?? ['title' => $record->title(), 'people' => 0, 'range' => null, 'file' => null, 'source' => 'unknown', 'books' => null, 'batch' => null])
+                                <td class="records-export__check">
+                                    <input type="checkbox" class="form-check-input" data-record-id="{{ $record->getKey() }}"
+                                           aria-label="Tick record #{{ $record->getKey() }} to download it">
+                                </td>
+                                @php($detail =$details[$record->getKey()] ?? ['title' => $record->title(), 'people' => 0, 'range' => null, 'file' => null, 'source' => 'unknown', 'books' => null, 'batch' => null])
                                 <td class="records-list__record">
                                     <a href="{{ route('records.show', $record) }}" class="fw-medium records-list__title">{{ $detail['title'] }}</a>
                                     {{-- Every record is locked once submitted: only one that is not says so. --}}
@@ -226,6 +281,8 @@
 
 @push('scripts')
     <script type="module" @nonce>
+        import { downloadRecordTables, exportFileName, fetchRecordTables } from '{{ Vite::asset('resources/js/review-table.js') }}';
+
         // ---------------------------------------------------------------- in place
         // A filter, a search, a page of results or a Batch link loads the results
         // into this page (no whole-page reload): the page is fetched, its filters
@@ -268,6 +325,7 @@
                 }
                 if (push) window.history.pushState({ records: true }, '', response.url || url);
                 document.title = page.title || document.title;
+                render();
                 if (scroll) results.scrollIntoView({ block: 'start', behavior: 'smooth' });
             } catch (error) {
                 if (error.name === 'AbortError') return;
@@ -357,5 +415,106 @@
         });
         window.addEventListener('popstate', () => loadRecords(window.location.href, { push: false }));
         window.history.replaceState({ records: true }, '', window.location.href);
+
+        // ---------------------------------------------------------------- ticks and downloads
+        // What is ticked stays ticked from page to page (in this tab), until Clear.
+        const KEY = 'crms-records-selected';
+        const selected = (() => {
+            try {
+                return new Set(JSON.parse(sessionStorage.getItem(KEY) || '[]').map(Number).filter(Boolean));
+            } catch {
+                return new Set();
+            }
+        })();
+        const save = () => {
+            try {
+                sessionStorage.setItem(KEY, JSON.stringify([...selected]));
+            } catch {
+                // Not kept between pages, then: the download still works on this one.
+            }
+        };
+        const boxes = () => [...results.querySelectorAll('input[data-record-id]')];
+
+        function render() {
+            const bar = document.getElementById('recordsExport');
+            if (!bar) return;
+            const shown = boxes();
+            shown.forEach((box) => { box.checked = selected.has(Number(box.dataset.recordId)); });
+            const onPage = shown.filter((box) => box.checked).length;
+            const pageBox = document.getElementById('recordsSelectPage');
+            pageBox.checked = onPage > 0 && onPage === shown.length;
+            pageBox.indeterminate = onPage > 0 && onPage < shown.length;
+            const count = selected.size;
+            // Ticks stay from page to page: say how many are on this one.
+            const where = onPage === count ? '' : (onPage === 0 ? ' (none on this page)' : ` (${onPage} on this page)`);
+            document.getElementById('recordsSelectedCount').textContent = count === 0
+                ? 'Tick records to download only some'
+                : `${count.toLocaleString()} record${count === 1 ? '' : 's'} ticked${where}`;
+            document.getElementById('recordsClearSelection').classList.toggle('d-none', count === 0);
+            // Nothing ticked: only "Download all" shows, as the main button. Something
+            // ticked: "Download N ticked" appears as the main one, "Download all" goes outline.
+            document.getElementById('recordsDownloadSelectedWrap').classList.toggle('d-none', count === 0);
+            document.getElementById('recordsDownloadSelected').disabled = count === 0;
+            document.getElementById('recordsDownloadSelectedLabel').textContent = `Download ${count.toLocaleString()} ticked`;
+            const all = document.getElementById('recordsDownloadAll');
+            all.classList.toggle('btn-primary', count === 0);
+            all.classList.toggle('btn-outline-primary', count > 0);
+        }
+
+        results.addEventListener('change', (event) => {
+            const box = event.target;
+            if (box.matches('input[data-record-id]')) {
+                const id = Number(box.dataset.recordId);
+                if (box.checked) selected.add(id);
+                else selected.delete(id);
+            } else if (box.matches('#recordsSelectPage')) {
+                boxes().forEach((one) => {
+                    const id = Number(one.dataset.recordId);
+                    if (box.checked) selected.add(id);
+                    else selected.delete(id);
+                });
+            } else {
+                return;
+            }
+            save();
+            render();
+        });
+        results.addEventListener('click', async (event) => {
+            if (event.target.closest('#recordsClearSelection')) {
+                selected.clear();
+                save();
+                render();
+                return;
+            }
+            const item = event.target.closest('[data-export]');
+            const bar = document.getElementById('recordsExport');
+            if (!item || !bar) return;
+            const which = item.dataset.export;
+            const toggle = document.getElementById(which === 'all' ? 'recordsDownloadAll' : 'recordsDownloadSelected');
+            const spinner = toggle.querySelector('.spinner-border');
+            const errorLine = document.getElementById('recordsExportError');
+            // Download all / these: every record the filters match (search, type, book, batch, From / To dates).
+            const params = new URLSearchParams(which === 'all' ? bar.dataset.filters : '');
+            if (which === 'all') params.set('all', '1');
+            else [...selected].sort((a, b) => a - b).forEach((id) => params.append('ids[]', String(id)));
+
+            errorLine.classList.add('d-none');
+            toggle.disabled = true;
+            spinner?.classList.remove('d-none');
+            try {
+                const records = await fetchRecordTables(bar.dataset.exportUrl, params);
+                if (records.length === 0) throw new Error('none of those records could be found.');
+                await downloadRecordTables(records, exportFileName('records', new Date().toISOString().slice(0, 10)), item.dataset.format);
+            } catch (error) {
+                errorLine.textContent = `The download could not be made: ${error.message || 'try again.'}`;
+                errorLine.classList.remove('d-none');
+            } finally {
+                spinner?.classList.add('d-none');
+                render();
+                toggle.disabled = which === 'all' ? false : selected.size === 0;
+            }
+        });
+
+        render();
     </script>
 @endpush
