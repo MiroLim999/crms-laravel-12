@@ -161,12 +161,14 @@ class DocumentTemplateController extends Controller
     {
         $request->validate([
             'image' => ['required', 'file', 'mimes:png', 'max:'.\App\Support\Limits::MAX_PAGE_IMAGE_KB],
+            // Detect from sample: the table bent onto the sample too (not for the printed lines alone).
+            'flex' => ['sometimes', 'boolean'],
         ]);
 
         $path = $request->file('image')->store('template-grid', 'local');
 
         try {
-            $grid = $markers->grid(Storage::disk('local')->path($path));
+            $grid = $markers->grid(Storage::disk('local')->path($path), $request->boolean('flex'));
         } catch (LineMarkersException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         } finally {
@@ -183,6 +185,15 @@ class DocumentTemplateController extends Controller
             'frame_bottom' => $grid['suggestion']['frame_bottom'] ?? null,
             // How far the page is turned, degrees clockwise: the columns turn with it.
             'tilt' => (float) ($grid['tilt'] ?? 0),
+            // The table bent onto the sample, as Snap to table bends a staff page's grid
+            // (faint, broken, curled rules): as "4 corners" answers. Null: use the above.
+            'flex' => isset($grid['flex']) && is_array($grid['flex']) ? [
+                'columns' => $grid['flex']['columns'] ?? [],
+                'ruled_ys' => $grid['flex']['ruled_ys'] ?? [],
+                'tilts' => $grid['flex']['tilts'] ?? [],
+                'bends' => $grid['flex']['bends'] ?? [],
+                'estimated' => $grid['flex']['estimated'] ?? [],
+            ] : null,
             'lines' => [
                 'horizontal' => $grid['horizontal'] ?? [],
                 'vertical' => $grid['vertical'] ?? [],
@@ -204,12 +215,17 @@ class DocumentTemplateController extends Controller
             'corners' => ['required', 'array', 'size:4'],
             'corners.*' => ['required', 'array', 'size:2'],
             'corners.*.*' => ['required', 'numeric', 'min:0', 'max:1'],
-            'rows' => ['required', 'integer', 'min:1', 'max:200'],
+            // Left out ("Auto"): the rows are counted on the sample, as in the Align step.
+            'rows' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:200'],
             'columns' => ['required', 'integer', 'min:1', 'max:60'],
             // The layout's own columns ([left, right] shares of its table's width): kept, and bent onto the page.
             'layout' => ['sometimes', 'nullable', 'array', 'max:60'],
             'layout.*' => ['required', 'array', 'size:2'],
             'layout.*.*' => ['required', 'numeric', 'min:0', 'max:1'],
+            // Extra dots double-clicked onto the outline where the page curls.
+            'edge_points' => ['sometimes', 'array', 'max:40'],
+            'edge_points.*' => ['required', 'array', 'size:2'],
+            'edge_points.*.*' => ['required', 'numeric', 'min:0', 'max:1'],
         ]);
         $layout = isset($validated['layout']) && count($validated['layout']) === (int) $validated['columns']
             ? array_map(fn (array $span) => [(float) $span[0], (float) $span[1]], array_values($validated['layout']))
@@ -221,17 +237,22 @@ class DocumentTemplateController extends Controller
             $grid = $markers->corners(
                 Storage::disk('local')->path($path),
                 array_map(fn (array $point) => [(float) $point[0], (float) $point[1]], array_values($validated['corners'])),
-                (int) $validated['rows'],
+                isset($validated['rows']) ? (int) $validated['rows'] : null,
                 (int) $validated['columns'],
                 $layout,
+                array_map(fn (array $point) => [(float) $point[0], (float) $point[1]],
+                    array_values($validated['edge_points'] ?? [])),
             );
         } catch (LineMarkersException $e) {
-            return response()->json(['message' => $e->getMessage()], 422);
+            // "The four corners are too close together ...", not the script's "ValueError: ...".
+            return response()->json(['message' => $e->reason()], 422);
         } finally {
             Storage::disk('local')->delete($path);
         }
 
         return response()->json([
+            // The rows were counted on the sample (none typed): the builder says how many.
+            'counted' => (bool) ($grid['counted'] ?? false),
             // Left to right, each turned as its printed edges lean.
             'columns' => $grid['columns'] ?? [],
             'ruled_ys' => $grid['ruled_ys'] ?? [],

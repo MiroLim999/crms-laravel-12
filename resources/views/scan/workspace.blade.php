@@ -1655,6 +1655,7 @@
             respaceTilts,
             sameBand,
             shiftRuledYs,
+            straightenedGrid,
             tiltColumns,
         } from '{{ Vite::asset('resources/js/ledger-grid.js') }}';
         import { RowLineLayer, rowKey } from '{{ Vite::asset('resources/js/row-lines.js') }}';
@@ -2607,6 +2608,11 @@
         let estimatedRows = new Set();
         // A row line was moved, added or removed by hand: Detect keeps those.
         let rowsByHand = false;
+        // The grid was placed on this very page (Snap to table or 4 corners), adjusted
+        // by hand since or not: Detect reads it as it is (keep_grid), as Scan does,
+        // instead of fitting it again (a straight refit undoes a grid bent onto a
+        // curled page). A grid set afresh (template, another page, Reset) is not.
+        let gridPlaced = false;
         // What the last Snap to table said about where the rows came from.
         let rowsSource = null;
         let selectedRow = null;
@@ -2690,6 +2696,7 @@
                 bends: fitBends(rowBends, gridRows.length, bendColumns().length),
                 estimated: [...estimatedRows],
                 byHand: rowsByHand,
+                placed: gridPlaced,
             };
         }
 
@@ -2805,7 +2812,10 @@
                 .map((box) => nameKey(box.name)));
         }
 
-        function setGrid(boxes, rows, { estimated = [], byHand = false, tilts = null, spans = null, bends = null, selected = null, remember = false } = {}) {
+        // `placed`: the grid was placed on this page (see gridPlaced). Left out, a grid
+        // set afresh (`remember`) is not, and any other change keeps what it was.
+        function setGrid(boxes, rows, { estimated = [], byHand = false, tilts = null, spans = null, bends = null, selected = null, remember = false, placed = undefined } = {}) {
+            gridPlaced = placed === undefined ? (remember ? false : gridPlaced) : Boolean(placed);
             if (remember) {
                 autoFields = new Map();
                 rememberAutoFields(boxes);
@@ -3478,16 +3488,26 @@
             updateScanNotices();
             // A page opened with its result asks for its printed lines itself.
             if (!imageShown) fetchSnapLines();
-            // The markers and row lines Detect fitted (the page's own rows, unless
-            // rows set by hand stay), as one change Ctrl+Z can take back.
-            const rows = page.geometry?.ruled_ys ?? gridRows;
-            rowsSource = null;
-            setGrid(geometryMarkers(page.geometry, page), rows, {
-                estimated: (page.geometry?.estimated_rows ?? []).filter((index) => rows[index] !== undefined)
-                    .map((index) => rowKey(rows[index])),
-                byHand: rowsByHand,
-                remember: true,
-            });
+            // A grid placed on this page (Snap to table, 4 corners) Detect read as it is:
+            // it stays, bends and all (moved onto the page when the server straightened it).
+            const kept = page.geometry?.kept_grid && page.sentGrid ? gridOnReadPage(page.sentGrid, page) : null;
+            if (kept) {
+                setGrid(kept.boxes, kept.rows, {
+                    estimated: kept.estimated, byHand: kept.byHand, tilts: kept.tilts, spans: kept.spans,
+                    bends: kept.bends, remember: true, placed: true,
+                });
+            } else {
+                // The markers and row lines Detect fitted (the page's own rows, unless
+                // rows set by hand stay), as one change Ctrl+Z can take back.
+                const rows = page.geometry?.ruled_ys ?? gridRows;
+                rowsSource = null;
+                setGrid(geometryMarkers(page.geometry, page), rows, {
+                    estimated: (page.geometry?.estimated_rows ?? []).filter((index) => rows[index] !== undefined)
+                        .map((index) => rowKey(rows[index])),
+                    byHand: rowsByHand,
+                    remember: true,
+                });
+            }
             if (!keepView) window.requestAnimationFrame(() => marker.resetZoom());
 
             setLineEditing(false);
@@ -4351,6 +4371,7 @@
                     tilts: previous.tilts,
                     spans: previous.spans,
                     bends: previous.bends,
+                    placed: Boolean(previous.placed),
                 });
             } finally {
                 restoringFieldHistory = false;
@@ -4765,9 +4786,14 @@
         function companionGridFor(other, mate) {
             if (mate) {
                 // A page not opened yet shows what it will start from: the last page of its layout before it.
-                const own = mate.item.boxes && mate.item.rows ? mate.item : previousBatchGrid(mate.item);
+                const opened = Boolean(mate.item.boxes && mate.item.rows);
+                const own = opened ? mate.item : previousBatchGrid(mate.item);
                 return own
-                    ? { boxes: own.boxes, rows: own.rows, tilts: own.tilts, spans: own.spans, bends: own.bends }
+                    ? {
+                        boxes: own.boxes, rows: own.rows, tilts: own.tilts, spans: own.spans, bends: own.bends,
+                        // Only its own grid can have been placed on it (another page's is a starting point).
+                        ...(opened ? { byHand: Boolean(own.rowsByHand), placed: Boolean(own.placed) } : {}),
+                    }
                     : layoutStart(other);
             }
             const saved = pageLayouts.get(other)?.grid;
@@ -5041,20 +5067,30 @@
          * this one with its outlines.
          */
         async function keepCompanionDetection(page, mate, tested) {
-            const boxes = cloneBoxes(geometryMarkers(tested.geometry, tested));
-            const rows = (tested.geometry?.ruled_ys ?? companionGridFor(page, mate).rows).map(Number);
-            const estimated = (tested.geometry?.estimated_rows ?? [])
+            // Its grid placed on it, read as it is (see applyDetection): kept, bends and all.
+            const kept = tested.geometry?.kept_grid && tested.sentGrid ? gridOnReadPage(tested.sentGrid, tested) : null;
+            const boxes = cloneBoxes(kept ? kept.boxes : geometryMarkers(tested.geometry, tested));
+            const rows = (kept ? kept.rows : (tested.geometry?.ruled_ys ?? companionGridFor(page, mate).rows)).map(Number);
+            const estimated = kept ? kept.estimated : (tested.geometry?.estimated_rows ?? [])
                 .filter((index) => rows[index] !== undefined)
                 .map((index) => rowKey(rows[index]));
+            const lines = kept
+                ? { tilts: fitTilts(kept.tilts, rows.length), spans: fitSpans(kept.spans, rows.length), bends: kept.bends ?? null }
+                : { tilts: rows.map(() => 0), spans: null, bends: null };
             if (mate) {
                 mate.item.detected = tested;
                 mate.item.boxes = boxes;
                 mate.item.rows = rows;
-                mate.item.tilts = rows.map(() => 0);
+                mate.item.tilts = lines.tilts;
+                mate.item.spans = lines.spans;
+                mate.item.bends = lines.bends;
+                mate.item.placed = Boolean(kept);
             } else {
                 pageDetections.set(page, tested);
                 pageLayouts.set(page, {
-                    grid: { boxes, rows, tilts: rows.map(() => 0), estimated, byHand: false },
+                    grid: {
+                        boxes, rows, ...lines, estimated, byHand: kept ? Boolean(kept.byHand) : false, placed: Boolean(kept),
+                    },
                     autoFields: new Map(),
                     rowsSource: null,
                     history: [],
@@ -5104,6 +5140,7 @@
                 tilts: saved.grid.tilts,
                 spans: saved.grid.spans,
                 bends: saved.grid.bends,
+                placed: Boolean(saved.grid.placed),
             });
             autoFields = new Map(saved.autoFields);
             rowsSource = saved.rowsSource;
@@ -5541,6 +5578,7 @@
             current.bends = fitBends(rowBends, gridRows.length, bendColumns().length);
             current.autoFields = new Map(autoFields);
             current.rowsByHand = rowsByHand;
+            current.placed = gridPlaced;
         }
 
         /** "BIRTHS-1995.pdf · pages 1–2", "BIRTHS-1995.pdf · page 3", or the file's name. */
@@ -7123,7 +7161,11 @@
                 realignBase = realignBaseline(item);
                 if (item.boxes && item.rows) {
                     // A page opened before keeps its own markers, and which of them were placed by hand.
-                    setGrid(item.boxes, item.rows, { tilts: item.tilts, spans: item.spans, bends: item.bends, remember: !item.autoFields });
+                    setGrid(item.boxes, item.rows, {
+                        tilts: item.tilts, spans: item.spans, bends: item.bends, remember: !item.autoFields,
+                        // Rows set by hand, and a grid placed on this page, stay so for Detect.
+                        byHand: Boolean(item.rowsByHand), placed: Boolean(item.placed),
+                    });
                     if (item.autoFields) autoFields = new Map(item.autoFields);
                 } else {
                     // A new page starts where the last page of its layout before it was left:
@@ -7473,6 +7515,7 @@
                 item.bends = fitBends(rowBends, gridRows.length, bendColumns().length);
                 item.autoFields = new Map(autoFields);
                 item.rowsByHand = rowsByHand;
+                item.placed = gridPlaced;
                 item.geometry = currentGeometry();
                 item.bookNo = getBookNumber();
                 item.pageNoRef = getPageNumber();
@@ -9062,7 +9105,7 @@
             if (!verifyDoc) {
                 await marker.loadFromUrl(lead.page.imageUrl);
                 if (lead.boxes && lead.rows) {
-                    setGrid(geometryMarkers(lead.page.geometry, lead.page), lead.page.geometry?.ruled_ys ?? lead.rows);
+                    setGrid(geometryMarkers(lead.page.geometry, lead.page), lead.page.geometry?.ruled_ys ?? lead.rows, { placed: false });
                 }
             }
 
@@ -10892,6 +10935,7 @@
         function currentGeometry() {
             return alignedGeometry(marker.toJSON(), gridRows, {
                 keepRows: rowsByHand,
+                keepGrid: gridPlaced,
                 tilts: rowTilts,
                 spans: fitSpans(rowSpans, gridRows.length),
                 bends: rowBends,
@@ -10907,12 +10951,35 @@
             const { width, height } = canvas;
             return alignedGeometry(grid.boxes, grid.rows, {
                 keepRows,
+                keepGrid: Boolean(grid.placed),
                 tilts: grid.tilts ?? null,
                 spans: grid.spans ?? null,
                 bends: grid.bends ?? null,
                 aspect: width > 0 && height > 0 ? width / height : 1,
             });
         }
+
+        /**
+         * A grid as sent with a page (gridState() plus the canvas's size in pixels), as it
+         * stands on the page the server read: moved onto the straightened page when the
+         * server turned it (a tilted grid: straightenedGrid), else as it was. Null when
+         * the page's size is unknown.
+         */
+        function gridOnReadPage(sent, page) {
+            const degrees = Number(page?.deskew) || 0;
+            if (Math.abs(degrees) < 0.05) return sent;
+            const size = [Number(page?.width), Number(page?.height)];
+            if (!(size[0] > 0 && size[1] > 0 && sent.size?.[0] > 0 && sent.size?.[1] > 0)) return null;
+            const moved = straightenedGrid(sent, degrees, sent.size, size);
+            // The amber lines are the same lines, at their new heights.
+            const amber = new Set(sent.estimated ?? []);
+            const estimated = sent.rows.map((y, index) => (amber.has(rowKey(y)) ? rowKey(moved.rows[index]) : null))
+                .filter((key) => key !== null);
+            return { ...sent, ...moved, estimated };
+        }
+
+        /** The grid as it is sent with this page now (see gridOnReadPage). */
+        const sentGrid = (grid = gridState(), canvas = marker.canvas) => ({ ...grid, size: [canvas.width, canvas.height] });
 
         // ------------------------------------------------------- snap to table
         // "Snap to table" bends the grid onto the page's table (a few seconds:
@@ -11004,6 +11071,8 @@
             const snapped = geometryMarkers(payload.geometry, null)
                 .map((box) => (box.kind !== 'column' && keptBoxes.has(nameKey(box.name)) ? keptBoxes.get(nameKey(box.name)) : box));
             setGrid(snapped, rows, {
+                // Placed on this page: Detect reads it as it is from now on.
+                placed: true,
                 estimated: (payload.rows?.estimated ?? []).filter((index) => rows[index] !== undefined)
                     .map((index) => rowKey(rows[index])),
                 // A grid bent onto a curled page: each line's own turn and its bends at the column edges.
@@ -11860,6 +11929,8 @@
                 // Of two pages, each fills its half of the ring, and says which it is.
                 readSpan = partner ? { from: 0, to: 50, label: `page ${scanPageNumber}`, after: partnerSeconds } : null;
                 let payload;
+                // The grid as sent for outlining afresh (not a page Detect already straightened).
+                let scannedGrid = null;
                 const readingDetectedPage = detectionIsCurrent();
                 if (readingDetectedPage) {
                     showRunKind('read');
@@ -11883,6 +11954,7 @@
                     // Finishing Align hands the page to the background line detector.
                     setOcrProgress(Math.max(ocrProgress, 4), partner ? 'Sending both pages' : 'Sending the aligned page',
                         'Uploading for line detection.');
+                    scannedGrid = sentGrid();
                     payload = await uploadPage({ detect: false }, controller.signal);
                     run.pageId = payload.id;
                 }
@@ -11920,7 +11992,16 @@
                 // outlining it; show that page so the outlines sit on their writing.
                 if (!readingDetectedPage && Math.abs(Number(page.deskew) || 0) >= 0.05) {
                     await marker.loadFromUrl(page.imageUrl);
-                    setGrid(geometryMarkers(page.geometry, page), page.geometry?.ruled_ys ?? gridRows, { byHand: rowsByHand });
+                    // The grid read, moved onto that page (its bends too); else as the server drew it.
+                    const read = scannedGrid ? gridOnReadPage(scannedGrid, page) : null;
+                    if (read) {
+                        setGrid(read.boxes, read.rows, {
+                            estimated: read.estimated, byHand: read.byHand, tilts: read.tilts, spans: read.spans,
+                            bends: read.bends, placed: read.placed,
+                        });
+                    } else {
+                        setGrid(geometryMarkers(page.geometry, page), page.geometry?.ruled_ys ?? gridRows, { byHand: rowsByHand, placed: false });
+                    }
                 }
 
                 [[page, scanPageNumber], [partnerPage, partner?.number]].forEach(([read, number]) => {
@@ -12067,6 +12148,9 @@
                 // Handled below; this only keeps a failure there from going unheard
                 // when this page's own upload fails first.
                 otherUpload?.catch(() => {});
+                // The grids as sent: kept on screen when Detect reads them as they are.
+                const sentMain = sentGrid();
+                const sentOther = pair ? sentGrid({ estimated: [], ...otherGrid }, companionMarker.canvas) : null;
                 const payload = await uploadPage({ detect: true }, controller.signal);
                 run.pageId = payload.id;
                 const otherPayload = otherUpload ? await otherUpload.catch((error) => {
@@ -12080,6 +12164,7 @@
                     ? { from: 18, to: 56, title: `Smoke test scan · page ${mainNumber} of 2`, after: testSeconds }
                     : null;
                 const page = await waitForPage(payload, controller.signal, 'detected', 'detect');
+                page.sentGrid = sentMain;
 
                 if (!Array.isArray(page.lines) || page.lines.length === 0) {
                     throw new Error(`No handwriting was found on ${pair ? `page ${mainNumber}` : 'this page'}. Check that the right template and file were chosen.`);
@@ -12091,6 +12176,7 @@
                     detectPhase = { from: 56, to: 95, title: `Smoke test scan · page ${otherPage} of 2` };
                     try {
                         const otherTested = await waitForPage(otherPayload, controller.signal, 'detected', 'detect');
+                        otherTested.sentGrid = sentOther;
                         if (!Array.isArray(otherTested.lines) || otherTested.lines.length === 0) {
                             throw new Error('no handwriting was found on it');
                         }

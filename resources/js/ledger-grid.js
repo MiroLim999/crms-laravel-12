@@ -820,6 +820,76 @@ export function effectiveEdgeShifts(order, shiftOf, span) {
 }
 
 /**
+ * A grid moved onto its page straightened by `degrees` (the server's
+ * straighten_page: the page turned back by the grid's own tilt, grown so no
+ * corner is cut off; see _straightened_point in line_markers.py), as Detect
+ * and Scan do for a tilted grid. Every marker's centre goes where the page
+ * takes it and loses that tilt; each row line keeps its own turn, bends and
+ * sideways edges (their sizes in pixels kept), through the point the line
+ * held at the page's middle; a line's own ends go along with it.
+ *
+ * @param {{boxes: object[], rows: number[], tilts?: number[], spans?: Array, bends?: Array}} grid
+ * @param {number} degrees  Clockwise, as gridTilt.
+ * @param {[number, number]} from  The page's size in pixels before.
+ * @param {[number, number]} to    Its size straightened.
+ * @returns {{boxes: object[], rows: number[], tilts: number[], spans: Array, bends: Array}}
+ */
+export function straightenedGrid(grid, degrees, from, to) {
+    const [width, height] = from;
+    const [newWidth, newHeight] = to;
+    const radians = (Number(degrees) || 0) * Math.PI / 180;
+    const cos = Math.cos(radians);
+    const sin = Math.sin(radians);
+    const round = (value) => Math.round(value * 100000) / 100000;
+    /** Page fractions before → page fractions after. */
+    const moved = (x, y) => {
+        const dx = x * width - width / 2;
+        const dy = y * height - height / 2;
+        return [(newWidth / 2 + dx * cos + dy * sin) / newWidth, (newHeight / 2 - dx * sin + dy * cos) / newHeight];
+    };
+    const aspect = width / height;
+    const newAspect = newWidth / newHeight;
+    const columns = grid.boxes.filter(isColumn);
+    const tilt = gridTilt(columns);
+
+    const boxes = grid.boxes.map((box) => {
+        const [cx, cy] = moved(box.x + box.w / 2, box.y + box.h / 2);
+        const w = box.w * width / newWidth;
+        const h = box.h * height / newHeight;
+        const angle = Math.round(((Number(box.angle) || 0) - degrees) * 10) / 10;
+        const { angle: _angle, ...plain } = box;
+        return { ...plain, x: round(cx - w / 2), y: round(cy - h / 2), w: round(w), h: round(h), ...(angle ? { angle } : {}) };
+    });
+    const newTilt = gridTilt(boxes.filter(isColumn));
+    const tilts = grid.rows.map((_, index) => Number(grid.tilts?.[index]) || 0);
+    const rows = grid.rows.map((y, index) => {
+        // The line through its point at the page's middle, at its new angle.
+        const [x, yAt] = moved(0.5, y);
+        return round(yAt - Math.tan((newTilt + tilts[index]) * Math.PI / 180) * (x - 0.5) * newAspect);
+    });
+    const spans = grid.rows.map((y, index) => {
+        const span = grid.spans?.[index];
+        if (!Number.isFinite(span?.l) || !Number.isFinite(span?.r)) return null;
+        const angle = tilt + tilts[index];
+        const end = (x) => moved(x, rowLineY(y, x, angle, aspect))[0];
+        return { l: round(Math.max(0, end(span.l))), r: round(Math.min(1, end(span.r))) };
+    });
+    // Ups and downs, and sideways moves, keep their size in pixels.
+    const dy = (value) => round((Number(value) || 0) * height / newHeight);
+    const dx = (value) => round((Number(value) || 0) * width / newWidth);
+    const bends = (grid.bends ?? []).map((bend) => (Array.isArray(bend)
+        ? bend.map((ends) => {
+            if (!Array.isArray(ends)) return [dy(ends), 0];
+            const out = [dy(ends[0]), dy(ends[1])];
+            if (ends.length > 2) out.push((Array.isArray(ends[2]) ? ends[2] : []).map(([t, value]) => [t, dy(value)]));
+            if (ends.length > 3) out.push(Array.isArray(ends[3]) ? [dx(ends[3][0]), dx(ends[3][1])] : [0, 0]);
+            return out;
+        })
+        : null));
+    return { boxes, rows, tilts, spans, bends };
+}
+
+/**
  * Every row line as the Align step draws it (row-lines.js), as points across
  * the page: [[x, y], ...] in page fractions, left to right. A line runs from
  * its own ends (`spans[i]`, else the table's edges), turned by the table's

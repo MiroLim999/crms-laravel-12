@@ -41,6 +41,7 @@ final class GeometryInput
                 'ruled_ys' => $geometry['ruled_ys'] ?? [],
                 'fields' => $geometry['fields'] ?? [],
                 ...(array_key_exists('keep_rows', $geometry) ? ['keep_rows' => $geometry['keep_rows']] : []),
+                ...(array_key_exists('keep_grid', $geometry) ? ['keep_grid' => $geometry['keep_grid']] : []),
                 ...(array_key_exists('ruled_paths', $geometry) ? ['ruled_paths' => $geometry['ruled_paths']] : []),
                 ...(array_key_exists('column_edges', $geometry) ? ['column_edges' => $geometry['column_edges']] : []),
             ]]);
@@ -62,6 +63,9 @@ final class GeometryInput
             // The row lines were set by hand in Align: Detect keeps them
             // instead of taking the page's rows.
             'geometry.keep_rows' => ['sometimes', 'boolean'],
+            // The whole grid was placed on this page (Snap to table or 4 corners in
+            // Align): Detect reads it as it is, as Scan does, instead of fitting it again.
+            'geometry.keep_grid' => ['sometimes', 'boolean'],
             // A row line bent or turned on its own in Align, as the points it is
             // drawn through (page fractions, left to right): read along that curve.
             'geometry.ruled_paths' => ['sometimes', 'nullable', 'array', 'max:400'],
@@ -181,6 +185,7 @@ final class GeometryInput
                 ...($angle($f) != 0.0 ? ['angle' => $angle($f)] : []),
             ], $fields),
             ...(filter_var($geometry['keep_rows'] ?? false, FILTER_VALIDATE_BOOLEAN) ? ['keep_rows' => true] : []),
+            ...(filter_var($geometry['keep_grid'] ?? false, FILTER_VALIDATE_BOOLEAN) ? ['keep_grid' => true] : []),
             ...($paths !== null ? ['ruled_paths' => $paths] : []),
             ...($edges !== null ? ['column_edges' => $edges] : []),
         ];

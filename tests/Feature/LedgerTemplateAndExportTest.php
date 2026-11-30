@@ -236,7 +236,7 @@ class LedgerTemplateAndExportTest extends TestCase
         Storage::fake('local');
         $this->app->instance(LineMarkers::class, new class extends LineMarkers
         {
-            public function grid(string $imagePath): array
+            public function grid(string $imagePath, bool $flex = false): array
             {
                 return ['suggestion' => [
                     'ruled_ys' => [0.2, 0.3, 0.4],
@@ -249,9 +249,60 @@ class LedgerTemplateAndExportTest extends TestCase
         $this->actingAs(User::factory()->create())
             ->post(route('templates.detect-grid'), ['image' => UploadedFile::fake()->image('sample.png', 400, 300)])
             ->assertOk()
-            ->assertJson(['ruled_ys' => [0.2, 0.3, 0.4], 'estimated_ys' => 1]);
+            ->assertJson(['ruled_ys' => [0.2, 0.3, 0.4], 'estimated_ys' => 1])
+            // No table bent onto the sample: the straight suggestion alone.
+            ->assertJsonPath('flex', null);
 
         $this->assertSame([], Storage::disk('local')->allFiles('template-grid'));
+    }
+
+    public function test_grid_detection_returns_the_table_bent_onto_the_sample(): void
+    {
+        Storage::fake('local');
+        $this->app->instance(LineMarkers::class, new class extends LineMarkers
+        {
+            public function grid(string $imagePath, bool $flex = false): array
+            {
+                return [
+                    'suggestion' => ['ruled_ys' => [0.2, 0.3, 0.4], 'columns' => [['box' => [0.1, 0.2, 0.3, 0.2]]]],
+                    // As Snap to table bends a staff page's grid: only when Detect asks for it.
+                    'flex' => ! $flex ? null : [
+                        'columns' => [['box' => [0.1, 0.2, 0.3, 0.2], 'angle' => 0.4]],
+                        'ruled_ys' => [0.2, 0.31, 0.4],
+                        'tilts' => [0.0, 0.2, 0.0],
+                        'bends' => [null, [[0.0, 0.006]], null],
+                        'estimated' => [2],
+                        'score' => 0.8,
+                    ],
+                ];
+            }
+        });
+
+        // The printed lines alone (as a sample opens): no bent grid asked for.
+        $this->actingAs(User::factory()->create())
+            ->post(route('templates.detect-grid'), ['image' => UploadedFile::fake()->image('sample.png', 400, 300)])
+            ->assertOk()
+            ->assertJsonPath('flex', null);
+
+        $this->actingAs(User::factory()->create())
+            ->post(route('templates.detect-grid'), ['image' => UploadedFile::fake()->image('sample.png', 400, 300), 'flex' => '1'])
+            ->assertOk()
+            ->assertExactJson([
+                'ruled_ys' => [0.2, 0.3, 0.4],
+                'columns' => [['box' => [0.1, 0.2, 0.3, 0.2]]],
+                'estimated_ys' => 0,
+                'bridged_ys' => [],
+                'frame_bottom' => null,
+                'tilt' => 0,
+                'lines' => ['horizontal' => [], 'vertical' => []],
+                'flex' => [
+                    'columns' => [['box' => [0.1, 0.2, 0.3, 0.2], 'angle' => 0.4]],
+                    'ruled_ys' => [0.2, 0.31, 0.4],
+                    'tilts' => [0, 0.2, 0],
+                    'bends' => [null, [[0, 0.006]], null],
+                    'estimated' => [2],
+                ],
+            ]);
     }
 
     public function test_a_grid_from_four_corners_is_bent_onto_the_sample_and_the_image_discarded(): void
@@ -262,11 +313,18 @@ class LedgerTemplateAndExportTest extends TestCase
             /** @var array<string, mixed> */
             public array $asked = [];
 
-            public function corners(string $imagePath, array $corners, int $rows, int $columns, ?array $layout = null): array
+            public function corners(string $imagePath, array $corners, ?int $rows, int $columns, ?array $layout = null, array $edgePoints = []): array
             {
                 $this->asked = compact('corners', 'rows', 'columns', 'layout');
+                if ($edgePoints !== []) {
+                    $this->asked['edge_points'] = $edgePoints;
+                }
+                if ($rows === 99) {
+                    throw new \App\Services\Lines\LineMarkersException('Line detection failed: ValueError: The four corners are too close together: click the corners of the whole table.');
+                }
 
                 return [
+                    'counted' => $rows === null,
                     'columns' => [['box' => [0.1, 0.2, 0.3, 0.6], 'angle' => 1.2], ['box' => [0.4, 0.2, 0.4, 0.6]]],
                     'ruled_ys' => [0.2, 0.5, 0.8],
                     'tilts' => [0.0, 0.3, 0.0],
@@ -308,6 +366,32 @@ class LedgerTemplateAndExportTest extends TestCase
             ])
             ->assertOk();
         $this->assertSame([[0.0, 0.4], [0.55, 1.0]], $markers->asked['layout']);
+
+        // As in the Align step: no rows typed (counted on the sample), and dots on a curled outline.
+        $edgePoints = [[0.45, 0.23], [0.45, 0.82]];
+        $this->actingAs(User::factory()->create())
+            ->post(route('templates.grid-from-corners'), [
+                'image' => UploadedFile::fake()->image('sample.png', 400, 300),
+                'corners' => $corners,
+                'columns' => 2,
+                'edge_points' => $edgePoints,
+            ])
+            ->assertOk()
+            ->assertJson(['counted' => true]);
+        $this->assertSame(['corners' => $corners, 'rows' => null, 'columns' => 2, 'layout' => null,
+            'edge_points' => $edgePoints], $markers->asked);
+
+        // The script's reason is shown without its "ValueError:" prefix.
+        $this->actingAs(User::factory()->create())
+            ->withHeader('Accept', 'application/json')
+            ->post(route('templates.grid-from-corners'), [
+                'image' => UploadedFile::fake()->image('sample.png', 400, 300),
+                'corners' => $corners,
+                'rows' => 99,
+                'columns' => 2,
+            ])
+            ->assertUnprocessable()
+            ->assertExactJson(['message' => 'The four corners are too close together: click the corners of the whole table.']);
 
         // Three corners, or a corner off the page, are refused.
         $this->actingAs(User::factory()->create())

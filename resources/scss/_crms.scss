@@ -11577,6 +11577,15 @@ $dashboard-reveal-step: 40ms;
   }
 }
 
+// Template Builder: the step on its own line under the controls, two lines tall
+// whatever it says, so the bar keeps its height while the corners are clicked
+// (else the page under it moves between one click and the next).
+.template-corners-bar--builder .template-corners-bar__step {
+  order: 1;
+  flex: 1 0 100%;
+  min-block-size: 2lh;
+}
+
 // While the corners are clicked, the page takes the clicks (not the markers under it).
 .corner-picker {
   position: absolute;

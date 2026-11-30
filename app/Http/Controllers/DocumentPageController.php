@@ -286,6 +286,7 @@ class DocumentPageController extends Controller
             throw ValidationException::withMessages(['page' => 'The page could not be read as an image.']);
         }
 
+        $corners = null;
         try {
             $linesOnly = (bool) ($validated['lines_only'] ?? false);
             $corners = isset($validated['corners'])
@@ -302,9 +303,7 @@ class DocumentPageController extends Controller
             };
         } catch (LineMarkersException $e) {
             // A reason meant for people ("The four corners are too close together ..."), without the script's prefix.
-            $message = $corners !== null && preg_match('/ValueError: (.+)$/s', $e->getMessage(), $match)
-                ? $match[1]
-                : $e->getMessage();
+            $message = $corners !== null ? $e->reason() : $e->getMessage();
 
             return response()->json(['message' => $message], 422);
         }

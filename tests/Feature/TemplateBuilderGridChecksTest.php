@@ -121,7 +121,7 @@ class TemplateBuilderGridChecksTest extends TestCase
         Storage::fake('local');
         $this->app->instance(LineMarkers::class, new class extends LineMarkers
         {
-            public function grid(string $imagePath): array
+            public function grid(string $imagePath, bool $flex = false): array
             {
                 return [
                     'horizontal' => [0.1, 0.2, 0.3],

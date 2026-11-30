@@ -45,6 +45,7 @@ CLI (Laravel calls these):
   python ml/line_markers.py grid --page sample.png
   python ml/line_markers.py snap --page page.png --geometry geometry.json [--lines-only]
   python ml/line_markers.py corners --page sample.png --corners corners.json --rows 20 --columns 11
+  python ml/line_markers.py corners --page sample.png --corners corners.json --columns 11 --edge-points dots.json
 """
 
 import argparse
@@ -4226,7 +4227,18 @@ def detect_page(page_path, geometry, out_dir, detector=kraken_lines, debug=None,
     outlines, the crops, the page the user sees - shares one pixel grid. Returns
     process_page's result with the rotation applied, the fit, and the
     geometry that was used.
+
+    `keep_grid` in the geometry: the grid was placed on this very page (Snap to
+    table or 4 corners in Align, perhaps adjusted by hand since). It is read
+    as it is, exactly as Scan reads it (outline_page: a tilted grid has its
+    page straightened by the grid's own tilt, its bent lines carried along),
+    and not fitted again: the straight refit below would undo a grid bent onto
+    a curled page. fit["kept"] and geometry["kept_grid"] say so.
     """
+    if geometry.get("keep_grid") and geometry.get("columns") and len(geometry.get("ruled_ys") or []) >= 2:
+        return _detect_kept_grid(page_path, geometry, out_dir, detector=detector, debug=debug,
+                                 cache_path=cache_path)
+
     image = Image.open(page_path).convert("RGB")
     degrees = estimate_skew(image)
     if abs(degrees) >= 0.1:
@@ -4260,6 +4272,22 @@ def detect_page(page_path, geometry, out_dir, detector=kraken_lines, debug=None,
     if moved:
         result["notes"].insert(0, {"code": NOTE_GRID_MOVED, "rows": moved})
 
+    with open(os.path.join(out_dir, "lines.json"), "w", encoding="utf-8") as handle:
+        json.dump(result, handle)
+    return result
+
+
+def _detect_kept_grid(page_path, geometry, out_dir, detector=kraken_lines, debug=None, cache_path=None):
+    """detect_page for a grid placed on this page (see there): outlined as Scan does."""
+    geometry = {key: value for key, value in geometry.items() if key not in ("keep_grid", "keep_rows")}
+    result = outline_page(page_path, geometry, out_dir, detector=detector, debug=debug, cache_path=cache_path)
+    result["deskew"] = float(result.get("deskew") or 0.0)
+    result["fit"] = {"fitted": True, "kept": True}
+    # The grid as drawn (on the straightened page when it was turned): the cells
+    # the crops were kept inside, bends and all.
+    drawn = result.get("geometry") or (_drawn_geometry(geometry) if CLIP_TO_DRAWN_GRID
+                                       else _snapped_geometry(result, geometry))
+    result["geometry"] = {**drawn, "kept_grid": True}
     with open(os.path.join(out_dir, "lines.json"), "w", encoding="utf-8") as handle:
         json.dump(result, handle)
     return result
@@ -4836,6 +4864,41 @@ def flex_snap(image, geometry, evidence=None):
 SNAP_TILT = 0.1
 
 
+def sample_grid(page):
+    """Template Builder, "Detect from sample": the printed rules (detect_grid),
+    and the table they show bent onto the sample as Snap to table bends a grid
+    onto a staff page (flex_snap from _layout_from_page): faint, broken and
+    curled rules too, with as many rows as the sample is ruled for.
+
+    Returns detect_grid's answer and "flex": the bent grid as the builder's
+    "4 corners" gets it ({"columns": [{"box", "angle"?}], "ruled_ys", "tilts",
+    "bends", "estimated"}), or None when no table could be bent onto the page
+    (the builder then uses the straight suggestion, as before).
+    """
+    image = Image.open(page).convert("RGB") if isinstance(page, str) else page.convert("RGB")
+    found = detect_grid(image)
+    flex = None
+    layout = _layout_from_page(found)
+    if layout is not None:
+        try:
+            bent = flex_snap(image, layout)
+        except Exception:  # the straight suggestion still stands
+            bent = None
+        if bent is not None and bent[1].get("fitted"):
+            fitted, fit = bent
+            ruled = fitted.get("ruled_ys") or []
+            flex = {
+                "columns": [{key: value for key, value in column.items() if key != "name"}
+                            for column in fitted.get("columns") or []],
+                "ruled_ys": ruled,
+                "tilts": fit.get("ruled_tilts") or [0.0] * len(ruled),
+                "bends": fit.get("ruled_bends") or [None] * len(ruled),
+                "estimated": list((fit.get("rows") or {}).get("estimated") or []),
+                "score": fit.get("score"),
+            }
+    return {**found, "flex": flex}
+
+
 def _layout_from_page(found):
     """A starting layout from the table detect_grid found on a page: its
     columns (named Column 1, 2, ... left to right) and its row lines, as
@@ -5141,6 +5204,36 @@ def corners_grid(page, corners, rows, columns, layout=None, edge_points=None, ev
     }
 
 
+def builder_corners(page_path, corners, rows, columns, layout=None, edge_points=None):
+    """Template Builder, "4 corners", as the Align step's: a grid inside the
+    four corners clicked on the sample (corners_grid), with
+
+    - `rows` None or 0: the rows counted on the sample between the first and
+      last row line clicked (flex_grid.count_rows, as Align's "Auto");
+    - `edge_points`: extra dots (page fractions) clicked on the outline where
+      the page curls: the grid starts bent through them;
+    - the outline as clicked kept as the grid's frame, every other line inside
+      it (flex_grid.keep_to_outline).
+
+    Returns corners_grid's answer and "counted": whether the rows were counted.
+    """
+    import flex_grid
+
+    image = Image.open(page_path).convert("RGB")
+    points = _ordered_corners(corners, image.size)
+    evidence = flex_grid.line_evidence(image)
+    counted = None
+    if not rows:
+        counted = flex_grid.count_rows(image, points, _edge_pixels(edge_points, image.size), evidence=evidence,
+                                       most=MAX_CORNER_ROWS)
+        if not counted:
+            raise ValueError("No row lines could be counted between those corners: type how many rows the table has, "
+                             "then press Fit grid.")
+    grid = corners_grid(image, corners, int(rows) if rows else counted, columns, layout=layout,
+                        edge_points=edge_points, evidence=evidence, keep_outline=True)
+    return {**grid, "counted": counted is not None}
+
+
 def _grid_lines(geometry):
     """A grid's row lines and column edges as magnetic lines (page fractions)."""
     edges = sorted({round(float(c["box"][0]), 5) for c in geometry.get("columns") or []}
@@ -5195,6 +5288,7 @@ def run_command(argv=None):
 
     grid = commands.add_parser("grid", help="Detect printed rules on a template sample.")
     grid.add_argument("--page", required=True)
+    grid.add_argument("--flex", action="store_true", help="Also the table bent onto the sample (Detect from sample).")
 
     snap = commands.add_parser("snap", help="Fit the markers to the page's printed table (no line detection).")
     snap.add_argument("--page", required=True)
@@ -5210,9 +5304,11 @@ def run_command(argv=None):
     corners = commands.add_parser("corners", help="A grid inside four clicked corners, bent onto the page.")
     corners.add_argument("--page", required=True)
     corners.add_argument("--corners", required=True, help="JSON file or string: four [x, y] page fractions.")
-    corners.add_argument("--rows", required=True, type=int)
+    corners.add_argument("--rows", type=int, help="How many rows; left out, they are counted on the page.")
     corners.add_argument("--columns", required=True, type=int)
     corners.add_argument("--layout", help="JSON file or string: the layout's columns as [left, right] table shares.")
+    corners.add_argument("--edge-points",
+                         help="JSON file or string, extra [x, y] dots on the outline (page fractions).")
 
     args = parser.parse_args(argv)
 
@@ -5247,8 +5343,10 @@ def run_command(argv=None):
             column, row, flags = place_outline(polygon, lines_json)
             summary = {"ok": True, "bbox": bbox, "column_index": column, "row": row, "flags": flags}
         elif args.command == "corners":
-            summary = {"ok": True, **corners_grid(args.page, _read_json_arg(args.corners), args.rows, args.columns,
-                                                  layout=_read_json_arg(args.layout) if args.layout else None)}
+            summary = {"ok": True, **builder_corners(args.page, _read_json_arg(args.corners), args.rows, args.columns,
+                                                     layout=_read_json_arg(args.layout) if args.layout else None,
+                                                     edge_points=_read_json_arg(args.edge_points)
+                                                     if args.edge_points else None)}
         elif args.command == "snap":
             if args.corners:
                 summary = {"ok": True, **corners_snap(args.page, _read_json_arg(args.geometry),
@@ -5259,7 +5357,7 @@ def run_command(argv=None):
             else:
                 summary = {"ok": True, **snap_page(args.page, _read_json_arg(args.geometry), lines_only=args.lines_only)}
         else:
-            summary = {"ok": True, **detect_grid(args.page)}
+            summary = {"ok": True, **(sample_grid(args.page) if args.flex else detect_grid(args.page))}
     except Exception as error:  # reported to Laravel as a message, not a traceback
         return 1, {"ok": False, "error": f"{type(error).__name__}: {error}"}
 

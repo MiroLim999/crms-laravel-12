@@ -156,7 +156,8 @@
                                 {{-- For a worn or curled sample Detect cannot read: rows and columns typed, the
                                      table's four corners clicked, and the grid bends onto the page's rules. --}}
                                 <button type="button" class="btn btn-sm btn-outline-primary template-corners-button" id="cornersGridBtn"
-                                        title="Type the rows and columns, click the table's 4 corners, and the grid bends onto the page">
+                                        aria-pressed="false"
+                                        title="Detect not working? Click the table's 4 corners yourself (add dots where the page curls), then Fit grid">
                                     <i class="icon-base bx bx-border-outer icon-sm" aria-hidden="true"></i>
                                     <span>4 corners</span>
                                 </button>
@@ -250,16 +251,33 @@
                             </div>
                         @enderror
 
-                        {{-- "4 corners": how many rows and columns, then the corners clicked one by one on the page. --}}
-                        <div class="template-corners-bar d-none" id="cornersBar" role="group" aria-label="Grid from four corners">
+                        {{-- "4 corners", as in the scan workspace's Align step: the table's corners clicked one by
+                             one on the page (dots dragged to adjust, more double-clicked onto a curled outline),
+                             then Fit grid. --}}
+                        <div class="template-corners-bar template-corners-bar--builder d-none" id="cornersBar" role="group" aria-label="Grid from four corners">
                             <i class="icon-base bx bx-border-outer" aria-hidden="true"></i>
                             <label for="cornersRows">Rows</label>
-                            <input type="number" class="form-control form-control-sm" id="cornersRows" min="1" max="200" step="1" inputmode="numeric">
+                            {{-- Empty ("Auto"): the rows are counted on the sample between the corners. --}}
+                            <input type="number" class="form-control form-control-sm" id="cornersRows" min="1" max="200" step="1"
+                                inputmode="numeric" placeholder="Auto"
+                                title="Leave on Auto to count the rows on the sample, or type how many the table has (header not counted)">
                             <label for="cornersColumns">Columns</label>
-                            <input type="number" class="form-control form-control-sm" id="cornersColumns" min="1" max="60" step="1" inputmode="numeric">
+                            <input type="number" class="form-control form-control-sm" id="cornersColumns" min="1" max="60" step="1"
+                                inputmode="numeric" title="How many columns the table has">
                             <span class="template-corners-bar__step" id="cornersStep" aria-live="polite"></span>
-                            <button type="button" class="btn btn-sm btn-outline-secondary ms-auto" id="cornersCancelBtn">Cancel</button>
+                            <div class="align-corners-bar__actions ms-auto">
+                                <button type="button" class="btn btn-sm btn-outline-secondary" id="cornersClearBtn"
+                                    title="Take the dots away and click the corners again">Start over</button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary" id="cornersCancelBtn">Cancel</button>
+                                <button type="button" class="btn btn-sm btn-primary" id="cornersFitBtn" disabled
+                                    title="Bend the grid onto the sample's printed rules, its frame on the outline as clicked">
+                                    <i class="icon-base bx bx-grid-alt icon-sm me-1" aria-hidden="true"></i>
+                                    <span id="cornersFitLabel">Fit grid</span>
+                                </button>
+                            </div>
                         </div>
+                        {{-- After Fit grid: how many rows were counted, and which lines to check. --}}
+                        <p class="template-corners-bar template-corners-note d-none mb-0" id="cornersNote" role="status" aria-live="polite"></p>
 
                         <div class="doc-viewport" id="docViewport">
                             {{-- Fields placed with no sample open: the small reminder. --}}

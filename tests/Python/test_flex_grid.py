@@ -433,6 +433,125 @@ class GridFromCornersTest(unittest.TestCase):
             self.assertAlmostEqual(EDGES[b], (column["box"][0] + column["box"][2]) * WIDTH, delta=4)
         self.assertEqual(ROWS + 1, len(grid["ruled_ys"]))
 
+    @staticmethod
+    def drawn(grid, index, x):
+        """Row line `index` at page pixel x, as the builder draws corners_grid's answer."""
+        return drawn_row_line({"geometry": {"columns": grid["columns"], "ruled_ys": grid["ruled_ys"]},
+                               "fit": {"ruled_tilts": grid["tilts"], "ruled_bends": grid["bends"]},
+                               "size": grid["size"]}, index, x)
+
+    def corners(self, page, rows=ROWS):
+        bottom = TOP + rows * PITCH
+        return [[EDGES[0] / WIDTH, TOP / HEIGHT], [EDGES[-1] / WIDTH, page.y_at(TOP, EDGES[-1]) / HEIGHT],
+                [EDGES[-1] / WIDTH, page.y_at(bottom, EDGES[-1]) / HEIGHT], [EDGES[0] / WIDTH, bottom / HEIGHT]]
+
+    def test_the_builder_counts_the_rows_when_none_are_typed(self):
+        # As the Align step's "Auto": the sample is ruled for 15 rows, nothing typed.
+        page = Register(rows=15, shade=40, curl=10.0)
+
+        grid = lm.builder_corners(page.save(), self.corners(page, rows=15), None, len(EDGES) - 1)
+
+        self.assertTrue(grid["counted"])
+        self.assertEqual(16, len(grid["ruled_ys"]))
+        typed = lm.builder_corners(page.save(), self.corners(page, rows=15), 15, len(EDGES) - 1)
+        self.assertFalse(typed["counted"])
+
+    def test_the_builder_keeps_the_outline_as_clicked(self):
+        # The top corners clicked 12 px above the first rule: the grid's first line stays there.
+        page = Register(shade=35, curl=12.0)
+        corners = self.corners(page)
+        for point in corners[:2]:
+            point[1] -= 12 / HEIGHT
+
+        grid = lm.builder_corners(page.save(), corners, ROWS, len(EDGES) - 1)
+
+        for x in (EDGES[0] + 5, EDGES[-1] - 5):
+            self.assertAlmostEqual(page.y_at(TOP, x) - 12, self.drawn(grid, 0, x), delta=3, msg=f"first line at {x}")
+            self.assertAlmostEqual(page.y_at(TOP + ROWS * PITCH, x), self.drawn(grid, ROWS, x), delta=4,
+                                   msg=f"last line at {x}")
+
+    def test_the_builder_bends_the_grid_through_dots_on_a_curled_outline(self):
+        page = Register(shade=35, curl=3 * PITCH)
+        bottom = TOP + ROWS * PITCH
+        span = EDGES[-1] - EDGES[0]
+        extra = [[(EDGES[0] + share * span) / WIDTH, page.y_at(y, EDGES[0] + share * span) / HEIGHT]
+                 for share in (1 / 3, 2 / 3) for y in (TOP, bottom)]
+
+        grid = lm.builder_corners(page.save(), self.corners(page), ROWS, len(EDGES) - 1, edge_points=extra)
+
+        self.assertEqual(ROWS + 1, len(grid["ruled_ys"]))
+        for k, y in enumerate(page.true_rows()):
+            for x in (EDGES[0] + 30, (EDGES[0] + EDGES[-1]) / 2, EDGES[-1] - 30):
+                self.assertAlmostEqual(page.y_at(y, x), self.drawn(grid, k, x), delta=5, msg=f"row line {k} at {x}")
+
+    def test_the_builder_says_when_no_rows_can_be_counted(self):
+        blank = Image.new("RGB", (WIDTH, HEIGHT), PAPER)
+        path = os.path.join(tempfile.mkdtemp(), "blank.png")
+        blank.save(path)
+        with self.assertRaisesRegex(ValueError, "type how many rows"):
+            lm.builder_corners(path, [[0.1, 0.2], [0.9, 0.2], [0.9, 0.8], [0.1, 0.8]], None, 4)
+
+    def test_the_script_counts_rows_and_takes_dots(self):
+        page = Register(shade=40, curl=12.0)
+        folder = tempfile.mkdtemp()
+        corners_path = os.path.join(folder, "corners.json")
+        dots_path = os.path.join(folder, "dots.json")
+        with open(corners_path, "w", encoding="utf-8") as handle:
+            json.dump(self.corners(page), handle)
+        with open(dots_path, "w", encoding="utf-8") as handle:
+            json.dump([[(EDGES[0] + EDGES[-1]) / 2 / WIDTH, page.y_at(TOP, (EDGES[0] + EDGES[-1]) / 2) / HEIGHT]],
+                      handle)
+
+        code, summary = lm.run_command(["corners", "--page", page.save(), "--corners", corners_path,
+                                        "--columns", str(len(EDGES) - 1), "--edge-points", dots_path])
+
+        self.assertEqual(0, code, summary)
+        self.assertTrue(summary["counted"])
+        self.assertEqual(ROWS + 1, len(summary["ruled_ys"]))
+
+
+@unittest.skipUnless(HAS_STACK, "needs scipy, scikit-image, shapely and torch (ml/.venv-kraken)")
+class SampleGridTest(unittest.TestCase):
+    """Template Builder, "Detect from sample": the table bent onto the sample, as Snap to table does."""
+
+    def test_a_curled_sample_has_its_grid_bent_onto_every_rule(self):
+        # Curled 40 px at the spine: a straight grid's lines run most of a row off there.
+        page = Register(shade=40, curl=40.0)
+
+        found = lm.sample_grid(page.save())
+
+        # The straight suggestion is still there for magnetic lines and a fallback.
+        self.assertIn("suggestion", found)
+        flex = found["flex"]
+        self.assertIsNotNone(flex)
+        self.assertEqual(ROWS + 1, len(flex["ruled_ys"]))
+        # The columns detect_grid found are the ones bent (this steep a curl hides the
+        # last two from it: as before, they are added by hand or with 4 corners).
+        self.assertEqual(len(found["suggestion"]["columns"]), len(flex["columns"]))
+        right = max(column["box"][0] + column["box"][2] for column in flex["columns"]) * WIDTH
+        grid = {**flex, "size": [WIDTH, HEIGHT]}
+        for k, y in enumerate(page.true_rows()):
+            for x in (EDGES[0] + 30, (EDGES[0] + right) / 2, right - 30):
+                self.assertAlmostEqual(page.y_at(y, x), GridFromCornersTest.drawn(grid, k, x), delta=4,
+                                       msg=f"row line {k} at {x}")
+
+    def test_blank_paper_has_no_grid_to_bend(self):
+        path = os.path.join(tempfile.mkdtemp(), "blank.png")
+        Image.new("RGB", (WIDTH, HEIGHT), PAPER).save(path)
+        self.assertIsNone(lm.sample_grid(path)["flex"])
+
+    def test_the_script_answers_with_the_bent_grid(self):
+        page = Register(shade=40, curl=12.0)
+        code, summary = lm.run_command(["grid", "--page", page.save(), "--flex"])
+        self.assertEqual(0, code, summary)
+        self.assertEqual(ROWS + 1, len(summary["flex"]["ruled_ys"]))
+        self.assertEqual(len(EDGES) - 1, len(summary["flex"]["columns"]))
+        # Without --flex (the printed lines as a sample opens): no bent grid, no extra time.
+        code, plain = lm.run_command(["grid", "--page", page.save()])
+        self.assertEqual(0, code, plain)
+        self.assertNotIn("flex", plain)
+        self.assertIn("horizontal", summary)
+
 
 @unittest.skipUnless(HAS_STACK, "needs scipy, scikit-image, shapely and torch (ml/.venv-kraken)")
 class CornersSnapTest(unittest.TestCase):
@@ -660,6 +779,33 @@ class BentRowsScanTest(unittest.TestCase):
                 self.assertLessEqual(py, page.y_at(TOP + (row + 1) * PITCH, px) + 1.5)
         # The grid kept with the page reads back bent.
         self.assertTrue(all("path" in rule for rule in result["grid"]["rules"]))
+
+    def test_detect_reads_a_grid_placed_on_the_page_as_it_is(self):
+        # Snap to table bent the grid onto a page curled 40 px at the spine; Detect
+        # (keep_grid) reads it as Scan does, not refitted straight.
+        page = Register(curl=40.0, words=True)
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "page.png")
+        page.image.save(path)
+        placed = {**page.geometry(curled_paths=True), "keep_grid": True}
+
+        result = lm.detect_page(path, placed, os.path.join(folder, "out"),
+                                detector=lambda _image: [dict(line) for line in page.detected])
+
+        self.assertEqual({"fitted": True, "kept": True}, result["fit"])
+        self.assertEqual(0.0, result["deskew"])
+        self.assertTrue(result["geometry"]["kept_grid"])
+        self.assertEqual(ROWS + 1, len(result["geometry"]["ruled_paths"]))
+        self.assertNotIn("keep_grid", result["geometry"])
+        table = [line for line in result["lines"] if line["source"] in (lm.SOURCE_DETECTED, lm.SOURCE_INK)]
+        self.assertEqual(ROWS * (len(EDGES) - 1), len(table))
+        for line in table:
+            x = float(np.mean([p[0] for p in line["baseline"]]))
+            base = float(np.median([p[1] for p in line["baseline"]]))
+            row = min(range(ROWS), key=lambda r: abs(page.y_at(TOP + (r + 1) * PITCH, x) - 0.22 * PITCH - base))
+            self.assertEqual(row + 1, line["row"], msg=f"column {line['column_index'] + 1} at x={x:.0f}")
+        with open(os.path.join(folder, "out", "lines.json"), encoding="utf-8") as handle:
+            self.assertTrue(json.load(handle)["fit"]["kept"])
 
     def cut_off(self, result):
         """Table crops that stop above their own writing's baseline (the writing cut off)."""

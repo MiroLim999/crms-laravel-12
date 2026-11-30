@@ -774,6 +774,29 @@ class LineOutlinePipelineTest extends TestCase
         $this->assertArrayNotHasKey('keep_rows', $untouched->geometry);
     }
 
+    public function test_a_grid_placed_on_the_page_is_marked_so_detect_reads_it_as_it_is(): void
+    {
+        Queue::fake();
+        $account = User::factory()->create();
+        $send = fn (array $geometry) => $this->actingAs($account)
+            ->withHeader('Accept', 'application/json')
+            ->post(route('documents.pages.store'), [
+                'document_template_id' => $this->ledgerTemplate()->getKey(),
+                'page' => UploadedFile::fake()->image('page.png', 800, 600),
+                'geometry_json' => json_encode($geometry, JSON_THROW_ON_ERROR),
+                'detect' => '1',
+            ])
+            ->assertAccepted()
+            ->json('id');
+
+        // Snap to table (or 4 corners) placed it: Detect is told not to fit it again.
+        $placed = DocumentPage::findOrFail($send([...$this->geometry(), 'keep_grid' => true]));
+        $template = DocumentPage::findOrFail($send([...$this->geometry(), 'keep_grid' => false]));
+
+        $this->assertTrue($placed->geometry['keep_grid']);
+        $this->assertArrayNotHasKey('keep_grid', $template->geometry);
+    }
+
     public function test_detect_straightens_fits_and_outlines_without_reading(): void
     {
         $page = $this->detectedPage();

@@ -38,16 +38,18 @@ function angleOf(marker) {
  * @param {Array<{name: string, x: number, y: number, w: number, h: number, kind?: string, columnIndex?: number, personGroup?: number, personFieldOrder?: number}>} aligned
  *        Markers as left in Align (FieldMarker#toJSON()).
  * @param {number[]} ruledYs The row lines as the Align step holds them, page fractions.
- * @param {{keepRows?: boolean, tilts?: number[], spans?: object[], bends?: Array, aspect?: number}} [options]
+ * @param {{keepRows?: boolean, keepGrid?: boolean, tilts?: number[], spans?: object[], bends?: Array, aspect?: number}} [options]
  *        keepRows: the row lines were set by hand, so Detect keeps them
- *        instead of taking the page's rows. tilts, spans, bends: each row
+ *        instead of taking the page's rows. keepGrid: the whole grid was
+ *        placed on this page (Snap to table, 4 corners), so Detect reads it
+ *        as it is, as Scan does, instead of fitting it again. tilts, spans, bends: each row
  *        line's own turn, ends and bends at the column edges as Align draws
  *        them (aspect: the page's width over its height in pixels); a line
  *        that is bent or turned on its own goes as the points it is drawn
  *        through (ruled_paths), so it is read along its curve.
  */
 export function alignedGeometry(aligned, ruledYs, {
-    keepRows = false, tilts = null, spans = null, bends = null, aspect = 1,
+    keepRows = false, keepGrid = false, tilts = null, spans = null, bends = null, aspect = 1,
 } = {}) {
     const columns = aligned.filter((box) => box.kind === 'column');
     const fields = aligned.filter((box) => box.kind !== 'column');
@@ -87,6 +89,8 @@ export function alignedGeometry(aligned, ruledYs, {
             ...angleOf(field),
         })),
         ...(keepRows && ruled.length >= 2 ? { keep_rows: true } : {}),
+        // The grid was placed on this page (Snap to table, 4 corners): Detect reads it as it is.
+        ...(keepGrid && columns.length > 0 && ruled.length >= 2 ? { keep_grid: true } : {}),
         ...(paths ? { ruled_paths: paths.map((path) => path.map(([x, y]) => [clamp01(x), clamp01(y)])) } : {}),
         // One [left, right] per column, in the order of `columns`: null, or the points the edge runs through.
         ...(edges ? {

@@ -122,13 +122,16 @@ class LineMarkers
     }
 
     /**
-     * Printed rules on a template sample, with a suggested ledger grid.
+     * Printed rules on a template sample, with a suggested ledger grid. With
+     * $flex ("Detect from sample") also that table bent onto the sample as
+     * Snap to table bends a staff page's grid ("flex", or null): a second or
+     * two more, so the printed lines asked for as a sample opens go without.
      *
      * @return array<string, mixed>
      */
-    public function grid(string $imagePath): array
+    public function grid(string $imagePath, bool $flex = false): array
     {
-        return $this->run(['grid', '--page', $imagePath]);
+        return $this->run(['grid', '--page', $imagePath, ...($flex ? ['--flex'] : [])]);
     }
 
     /**
@@ -192,16 +195,20 @@ class LineMarkers
 
     /**
      * A grid of $rows rows and $columns columns inside four corners clicked on a
-     * template sample (page fractions), bent onto its printed rules.
+     * template sample (page fractions), bent onto its printed rules, as the
+     * Align step's "4 corners" places one: the outline as clicked is the
+     * grid's frame. $rows null: counted on the sample between the corners.
      *
      * With $layout (the layout's own columns, [left, right] shares of its
      * table's width) those columns are kept and bent onto the page instead.
+     * $edgePoints: extra dots clicked on the outline where the page curls.
      *
      * @param  list<array{0: float, 1: float}>  $corners
      * @param  list<array{0: float, 1: float}>|null  $layout
-     * @return array{columns: list<array<string, mixed>>, ruled_ys: list<float>, tilts: list<float>, bends: list<mixed>, estimated: list<int>}
+     * @param  list<array{0: float, 1: float}>  $edgePoints
+     * @return array{columns: list<array<string, mixed>>, ruled_ys: list<float>, tilts: list<float>, bends: list<mixed>, estimated: list<int>, counted?: bool}
      */
-    public function corners(string $imagePath, array $corners, int $rows, int $columns, ?array $layout = null): array
+    public function corners(string $imagePath, array $corners, ?int $rows, int $columns, ?array $layout = null, array $edgePoints = []): array
     {
         $cornersPath = tempnam(sys_get_temp_dir(), 'crms-corners-');
         File::put($cornersPath, json_encode($corners, JSON_THROW_ON_ERROR));
@@ -210,14 +217,24 @@ class LineMarkers
             $layoutPath = tempnam(sys_get_temp_dir(), 'crms-corners-layout-');
             File::put($layoutPath, json_encode($layout, JSON_THROW_ON_ERROR));
         }
+        $edgePath = null;
+        if ($edgePoints !== []) {
+            $edgePath = tempnam(sys_get_temp_dir(), 'crms-edge-points-');
+            File::put($edgePath, json_encode($edgePoints, JSON_THROW_ON_ERROR));
+        }
         try {
             return $this->run(['corners', '--page', $imagePath, '--corners', $cornersPath,
-                '--rows', (string) $rows, '--columns', (string) $columns,
-                ...($layoutPath !== null ? ['--layout', $layoutPath] : [])]);
+                ...($rows !== null ? ['--rows', (string) $rows] : []),
+                '--columns', (string) $columns,
+                ...($layoutPath !== null ? ['--layout', $layoutPath] : []),
+                ...($edgePath !== null ? ['--edge-points', $edgePath] : [])]);
         } finally {
             File::delete($cornersPath);
             if ($layoutPath !== null) {
                 File::delete($layoutPath);
+            }
+            if ($edgePath !== null) {
+                File::delete($edgePath);
             }
         }
     }
