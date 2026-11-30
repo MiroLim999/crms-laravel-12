@@ -777,6 +777,48 @@ export function fitBends(list, count, columns) {
     });
 }
 
+/** The least a column's own two edges keep apart when shifts are settled (page fraction). */
+const EDGE_GAP = 0.004;
+
+/**
+ * The sideways shifts of the column edges on one row line as they can be drawn: each edge
+ * where its square put it (`shiftOf(column, side)`, side 0 left and 1 right), but never
+ * past its neighbour on the line, so the line only ever runs left to right. A shift is kept
+ * relative to the column's box, so a column narrowed or moved afterwards can leave it too
+ * big; this brings it back, the same for the screen (row-lines.js), the points sent to the
+ * scan (rowLinePaths, columnEdgePaths) and every other reader. Only an edge that was moved is ever
+ * held back; the table's own outer edges, the line's ends, are never moved.
+ *
+ * @param {{l: number, r: number}[]} order  The columns, left to right.
+ * @param {(column: number, side: 0|1) => number} shiftOf
+ * @param {{l: number, r: number}} span     The line's own left and right ends.
+ * @returns {Array<[number, number]>} per column [left, right] shift (page fractions)
+ */
+export function effectiveEdgeShifts(order, shiftOf, span) {
+    // Only an edge that was moved can be held back: one nobody moved stays where its column has it.
+    const nodes = [];
+    order.forEach((column, c) => {
+        const left = Number(shiftOf(c, 0)) || 0;
+        const right = Number(shiftOf(c, 1)) || 0;
+        nodes.push({ c, side: 0, base: column.l, movable: column.l > span.l + 0.002 && left !== 0 });
+        nodes.push({ c, side: 1, base: column.r, movable: column.r < span.r - 0.002 && right !== 0 });
+    });
+    const x = nodes.map((node) => (node.movable ? node.base + (Number(shiftOf(node.c, node.side)) || 0) : node.base));
+    // A column's own two edges keep EDGE_GAP apart; one column's right edge may meet the next one's left.
+    const gap = (i) => (nodes[i].side === 0 ? EDGE_GAP : 0);
+    for (let i = 1; i < x.length; i += 1) {
+        if (nodes[i].movable) x[i] = Math.max(x[i], x[i - 1] + gap(i - 1));
+    }
+    for (let i = x.length - 2; i >= 0; i -= 1) {
+        if (nodes[i].movable) x[i] = Math.min(x[i], x[i + 1] - gap(i));
+    }
+    const out = order.map(() => [0, 0]);
+    nodes.forEach((node, i) => {
+        out[node.c][node.side] = node.movable ? Math.round((x[i] - node.base) * 100000) / 100000 : 0;
+    });
+    return out;
+}
+
 /**
  * Every row line as the Align step draws it (row-lines.js), as points across
  * the page: [[x, y], ...] in page fractions, left to right. A line runs from
@@ -814,6 +856,7 @@ export function rowLinePaths(rows, columns, { tilts = [], spans = [], bends = nu
         const r = Number.isFinite(span?.r) ? span.r : right;
         const bend = fitted[index];
         const at = (x, dy = 0) => [round(x), round(rowLineY(y + dy, x, angle, aspect))];
+        const edges = bend ? effectiveEdgeShifts(order, (c, side) => bend[c][3]?.[side] ?? 0, { l, r }) : null;
         const points = [];
         order.forEach((column, c) => {
             const xa = Math.max(column.l, l);
@@ -825,8 +868,8 @@ export function rowLinePaths(rows, columns, { tilts = [], spans = [], bends = nu
             const dr = bend && column.r < r + 0.002 ? bend[c][1] : 0;
             // The edges moved sideways (inside the column) go where their squares put them.
             // (Not the table's own outer edges: those go with the columns and the line's grips.)
-            const sl = bend && column.l > l + 0.002 ? bend[c][3]?.[0] ?? 0 : 0;
-            const sr = bend && column.r < r - 0.002 ? bend[c][3]?.[1] ?? 0 : 0;
+            const sl = edges ? edges[c][0] : 0;
+            const sr = edges ? edges[c][1] : 0;
             points.push(at(xa + sl, dl));
             // Points added inside the column (a curve round a capital), where the line reaches them.
             (bend?.[c]?.[2] ?? []).forEach(([t, dy]) => {
@@ -868,6 +911,14 @@ export function columnEdgePaths(rows, columns, { tilts = [], spans = [], bends =
 
     const result = columns.map(() => [null, null]);
     let any = false;
+    const settled = rows.map((_, index) => {
+        const span = spans?.[index];
+        const bend = fitted[index];
+        return bend ? effectiveEdgeShifts(order, (c, side) => bend[c][3]?.[side] ?? 0, {
+            l: Number.isFinite(span?.l) ? span.l : left,
+            r: Number.isFinite(span?.r) ? span.r : right,
+        }) : null;
+    });
     order.forEach((column, c) => {
         [0, 1].forEach((side) => {
             const path = [];
@@ -881,8 +932,7 @@ export function columnEdgePaths(rows, columns, { tilts = [], spans = [], bends =
                 // A line that stops short of this edge does not reach it; the table's own
                 // outer edges are not moved sideways.
                 if (side ? edge > r + 0.002 : edge < l - 0.002) return;
-                const inside = side ? edge < r - 0.002 : edge > l + 0.002;
-                const shift = bend && inside ? Number(bend[c][3]?.[side]) || 0 : 0;
+                const shift = settled[index] ? settled[index][c][side] : 0;
                 if (shift !== 0) moved = true;
                 const angle = tilt + (Number(tilts?.[index]) || 0);
                 const x = edge + shift;

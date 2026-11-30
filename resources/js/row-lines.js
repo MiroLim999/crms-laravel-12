@@ -49,7 +49,7 @@
  * is told about every change, so undo and the server see one set of rows.
  */
 
-import { MAX_BEND_POINTS, clampRuledY, nearestLine, rowLineY, shiftRuledYs } from './ledger-grid.js';
+import { MAX_BEND_POINTS, clampRuledY, effectiveEdgeShifts, nearestLine, rowLineY, shiftRuledYs } from './ledger-grid.js';
 
 /** The shortest a stretched line may be, as a share of the page's width. */
 const MIN_SPAN = 0.05;
@@ -130,6 +130,11 @@ export class RowLineLayer {
 
         // A bent line's pieces (bendable only), and above them its squares. Layers of
         // their own: the row layer's children are its lines, one each.
+        // Under them: a column edge a square moved sideways, drawn through the squares (the cell the scan cuts along).
+        this.edgeLines = document.createElement('div');
+        this.edgeLines.className = 'row-line-layer row-line-layer--edges';
+        this.edgeLines.setAttribute('aria-hidden', 'true');
+        overlay.appendChild(this.edgeLines);
         this.pieces = document.createElement('div');
         this.pieces.className = 'row-line-layer row-line-layer--pieces';
         this.pieces.setAttribute('aria-hidden', 'true');
@@ -263,6 +268,8 @@ export class RowLineLayer {
     piecesOf(index) {
         const { l, r } = this.spanOf(index);
         const pieces = [];
+        // Each edge where its square put it, but never past its neighbour (a column narrowed since).
+        const settled = effectiveEdgeShifts(this.state.columns ?? [], (c, side) => this.edgeOf(index, c, side ? 'r' : 'l'), { l, r });
         (this.state.columns ?? []).forEach((column, c) => {
             const baseA = Math.max(column.l, l);
             const baseB = Math.min(column.r, r);
@@ -274,8 +281,8 @@ export class RowLineLayer {
             const width = column.r - column.l;
             // An edge between two columns may sit sideways of where the column's box has it;
             // the table's own outer edges stay (they go with the columns and the line's grips).
-            const sl = left && !startEnd ? this.edgeOf(index, c, 'l') : 0;
-            const sr = right && !finishEnd ? this.edgeOf(index, c, 'r') : 0;
+            const sl = left && !startEnd ? settled[c][0] : 0;
+            const sr = right && !finishEnd ? settled[c][1] : 0;
             const xa = baseA + sl;
             const xb = baseB + sr;
             pieces.push({
@@ -322,7 +329,11 @@ export class RowLineLayer {
         const { l, r } = this.spanOf(index);
         const line = [];
         const handles = [];
+        // Where the line meets each column edge a square moved sideways (renderPieces draws that edge).
+        const edges = [];
         this.piecesOf(index).forEach((piece) => {
+            if (piece.left && !piece.startEnd) edges.push({ column: piece.column, side: 0, x: piece.xa, y: at(piece.xa, piece.dl), moved: Math.abs(piece.sl) > 1e-9 });
+            if (piece.right && !piece.finishEnd) edges.push({ column: piece.column, side: 1, x: piece.xb, y: at(piece.xb, piece.dr), moved: Math.abs(piece.sr) > 1e-9 });
             line.push({ x: piece.xa, y: at(piece.xa, piece.dl) });
             if (piece.left) handles.push({ x: piece.xa, dy: piece.dl, refs: [[piece.column, 0]], end: piece.startEnd ? 'l' : null, base: piece.baseA });
             piece.points.forEach((point) => {
@@ -355,7 +366,7 @@ export class RowLineLayer {
             handle.key = handle.refs.map(([c, slot, k]) => (slot === 2 ? `${c}p${k}` : `${c}${slot ? 'r' : 'l'}`)).join('+');
             handle.y = at(handle.x, handle.dy);
         });
-        return { line, handles: joined };
+        return { line, handles: joined, edges };
     }
 
     /** Line `index`'s square `key` as it stands now, or null. */
@@ -382,10 +393,18 @@ export class RowLineLayer {
         this.handles.classList.toggle('is-locked', Boolean(locked));
         const segments = [];
         const handles = [];
+        const edgeRuns = new Map();
         this.paths = [];
+        this.edgeLines.classList.toggle('is-locked', Boolean(locked));
         if (this.bendable && columns?.length) {
             rows.forEach((_, index) => {
-                const { line, handles: own } = this.nodesOf(index);
+                const { line, handles: own, edges } = this.nodesOf(index);
+                edges.forEach((joint) => {
+                    const run = edgeRuns.get(`${joint.column}:${joint.side}`) ?? { moved: false, points: [] };
+                    run.moved = run.moved || joint.moved;
+                    run.points.push({ x: joint.x, y: joint.y });
+                    edgeRuns.set(`${joint.column}:${joint.side}`, run);
+                });
                 this.paths[index] = { xs: line.map((point) => point.x), ys: line.map((point) => point.y) };
                 if (this.isBent(index)) {
                     for (let k = 1; k < line.length; k += 1) {
@@ -398,17 +417,27 @@ export class RowLineLayer {
             });
         }
 
+        // The edges a square moved, one stretch between each pair of lines it runs through. Two columns
+        // that meet share an edge: drawn once.
+        const edgeSegments = [];
+        const drawn = new Set();
+        edgeRuns.forEach((run) => {
+            if (!run.moved || run.points.length < 2) return;
+            const points = [...run.points].sort((a, b) => a.y - b.y);
+            const signature = points.map((point) => `${point.x.toFixed(4)},${point.y.toFixed(4)}`).join(' ');
+            if (drawn.has(signature)) return;
+            drawn.add(signature);
+            for (let k = 1; k < points.length; k += 1) edgeSegments.push({ a: points[k - 1], b: points[k] });
+        });
+        while (this.edgeLines.children.length > edgeSegments.length) this.edgeLines.lastElementChild.remove();
+        while (this.edgeLines.children.length < edgeSegments.length) this.edgeLines.appendChild(createPiece('row-line__edge'));
+        edgeSegments.forEach(({ a, b }, k) => placeSegment(this.edgeLines.children[k], a, b, aspect));
+
         while (this.pieces.children.length > segments.length) this.pieces.lastElementChild.remove();
         while (this.pieces.children.length < segments.length) this.pieces.appendChild(createPiece());
         segments.forEach(({ index, a, b }, k) => {
             const node = this.pieces.children[k];
-            // In pixels the run is (b.x - a.x) * width and the rise (b.y - a.y) * height (aspect = width / height).
-            const turn = Math.atan2(b.y - a.y, (b.x - a.x) * aspect) * 180 / Math.PI;
-            const length = Math.hypot(b.x - a.x, (b.y - a.y) / aspect);
-            node.style.top = `${a.y * 100}%`;
-            node.style.left = `${a.x * 100}%`;
-            node.style.width = `${length * 100}%`;
-            node.style.transform = Math.abs(turn) > 1e-6 ? `rotate(${turn}deg)` : '';
+            placeSegment(node, a, b, aspect);
             node.classList.toggle('is-selected', selected === 'all' || index === selected);
             node.classList.toggle('is-estimated', estimated.has(rowKey(rows[index])));
             node.classList.toggle('is-dragging', Boolean(dragging?.has(index)));
@@ -725,20 +754,19 @@ export class RowLineLayer {
      */
     sidewaysOf(index, handle) {
         const [column, , k] = handle.refs[0];
-        const box = this.overlay.getBoundingClientRect();
-        const edge = POINT_EDGE_PIXELS / Math.max(1, box.width);
-        const { l, r } = this.spanOf(index);
+        const piece = this.piecesOf(index).find((candidate) => candidate.column === column);
         const area = this.state.columns?.[column];
-        if (!area) return null;
-        const width = area.r - area.l;
-        const others = this.pointsOf(index, column).map(([t]) => area.l + t * width);
-        const before = others[k - 1];
-        const after = others[k + 1];
-        const low = Math.max(area.l, l, before ?? -Infinity) + edge;
-        const high = Math.min(area.r, r, after ?? Infinity) - edge;
+        if (!piece || !area) return null;
+        // The points the line really runs through here (not one a moved edge has left outside),
+        // and the column's edges as they now run on this line.
+        const here = piece.points.findIndex((point) => point.k === k);
+        if (here < 0) return null;
+        const edge = POINT_EDGE_PIXELS / Math.max(1, this.overlay.getBoundingClientRect().width);
+        const low = Math.max(piece.xa, here > 0 ? piece.points[here - 1].x : -Infinity) + edge;
+        const high = Math.min(piece.xb, here < piece.points.length - 1 ? piece.points[here + 1].x : Infinity) - edge;
         // No room between its neighbours: it stays where it is, up and down only.
         const room = low <= high;
-        return { column, k, left: area.l, width, low: room ? low : handle.x, high: room ? high : handle.x };
+        return { column, k, left: area.l, width: area.r - area.l, low: room ? low : handle.x, high: room ? high : handle.x };
     }
 
     /**
@@ -908,13 +936,24 @@ function gripOf(event) {
 }
 
 /** One stretch of a bent row line, between two of its squares (or its ends). */
-function createPiece() {
+function createPiece(extra = '') {
     const piece = document.createElement('div');
-    piece.className = 'row-line row-line__piece';
+    piece.className = `row-line row-line__piece${extra ? ` ${extra}` : ''}`;
     const rule = document.createElement('span');
     rule.className = 'row-line__rule';
     piece.appendChild(rule);
     return piece;
+}
+
+/** Lay a drawn stretch from page point a to b (fractions) on its element; aspect = the page's width over its height. */
+function placeSegment(node, a, b, aspect) {
+    // In pixels the run is (b.x - a.x) * width and the rise (b.y - a.y) * height.
+    const turn = Math.atan2(b.y - a.y, (b.x - a.x) * aspect) * 180 / Math.PI;
+    const length = Math.hypot(b.x - a.x, (b.y - a.y) / aspect);
+    node.style.top = `${a.y * 100}%`;
+    node.style.left = `${a.x * 100}%`;
+    node.style.width = `${length * 100}%`;
+    node.style.transform = Math.abs(turn) > 1e-6 ? `rotate(${turn}deg)` : '';
 }
 
 /** One square on a row line (see nodesOf). */

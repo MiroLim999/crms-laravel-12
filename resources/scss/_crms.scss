@@ -6200,6 +6200,21 @@ html.layout-menu-collapsed .global-sidebar-toggle .bx-chevron-left {
 // A bent line's stretches between its squares (row-lines.js renderPieces).
 // Each is a .row-line too, so it takes the line's colours.
 
+// A column edge a square moved sideways, drawn through the squares on the lines it crosses
+// (row-lines.js renderPieces): the edge the scan cuts the cells along, not the column box's.
+.row-line-layer--edges {
+  z-index: 3;
+
+  .row-line__edge .row-line__rule {
+    border-block-start: 2px solid #6f42c1;
+    filter: drop-shadow(0 0 .5px rgba(255, 255, 255, .9));
+  }
+
+  &.is-locked {
+    opacity: .45;
+  }
+}
+
 // The squares (row-lines.js nodesOf): on every column edge a line crosses (one
 // where two columns meet), and round ones for points added inside a column.
 // Only the selected line's, the line under the pointer's and the picked one
