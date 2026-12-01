@@ -114,7 +114,10 @@ class PasswordRecoveryTest extends TestCase
 
         $response = $this->actingAs($user)
             ->from(route('settings.edit'))
-            ->post(route('settings.recovery-codes.generate'), ['recovery_password' => 'password']);
+            ->post(route('settings.recovery-codes.generate'), [
+                'recovery_password' => 'password',
+                'recovery_app_code' => app(TwoFactor::class)->currentCode($user->two_factor_secret),
+            ]);
 
         $response->assertRedirect(route('settings.edit'));
         $codes = session('recovery_codes');

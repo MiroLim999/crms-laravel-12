@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Auth;
 use App\Http\Controllers\Controller;
 use App\Rules\CurrentPassword;
 use App\Services\AuditLogger;
+use App\Services\SessionStamp;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -53,6 +54,10 @@ class PasswordChangeController extends Controller
             'must_change_password' => false,
             'password_changed_at' => now(),
         ])->save();
+        // Signed in here with the temporary password: this browser stays in,
+        // any other still signed in with it is signed out.
+        $request->session()->regenerate();
+        SessionStamp::keep($request, $user);
 
         $this->audit->log(
             'user.password_changed',

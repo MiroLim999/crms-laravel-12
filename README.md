@@ -111,7 +111,8 @@ Then, in **Account Settings** (CRMS opens it right after that; later: initials b
 
 - **Recovery codes**: make your 10 one-time codes and keep them somewhere safe. They are shown only once. They are
   also the way in when the phone is lost: on the code page, choose **Use a recovery code**.
-- **Two-factor sign-in → Set up on a new phone**: for a new or lost phone (needs your password).
+- **Two-factor sign-in → Set up on a new phone**: for a new or lost phone (needs your password and the app's code, or a recovery code if the phone is lost). Making new recovery codes also needs the app's code.
+- Changing your password, or setting up a new phone, signs out every other browser signed in to CRMS.
 
 Signing out happens by itself after **4 hours** without a click (`SESSION_LIFETIME`, in minutes).
 - **Your details**: your name and username. They can be changed **once**; after that they are locked

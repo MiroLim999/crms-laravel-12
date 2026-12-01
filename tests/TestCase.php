@@ -5,11 +5,32 @@ namespace Tests;
 use App\Enums\DocumentType;
 use App\Models\DocumentTemplate;
 use App\Models\DocumentTypeDefinition;
+use App\Models\User;
+use App\Services\SessionStamp;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use RuntimeException;
 
 abstract class TestCase extends BaseTestCase
 {
+    /**
+     * actingAs() stands for a full sign-in (password and code), so the session
+     * gets the stamp SignIn::complete gives it; without one,
+     * EnsureSessionIsCurrent signs the session out at once. A test that changes
+     * the password or authenticator elsewhere then sees what another browser
+     * would: signed out.
+     */
+    public function be(Authenticatable $user, $guard = null)
+    {
+        parent::be($user, $guard);
+
+        if ($user instanceof User) {
+            $this->app['session']->put(SessionStamp::KEY, SessionStamp::for($user));
+        }
+
+        return $this;
+    }
+
     public function createApplication()
     {
         $app = require __DIR__.'/../bootstrap/app.php';

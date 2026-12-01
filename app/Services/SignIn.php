@@ -11,6 +11,9 @@ use Illuminate\Support\Facades\Auth;
  * The last part of signing in, shared by both ways it can end: the password
  * page (an account whose authenticator is not set up yet) and the
  * authenticator code page.
+ *
+ * There is no "remember me": a remembered browser would skip both the
+ * password and the code, so every sign-in asks for them.
  */
 class SignIn
 {
@@ -22,12 +25,15 @@ class SignIn
 
     public function __construct(private readonly AuditLogger $audit) {}
 
-    public function complete(Request $request, User $user, bool $remember, string $description = 'Signed in.'): RedirectResponse
+    public function complete(Request $request, User $user, string $description = 'Signed in.'): RedirectResponse
     {
         $request->session()->forget(self::PENDING);
 
-        Auth::login($user, $remember);
+        Auth::login($user);
         $request->session()->regenerate();
+        // This browser signed in with the password and code as they are now
+        // (EnsureSessionIsCurrent signs it out once either changes elsewhere).
+        SessionStamp::keep($request, $user);
 
         $user->forceFill(['last_login_at' => now()])->save();
 
@@ -46,18 +52,17 @@ class SignIn
      * Remember a right password while the code is asked for. Nobody is signed
      * in yet: until the code is right, the session only holds who it is for.
      */
-    public static function await(Request $request, User $user, bool $remember): void
+    public static function await(Request $request, User $user): void
     {
         $request->session()->regenerate();
         $request->session()->put(self::PENDING, [
             'user' => $user->getKey(),
-            'remember' => $remember,
             'until' => now()->addMinutes(self::PENDING_MINUTES)->getTimestamp(),
         ]);
     }
 
-    /** @return array{user: User, remember: bool}|null */
-    public static function pending(Request $request): ?array
+    /** The account whose right password is waiting for its code, or null. */
+    public static function pending(Request $request): ?User
     {
         $state = $request->session()->get(self::PENDING);
         if (! is_array($state) || ($state['until'] ?? 0) < now()->getTimestamp()) {
@@ -73,6 +78,6 @@ class SignIn
             return null;
         }
 
-        return ['user' => $user, 'remember' => (bool) ($state['remember'] ?? false)];
+        return $user;
     }
 }

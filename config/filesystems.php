@@ -33,7 +33,10 @@ return [
         'local' => [
             'driver' => 'local',
             'root' => storage_path('app/private'),
-            'serve' => true,
+            // No /storage/{path} routes: they would read and write these
+            // private files for anyone holding a URL signed with APP_KEY, past
+            // the sign-in check. CRMS serves its files through its own routes.
+            'serve' => false,
             'throw' => false,
             'report' => false,
         ],

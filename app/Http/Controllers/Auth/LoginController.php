@@ -29,11 +29,10 @@ class LoginController extends Controller
     public function store(LoginRequest $request): RedirectResponse
     {
         $user = $request->authenticate();
-        $remember = $request->boolean('remember');
 
         // The password was right; with an authenticator set up, its code comes next.
         if ($user->hasTwoFactor()) {
-            SignIn::await($request, $user, $remember);
+            SignIn::await($request, $user);
 
             return redirect()->route('two-factor.challenge');
         }
@@ -41,7 +40,7 @@ class LoginController extends Controller
         // Not set up yet (an account from before two-factor sign-in, or one whose
         // authenticator was reset): signed in, and EnsureTwoFactorIsEnabled sends
         // it to set one up before anything else.
-        return $this->signIn->complete($request, $user, $remember);
+        return $this->signIn->complete($request, $user);
     }
 
     public function destroy(Request $request): RedirectResponse

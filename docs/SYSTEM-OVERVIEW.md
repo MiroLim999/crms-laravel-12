@@ -191,7 +191,7 @@ Rules behind the table:
    sign-in CRMS asks for a new one. It also removes the authenticator, which must be set up again.
 
 **Lost the phone?** At the code step of signing in, a recovery code works instead of the 6-digit code. Then
-**Account Settings → Two-factor sign-in → Set up on a new phone** (with the current password) sets up the new one.
+**Account Settings → Two-factor sign-in → Set up on a new phone** (with the current password and another recovery code) sets up the new one.
 
 Both are written to the audit log.
 
@@ -957,10 +957,10 @@ Opened from the initials badge at the top right.
 - **Your details**: the account's name and username. They can be changed **once**; the first save that changes them locks
   both (`php artisan crms:unlock-details` on the CRMS computer allows one more change). The username must be unused, and
   the change is in the audit log as `user.updated`.
-- **Change password**: needs the current password.
+- **Change password**: needs the current password. Every other browser still signed in is signed out.
 - **Two-factor sign-in**: shows that the authenticator app is set up. **Set up on a new phone** (with the current
-  password) forgets the old one and opens the setup page with a new QR code (`user.two_factor_reset`).
-- **Recovery codes**: with the current password, makes **10 new one-time codes** (10 letters and digits each) for
+  password and the app's code, or a recovery code when the phone is lost) forgets the old one and opens the setup page with a new QR code (`user.two_factor_reset`).
+- **Recovery codes**: with the current password and the app's code, makes **10 new one-time codes** (10 letters and digits each) for
   Forgot password? and for the code step of signing in. They are shown once, to write down; the old ones stop working.
   Only a keyed hash of each code is stored. A warning shows when no codes are left.
 
@@ -1921,7 +1921,7 @@ In order of value for the defense and for real use:
 
 | Area | Actions |
 | :--- | :--- |
-| Sign-in | `auth.login`, `auth.logout`, `auth.login_failed` (without the password), `auth.locked_out` (after 5 wrong tries), `auth.two_factor_failed` (a wrong authenticator or recovery code), `auth.password_check_failed` (a wrong current password entered while signed in) |
+| Sign-in | `auth.login`, `auth.logout`, `auth.login_failed` (without the password), `auth.locked_out` (after 5 wrong tries), `auth.two_factor_failed` (a wrong authenticator or recovery code), `auth.password_check_failed` (a wrong current password entered while signed in), `auth.two_factor_check_failed` (a wrong authenticator code in Account Settings), `auth.session_ended` (a browser signed out because the password or authenticator changed) |
 | The account | `user.created` (at Set up CRMS), `user.updated` (name or username), `user.password_changed`, `user.password_reset` (command line), `user.password_recovered` (recovery code), `user.recovery_failed`, `user.recovery_codes_generated`, `user.details_unlocked`, `user.two_factor_enabled`, `user.two_factor_reset` |
 | Records | `record.submitted`, `record.viewed` (a record opened), `record.edited` (a save in Review & Export, with every old and new value), `record.exported` (one record, several records, or one book) |
 | Batches | `scan.discarded` (a batch discarded before all its records were saved) |

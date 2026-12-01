@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
 use App\Services\AuditLogger;
+use App\Services\SessionStamp;
 use App\Services\TwoFactor;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -70,6 +71,9 @@ class TwoFactorSetupController extends Controller
             'two_factor_last_step' => $step,
         ])->save();
         $request->session()->forget(self::SESSION_KEY);
+        // This browser set the new authenticator up and stays signed in;
+        // any other still signed in with the old one is signed out.
+        SessionStamp::keep($request, $user);
 
         $this->audit->log(
             'user.two_factor_enabled',

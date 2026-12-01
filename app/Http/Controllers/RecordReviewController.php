@@ -87,7 +87,7 @@ class RecordReviewController extends Controller
 
         $old = [];
         $new = [];
-        DB::transaction(function () use ($data, $record, $fields, $stored, $registerRows, $registerOld, &$old, &$new) {
+        $count = DB::transaction(function () use ($request, $audit, $data, $record, $fields, $stored, $registerRows, $registerOld, $registerNew, &$old, &$new): int {
             // The register rows (what the downloads hold), saved again in their order
             // when a value in them changed. Deleted first, then written, so two rows
             // that swap register numbers never meet the one-entry-per-number rule.
@@ -159,23 +159,31 @@ class RecordReviewController extends Controller
                 $old[$field->getKey()] = null;
                 $new[$field->getKey()] = ['name' => $field->name, 'value' => $field->verified_value];
             }
+
+            // Logged in the same transaction as the edit: if the entry cannot be
+            // written, the edit is undone too, so a record never changes without
+            // its old and new values in the audit log.
+            $count = count($new) + array_sum(array_map('count', $registerNew));
+            if ($count > 0) {
+                $audit->log(
+                    'record.edited',
+                    $record,
+                    old: ['fields' => $old, ...($registerOld === [] ? [] : ['register' => $registerOld])],
+                    new: ['fields' => $new, ...($registerNew === [] ? [] : ['register' => $registerNew])],
+                    description: sprintf(
+                        'Edited %d %s of record #%d in Review & Export.',
+                        $count,
+                        $count === 1 ? 'value' : 'values',
+                        $record->getKey(),
+                    ),
+                    actor: $request->user(),
+                );
+            }
+
+            return $count;
         });
 
-        $count = count($new) + array_sum(array_map('count', $registerNew));
         if ($count > 0) {
-            $audit->log(
-                'record.edited',
-                $record,
-                old: ['fields' => $old, ...($registerOld === [] ? [] : ['register' => $registerOld])],
-                new: ['fields' => $new, ...($registerNew === [] ? [] : ['register' => $registerNew])],
-                description: sprintf(
-                    'Edited %d %s of record #%d in Review & Export.',
-                    $count,
-                    $count === 1 ? 'value' : 'values',
-                    $record->getKey(),
-                ),
-                actor: $request->user(),
-            );
             session()->flash('success', $count === 1 ? '1 value saved.' : "{$count} values saved.");
         }
 

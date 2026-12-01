@@ -42,11 +42,19 @@ class ResetPassword extends Command
         $hadTwoFactor = $user->hasTwoFactor();
         // Also clears password_recovered_at: the new authenticator is set up next.
         $user->forgetTwoFactor();
+        // Until the new authenticator is set up, signing in asks for no code, so a
+        // recovery code alone ("Forgot password?") would open the account. The
+        // old codes may be what was lost with the phone: none work any more.
+        $hadCodes = $user->recoveryCodesLeft() > 0;
+        $user->forgetRecoveryCodes();
 
         $audit->log(
             'user.password_reset',
             $user,
-            description: 'Password reset from the command line (crms:reset-password)'.($hadTwoFactor ? '; the authenticator app must be set up again.' : '.'),
+            description: 'Password reset from the command line (crms:reset-password)'
+                .($hadTwoFactor ? '; the authenticator app must be set up again' : '')
+                .($hadCodes ? '; the recovery codes were cleared' : '')
+                .'.',
             actor: $user,
         );
 
@@ -54,6 +62,10 @@ class ResetPassword extends Command
         $this->info("Temporary password: {$temporary}");
         $this->line('Sign in with these. You will then be asked to choose your own password,');
         $this->line('then to set up the authenticator app on your phone again.');
+        if ($hadCodes) {
+            $this->line('Your old recovery codes no longer work: make new ones in Account Settings.');
+        }
+        $this->line('Every browser signed in to CRMS is signed out.');
         $this->line('This password is shown only once.');
 
         return self::SUCCESS;

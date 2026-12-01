@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\EnsurePasswordIsChanged;
+use App\Http\Middleware\EnsureSessionIsCurrent;
 use App\Http\Middleware\EnsureSetupIsDone;
 use App\Http\Middleware\EnsureTwoFactorIsEnabled;
 use App\Http\Middleware\SecurityHeaders;
@@ -22,6 +23,8 @@ return Application::configure(basePath: dirname(__DIR__))
          */
         $middleware->web(append: [
             EnsureSetupIsDone::class,
+            // A sign-in from before the password or the authenticator changed ends here.
+            EnsureSessionIsCurrent::class,
             EnsurePasswordIsChanged::class,
             EnsureTwoFactorIsEnabled::class,
         ]);

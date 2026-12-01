@@ -419,14 +419,18 @@ class RecordController extends Controller
         return response()->streamDownload(function () use ($records, $columns) {
             $handle = fopen('php://output', 'w');
             fwrite($handle, "\xEF\xBB\xBF"); // UTF-8 BOM: Excel shows ñ and accents correctly
-            fputcsv($handle, $columns);
+            // No escape character (''): a quote inside a value is always doubled, as
+            // Excel reads it. PHP's default "\" leaves `\"` as it is, which Excel
+            // takes as the end of the value: the rest of it would become cells of
+            // its own, unchecked by CsvCell::safe (=1+1 would run as a formula).
+            fputcsv($handle, $columns, ',', '"', '');
             foreach ($records as $record) {
                 $row = [];
                 foreach ($columns as $column) {
                     // A value starting with = + - @ is not run as a formula by Excel.
                     $row[] = CsvCell::forCsv(CsvCell::safe(RegistryFields::exportCell($column, $record->getAttribute($column))));
                 }
-                fputcsv($handle, $row);
+                fputcsv($handle, $row, ',', '"', '');
             }
             fclose($handle);
         }, $fileName.'.csv', [
