@@ -100,7 +100,8 @@ x-app: &app
     # localhost:8080 and a Windows setup on localhost:8000 would share the login
     # cookie, and signing in to one would sign you out of the other.
     SESSION_COOKIE: crms_docker_session
-    # Signed out after 4 hours without a click: a whole working session without
+    # How long the server keeps a sign-in (CRMS_IDLE_MINUTES, 30 by default,
+    # signs out sooner when nobody uses CRMS): a whole working session without
     # signing in again, while a PC left overnight is signed out.
     SESSION_LIFETIME: "240"
     # The session's contents are encrypted with APP_KEY before they are stored

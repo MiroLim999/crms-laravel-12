@@ -86,9 +86,18 @@ class FileVault
         return $start === self::MAGIC;
     }
 
+    /** The end of an encrypted copy's name while it is written beside its file. */
+    public const TEMPORARY_SUFFIX = '.encrypting';
+
+    /** How often taking the original's place is tried before giving up (the file left as it is). */
+    private const REPLACE_TRIES = 5;
+
     /**
-     * Encrypt a file in place. The encrypted copy is written beside it and then
-     * takes its place, so the file is never left half-written.
+     * Encrypt a file in place. The encrypted copy is written beside it, checked
+     * (every byte written, and it reads back to the whole file), and only then
+     * takes its place in one step. The original is never deleted first: if
+     * anything goes wrong (a full disk, the file open in another program), it
+     * is left exactly as it was and an exception says why.
      *
      * @return bool false when it was encrypted already
      */
@@ -100,16 +109,24 @@ class FileVault
 
         $salt = random_bytes(self::SALT_BYTES);
         $key = self::fileKey(self::keys()[0], $salt);
-        $temporary = $file.'.encrypting';
+        // A name of its own, so two runs at once (a record being saved, the
+        // daily job) never write into the same copy.
+        $temporary = $file.'.'.bin2hex(random_bytes(4)).self::TEMPORARY_SUFFIX;
 
-        $in = fopen($file, 'rb');
-        $out = fopen($temporary, 'wb');
-        if ($in === false || $out === false) {
-            throw new RuntimeException("Cannot encrypt {$file}.");
+        $in = @fopen($file, 'rb');
+        if ($in === false) {
+            throw new RuntimeException("Cannot encrypt {$file}: it cannot be read.");
+        }
+        $out = @fopen($temporary, 'xb');
+        if ($out === false) {
+            fclose($in);
+            throw new RuntimeException("Cannot encrypt {$file}: its encrypted copy cannot be written beside it.");
         }
 
+        $plainBytes = 0;
+        $written = 0;
         try {
-            fwrite($out, self::MAGIC.$salt);
+            $written += self::write($out, self::MAGIC.$salt, $temporary);
             $index = 0;
             $chunk = self::read($in, self::CHUNK_BYTES);
             do {
@@ -121,24 +138,86 @@ class FileVault
                 if ($cipher === false) {
                     throw new RuntimeException("Cannot encrypt {$file}.");
                 }
-                fwrite($out, $nonce.pack('N', strlen($cipher)).$cipher.$tag);
+                $written += self::write($out, $nonce.pack('N', strlen($cipher)).$cipher.$tag, $temporary);
+                $plainBytes += strlen($chunk);
                 $chunk = $next;
                 $index++;
             } while (! $final);
-        } finally {
+
+            if (! fflush($out)) {
+                throw new RuntimeException("Cannot write {$temporary} (is the disk full?).");
+            }
+        } catch (\Throwable $e) {
             fclose($in);
             fclose($out);
+            @unlink($temporary);
+            throw $e;
+        }
+        fclose($in);
+        $closed = fclose($out);
+
+        // Checked before it replaces anything: complete, and it reads back to
+        // the very length of the original.
+        clearstatcache(true, $temporary);
+        if (! $closed || filesize($temporary) !== $written || ! self::isIntact($temporary) || self::plainSize($temporary) !== $plainBytes) {
+            @unlink($temporary);
+            throw new RuntimeException("Cannot encrypt {$file}: its encrypted copy did not read back (is the disk full?). It was left as it was.");
         }
 
-        if (! @rename($temporary, $file)) {
-            // Windows will not replace a file with rename().
-            @unlink($file);
-            if (! rename($temporary, $file)) {
-                throw new RuntimeException("Cannot replace {$file} with its encrypted copy.");
+        // rename() replaces the file it is given in one step, on Windows too. It
+        // fails while another program holds the original open: then wait and
+        // try again, and in the end give up and keep the original.
+        for ($try = 1; ! @rename($temporary, $file); $try++) {
+            if ($try >= self::REPLACE_TRIES) {
+                @unlink($temporary);
+                throw new RuntimeException("Cannot replace {$file} with its encrypted copy (is it open in another program?). It was left as it was.");
             }
+            usleep(200_000 * $try);
         }
 
         return true;
+    }
+
+    /**
+     * Whether `file` is a whole encrypted file this APP_KEY (or a previous one)
+     * reads to the end: no chunk changed, missing or cut short.
+     */
+    public static function isIntact(string $file): bool
+    {
+        if (! self::isEncrypted($file)) {
+            return false;
+        }
+
+        try {
+            foreach (self::chunks($file) as $ignored) {
+                // Each chunk is authenticated as it is read.
+            }
+        } catch (RuntimeException) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * Write all of `data`, or throw: a short write (a full disk) must never
+     * pass for a finished copy.
+     *
+     * @param  resource  $handle
+     */
+    private static function write($handle, string $data, string $file): int
+    {
+        $length = strlen($data);
+        $done = 0;
+        while ($done < $length) {
+            $wrote = fwrite($handle, $done === 0 ? $data : substr($data, $done));
+            if ($wrote === false || $wrote === 0) {
+                throw new RuntimeException("Cannot write {$file} (is the disk full?).");
+            }
+            $done += $wrote;
+        }
+
+        return $length;
     }
 
     /**

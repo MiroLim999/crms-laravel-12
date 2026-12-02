@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\DB;
 
 class User extends Authenticatable
 {
@@ -186,23 +187,78 @@ class User extends Authenticatable
         return $this->recoveryCodeIndex($hash) !== null;
     }
 
-    /** Cross off the code stored as `hash` (from matchRecoveryCode); false when it is no longer unused. */
+    /**
+     * Cross off the code stored as `hash` (from matchRecoveryCode); false when it
+     * is no longer unused.
+     *
+     * The codes are read again under a row lock, so two requests using codes at
+     * the same moment take turns: a code works only once, and crossing off one
+     * code never brings back another that was used meanwhile.
+     */
     public function useRecoveryCodeHash(string $hash): bool
     {
-        $index = $this->recoveryCodeIndex($hash);
-        if ($index === null) {
+        return DB::transaction(function () use ($hash): bool {
+            $fresh = static::query()->whereKey($this->getKey())->lockForUpdate()->first();
+            $left = $fresh?->recovery_codes ?? [];
+            $index = self::indexOfRecoveryCode($left, $hash);
+
+            if ($fresh !== null && $index !== null) {
+                unset($left[$index]);
+                $left = array_values($left);
+                $fresh->forceFill(['recovery_codes' => $left])->save();
+            }
+
+            // This copy now holds the codes as they are stored.
+            $this->forceFill(['recovery_codes' => $left])->syncOriginalAttribute('recovery_codes');
+
+            return $fresh !== null && $index !== null;
+        });
+    }
+
+    /** Throw away every recovery code (none work any more). */
+    public function forgetRecoveryCodes(): void
+    {
+        $this->forceFill([
+            'recovery_codes' => null,
+            'recovery_codes_generated_at' => null,
+        ])->save();
+    }
+
+    /**
+     * Record that the authenticator code of time step `step` was used, with any
+     * other changes in `also`; false when that step (or a later one) was used
+     * already. One conditional update, so of two requests with the same code at
+     * the same moment only one succeeds.
+     *
+     * @param  array<string, mixed>  $also
+     */
+    public function useTwoFactorStep(int $step, array $also = []): bool
+    {
+        $changes = ['two_factor_last_step' => $step, ...$also];
+
+        $updated = static::query()
+            ->whereKey($this->getKey())
+            ->where(fn ($query) => $query->whereNull('two_factor_last_step')->orWhere('two_factor_last_step', '<', $step))
+            ->update($changes);
+
+        if ($updated === 0) {
             return false;
         }
-        $left = $this->recovery_codes ?? [];
-        unset($left[$index]);
-        $this->forceFill(['recovery_codes' => array_values($left)])->save();
+
+        $this->forceFill($changes)->syncOriginal();
 
         return true;
     }
 
     private function recoveryCodeIndex(string $hash): ?int
     {
-        foreach ($this->recovery_codes ?? [] as $index => $stored) {
+        return self::indexOfRecoveryCode($this->recovery_codes ?? [], $hash);
+    }
+
+    /** @param  array<int, mixed>  $codes */
+    private static function indexOfRecoveryCode(array $codes, string $hash): ?int
+    {
+        foreach ($codes as $index => $stored) {
             if (is_string($stored) && hash_equals($stored, $hash)) {
                 return $index;
             }

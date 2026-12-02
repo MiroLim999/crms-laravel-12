@@ -40,18 +40,18 @@ class TwoFactorChallengeController extends Controller
 
     public function create(Request $request): View|RedirectResponse
     {
-        $pending = SignIn::pending($request);
-        if ($pending === null) {
+        $user = SignIn::pending($request);
+        if ($user === null) {
             return $this->startOver();
         }
 
-        return view('auth.two-factor-challenge', ['appOnly' => $pending['user']->needsAppCode()]);
+        return view('auth.two-factor-challenge', ['appOnly' => $user->needsAppCode()]);
     }
 
     public function store(Request $request): RedirectResponse
     {
-        $pending = SignIn::pending($request);
-        if ($pending === null) {
+        $user = SignIn::pending($request);
+        if ($user === null) {
             return $this->startOver();
         }
 
@@ -62,32 +62,33 @@ class TwoFactorChallengeController extends Controller
             'code.required_without' => 'Enter the 6-digit code from your authenticator app.',
         ]);
 
-        /** @var User $user */
-        $user = $pending['user'];
         $key = 'two-factor|'.$user->getKey();
+        $usesRecoveryCode = filled($validated['recovery_code'] ?? null);
 
-        if (RateLimiter::tooManyAttempts($key, self::MAX_ATTEMPTS)) {
-            $minutes = (int) ceil(RateLimiter::availableIn($key) / 60);
+        if ($usesRecoveryCode && $user->needsAppCode()) {
+            // Not a wrong guess, so nothing is counted, and the code is not used up.
+            throw ValidationException::withMessages([
+                'recovery_code' => self::APP_ONLY_MESSAGE,
+            ]);
+        }
+
+        // Counted before the code is checked, so that many tries sent at the
+        // same moment cannot get past the limit. A right code clears it.
+        if (RateLimiter::hit($key, self::DECAY_SECONDS) > self::MAX_ATTEMPTS) {
+            $minutes = max(1, (int) ceil(RateLimiter::availableIn($key) / 60));
             throw ValidationException::withMessages([
                 'code' => "Too many wrong codes. Try again in {$minutes} minute".($minutes === 1 ? '' : 's').'.',
             ]);
         }
 
         // A recovery code: for a phone that is lost, broken or not at hand.
-        if (filled($validated['recovery_code'] ?? null)) {
-            if ($user->needsAppCode()) {
-                // Not a wrong guess, so nothing is counted, and the code is not used up.
-                throw ValidationException::withMessages([
-                    'recovery_code' => self::APP_ONLY_MESSAGE,
-                ]);
-            }
-
+        if ($usesRecoveryCode) {
             if ($user->useRecoveryCode((string) $validated['recovery_code'])) {
                 RateLimiter::clear($key);
                 $left = $user->recoveryCodesLeft();
 
                 return $this->signIn
-                    ->complete($request, $user, $pending['remember'], "Signed in with a recovery code instead of the authenticator app ({$left} code".($left === 1 ? '' : 's').' left).')
+                    ->complete($request, $user, "Signed in with a recovery code instead of the authenticator app ({$left} code".($left === 1 ? '' : 's').' left).')
                     ->with('warning', 'You signed in with a recovery code. If your phone is lost, set up the authenticator again in Account Settings, and make new recovery codes.');
             }
 
@@ -99,17 +100,21 @@ class TwoFactorChallengeController extends Controller
             return $this->refuse($user, $key, 'code', 'That code is not right. Enter the code your app shows now (check that this computer\'s clock is right).');
         }
 
-        RateLimiter::clear($key);
-        // Each code works once: a code seen on the screen cannot be used again.
+        // Each code works once: a code seen on the screen cannot be used again,
+        // not even by two tries sent at the same moment (only one moves the step on).
         // The app's code was right: recovery codes work at this step again.
-        $user->forceFill(['two_factor_last_step' => $step, 'password_recovered_at' => null])->save();
+        if (! $user->useTwoFactorStep($step, ['password_recovered_at' => null])) {
+            return $this->refuse($user, $key, 'code', 'That code was already used. Wait for the next code your app shows.');
+        }
 
-        return $this->signIn->complete($request, $user, $pending['remember']);
+        RateLimiter::clear($key);
+
+        return $this->signIn->complete($request, $user);
     }
 
+    /** A wrong code (already counted above): logged, and the tries left said. */
     private function refuse(User $user, string $key, string $field, string $message): never
     {
-        RateLimiter::hit($key, self::DECAY_SECONDS);
         $this->audit->log(
             'auth.two_factor_failed',
             $user,

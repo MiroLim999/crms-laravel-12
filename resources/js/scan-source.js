@@ -661,7 +661,13 @@ export async function recallBatchFiles(hashes) {
     for (const hash of new Set(hashes.filter(Boolean))) {
         // eslint-disable-next-line no-await-in-loop
         const entry = await fileStoreRun('readonly', (store) => store.get(hash));
-        if (entry?.file && Date.now() - (entry.savedAt ?? 0) < FILE_STORE.maxAgeMs) found.push({ file: entry.file, hash });
+        if (entry?.file && Date.now() - (entry.savedAt ?? 0) < FILE_STORE.maxAgeMs) {
+            found.push({ file: entry.file, hash });
+        } else if (entry) {
+            // A register page kept past its week is deleted, not only passed over.
+            // eslint-disable-next-line no-await-in-loop
+            await fileStoreRun('readwrite', (store) => store.delete(hash));
+        }
     }
     return found;
 }

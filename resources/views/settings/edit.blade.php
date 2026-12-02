@@ -272,29 +272,47 @@
                     </div>
                     <p class="mb-4">
                         New phone, or lost this one? Set the app up again: the old phone's codes stop working.
-                        Without the phone, sign in with a recovery code.
+                        Without the phone, enter one of your recovery codes instead of the app's code.
                     </p>
 
                     <form method="POST" action="{{ route('settings.two-factor.reset') }}" class="settings-action">
                         @csrf
-                        <label for="two_factor_password" class="form-label">Current password</label>
-                        <div class="d-flex flex-wrap flex-sm-nowrap gap-2">
-                            <div class="input-group input-group-merge form-password-toggle flex-grow-1 @error('two_factor_password') is-invalid @enderror">
-                                <input type="password"
-                                       id="two_factor_password"
-                                       name="two_factor_password"
-                                       class="form-control @error('two_factor_password') is-invalid @enderror"
-                                       required
-                                       autocomplete="current-password">
-                                <span class="input-group-text cursor-pointer" title="Show or hide">
-                                    <i class="icon-base bx bx-hide" aria-hidden="true"></i>
-                                </span>
+                        <div class="row g-2 mb-3">
+                            <div class="col-sm-6">
+                                <label for="two_factor_password" class="form-label">Current password</label>
+                                <div class="input-group input-group-merge form-password-toggle @error('two_factor_password') is-invalid @enderror">
+                                    <input type="password"
+                                           id="two_factor_password"
+                                           name="two_factor_password"
+                                           class="form-control @error('two_factor_password') is-invalid @enderror"
+                                           required
+                                           autocomplete="current-password">
+                                    <span class="input-group-text cursor-pointer" title="Show or hide">
+                                        <i class="icon-base bx bx-hide" aria-hidden="true"></i>
+                                    </span>
+                                </div>
+                                @error('two_factor_password')
+                                    <div class="invalid-feedback d-block">{{ $message }}</div>
+                                @enderror
                             </div>
-                            <button type="submit" class="btn btn-primary text-nowrap settings-action__button">Set up on a new phone</button>
+                            <div class="col-sm-6">
+                                <label for="two_factor_code" class="form-label">Code from the app, or a recovery code</label>
+                                <input type="text"
+                                       id="two_factor_code"
+                                       name="two_factor_code"
+                                       class="form-control @error('two_factor_code') is-invalid @enderror"
+                                       required
+                                       maxlength="32"
+                                       autocomplete="one-time-code"
+                                       autocapitalize="characters"
+                                       spellcheck="false"
+                                       placeholder="123456">
+                                @error('two_factor_code')
+                                    <div class="invalid-feedback d-block">{{ $message }}</div>
+                                @enderror
+                            </div>
                         </div>
-                        @error('two_factor_password')
-                            <div class="invalid-feedback d-block">{{ $message }}</div>
-                        @enderror
+                        <button type="submit" class="btn btn-primary text-nowrap settings-action__button">Set up on a new phone</button>
                     </form>
                 </div>
             </div>
@@ -368,26 +386,43 @@
 
                     <form method="POST" action="{{ route('settings.recovery-codes.generate') }}" class="settings-action">
                         @csrf
-                        <label for="recovery_password" class="form-label">Current password</label>
-                        <div class="d-flex flex-wrap flex-sm-nowrap gap-2">
-                            <div class="input-group input-group-merge form-password-toggle flex-grow-1 @error('recovery_password') is-invalid @enderror">
-                                <input type="password"
-                                       id="recovery_password"
-                                       name="recovery_password"
-                                       class="form-control @error('recovery_password') is-invalid @enderror"
-                                       required
-                                       autocomplete="current-password">
-                                <span class="input-group-text cursor-pointer" title="Show or hide">
-                                    <i class="icon-base bx bx-hide" aria-hidden="true"></i>
-                                </span>
+                        <div class="row g-2 mb-3">
+                            <div class="col-sm-6">
+                                <label for="recovery_password" class="form-label">Current password</label>
+                                <div class="input-group input-group-merge form-password-toggle @error('recovery_password') is-invalid @enderror">
+                                    <input type="password"
+                                           id="recovery_password"
+                                           name="recovery_password"
+                                           class="form-control @error('recovery_password') is-invalid @enderror"
+                                           required
+                                           autocomplete="current-password">
+                                    <span class="input-group-text cursor-pointer" title="Show or hide">
+                                        <i class="icon-base bx bx-hide" aria-hidden="true"></i>
+                                    </span>
+                                </div>
+                                @error('recovery_password')
+                                    <div class="invalid-feedback d-block">{{ $message }}</div>
+                                @enderror
                             </div>
-                            <button type="submit" class="btn btn-primary text-nowrap settings-action__button">
-                                {{ $codesMade ? 'Make new codes' : 'Make 10 codes' }}
-                            </button>
+                            <div class="col-sm-6">
+                                <label for="recovery_app_code" class="form-label">Code from the app</label>
+                                <input type="text"
+                                       id="recovery_app_code"
+                                       name="recovery_app_code"
+                                       class="form-control @error('recovery_app_code') is-invalid @enderror"
+                                       required
+                                       inputmode="numeric"
+                                       maxlength="32"
+                                       autocomplete="one-time-code"
+                                       placeholder="123456">
+                                @error('recovery_app_code')
+                                    <div class="invalid-feedback d-block">{{ $message }}</div>
+                                @enderror
+                            </div>
                         </div>
-                        @error('recovery_password')
-                            <div class="invalid-feedback d-block">{{ $message }}</div>
-                        @enderror
+                        <button type="submit" class="btn btn-primary text-nowrap settings-action__button">
+                            {{ $codesMade ? 'Make new codes' : 'Make 10 codes' }}
+                        </button>
                     </form>
                 </div>
             </div>

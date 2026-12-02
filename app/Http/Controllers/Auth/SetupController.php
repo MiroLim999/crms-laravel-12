@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Auth;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\SessionStamp;
 use App\Support\FirstRunSetup;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -88,6 +89,8 @@ class SetupController extends Controller
 
         Auth::login($user);
         $request->session()->regenerate();
+        $request->session()->regenerateToken();
+        SessionStamp::start($request, $user);
         $user->forceFill(['password_changed_at' => now(), 'last_login_at' => now()])->save();
 
         $this->audit->log('user.created', $user, description: 'Account made at Set up CRMS.');

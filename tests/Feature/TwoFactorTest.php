@@ -97,6 +97,19 @@ class TwoFactorTest extends TestCase
         $this->assertFalse(AuditLog::where('action', 'auth.login')->exists());
     }
 
+    public function test_the_code_page_counts_down_by_this_computers_clock(): void
+    {
+        $user = User::factory()->create(['password' => 'password']);
+        $this->travelTo(now()->setTimestamp(1_764_590_412));
+
+        $this->password($user);
+        $this->get(route('two-factor.challenge'))
+            ->assertOk()
+            ->assertSee('data-code-countdown data-server-time="1764590412000"', false)
+            // Without JavaScript the plain note stays.
+            ->assertSee('A new code every 30 seconds. Each code works once.');
+    }
+
     public function test_the_code_page_needs_a_right_password_first(): void
     {
         // An account exists (otherwise every page leads to Set up CRMS).
@@ -198,8 +211,18 @@ class TwoFactorTest extends TestCase
             ->assertSessionHasErrors('two_factor_password');
         $this->assertTrue($user->refresh()->hasTwoFactor());
 
+        // The right password alone is not enough: the app's code too.
         $this->actingAs($user)
+            ->from(route('settings.edit'))
             ->post(route('settings.two-factor.reset'), ['two_factor_password' => 'password'])
+            ->assertSessionHasErrors('two_factor_code');
+        $this->assertTrue($user->refresh()->hasTwoFactor());
+
+        $this->actingAs($user)
+            ->post(route('settings.two-factor.reset'), [
+                'two_factor_password' => 'password',
+                'two_factor_code' => $this->twoFactor()->currentCode($oldSecret),
+            ])
             ->assertRedirect(route('two-factor.setup'));
 
         $user->refresh();
@@ -214,8 +237,15 @@ class TwoFactorTest extends TestCase
     {
         $user = User::factory()->create(['password' => 'password']);
         $this->actingAs($user);
-        $reset = fn (string $password) => $this->post(route('settings.two-factor.reset'), ['two_factor_password' => $password]);
-        $newCodes = fn (string $password) => $this->post(route('settings.recovery-codes.generate'), ['recovery_password' => $password]);
+        $code = fn () => $this->twoFactor()->currentCode($user->two_factor_secret);
+        $reset = fn (string $password, ?string $second = null) => $this->post(route('settings.two-factor.reset'), [
+            'two_factor_password' => $password,
+            'two_factor_code' => $second ?? $code(),
+        ]);
+        $newCodes = fn (string $password) => $this->post(route('settings.recovery-codes.generate'), [
+            'recovery_password' => $password,
+            'recovery_app_code' => $code(),
+        ]);
         $change = fn (string $current) => $this->put(route('settings.password.update'), [
             'current_password' => $current,
             'password' => 'Another-pass1',
@@ -225,6 +255,7 @@ class TwoFactorTest extends TestCase
         // A right one clears the count.
         $reset('wrong')->assertSessionHasErrors('two_factor_password');
         $newCodes('password')->assertSessionHasNoErrors();
+        $recoveryCodes = session('recovery_codes');
 
         foreach ([$reset, $newCodes, $change, $reset, $newCodes] as $try) {
             $try('wrong');
@@ -238,8 +269,10 @@ class TwoFactorTest extends TestCase
         $this->assertTrue(password_verify('password', $user->password));
         $this->assertSame(6, AuditLog::where('action', 'auth.password_check_failed')->count());
 
+        // The app's code above may still be the one on screen (each works once),
+        // so a recovery code: the way for a lost phone.
         $this->travel(16)->minutes();
-        $reset('password')->assertRedirect(route('two-factor.setup'));
+        $reset('password', $recoveryCodes[0])->assertRedirect(route('two-factor.setup'));
     }
 
     public function test_reset_password_from_the_command_line_also_resets_the_authenticator(): void

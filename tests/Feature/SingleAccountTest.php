@@ -41,7 +41,7 @@ class SingleAccountTest extends TestCase
 
         $this->actingAs($user)
             ->from(route('settings.edit'))
-            ->put(route('settings.profile.update'), ['name' => '  Rosa Reyes ', 'username' => 'Rosa'])
+            ->put(route('settings.profile.update'), ['current_password' => 'password', 'name' => '  Rosa Reyes ', 'username' => 'Rosa'])
             ->assertRedirect(route('settings.edit'))
             ->assertSessionHas('success');
 
@@ -63,11 +63,11 @@ class SingleAccountTest extends TestCase
         $user = User::factory()->create();
 
         $this->actingAs($user)
-            ->put(route('settings.profile.update'), ['name' => '', 'username' => 'taken'])
+            ->put(route('settings.profile.update'), ['current_password' => 'password', 'name' => '', 'username' => 'taken'])
             ->assertSessionHasErrors(['name', 'username']);
 
         $this->actingAs($user)
-            ->put(route('settings.profile.update'), ['name' => 'Rosa', 'username' => 'not valid!'])
+            ->put(route('settings.profile.update'), ['current_password' => 'password', 'name' => 'Rosa', 'username' => 'not valid!'])
             ->assertSessionHasErrors('username');
     }
 
@@ -76,7 +76,7 @@ class SingleAccountTest extends TestCase
         $user = User::factory()->create(['name' => 'Rosa', 'username' => 'rosa']);
 
         $this->actingAs($user)
-            ->put(route('settings.profile.update'), ['name' => 'Rosa', 'username' => 'rosa'])
+            ->put(route('settings.profile.update'), ['current_password' => 'password', 'name' => 'Rosa', 'username' => 'rosa'])
             ->assertSessionHas('info');
 
         $this->assertSame(0, AuditLog::where('action', 'user.updated')->count());

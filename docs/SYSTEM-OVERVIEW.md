@@ -191,7 +191,7 @@ Rules behind the table:
    sign-in CRMS asks for a new one. It also removes the authenticator, which must be set up again.
 
 **Lost the phone?** At the code step of signing in, a recovery code works instead of the 6-digit code. Then
-**Account Settings → Two-factor sign-in → Set up on a new phone** (with the current password) sets up the new one.
+**Account Settings → Two-factor sign-in → Set up on a new phone** (with the current password and another recovery code) sets up the new one.
 
 Both are written to the audit log.
 
@@ -957,10 +957,10 @@ Opened from the initials badge at the top right.
 - **Your details**: the account's name and username. They can be changed **once**; the first save that changes them locks
   both (`php artisan crms:unlock-details` on the CRMS computer allows one more change). The username must be unused, and
   the change is in the audit log as `user.updated`.
-- **Change password**: needs the current password.
+- **Change password**: needs the current password. Every other browser still signed in is signed out.
 - **Two-factor sign-in**: shows that the authenticator app is set up. **Set up on a new phone** (with the current
-  password) forgets the old one and opens the setup page with a new QR code (`user.two_factor_reset`).
-- **Recovery codes**: with the current password, makes **10 new one-time codes** (10 letters and digits each) for
+  password and the app's code, or a recovery code when the phone is lost) forgets the old one and opens the setup page with a new QR code (`user.two_factor_reset`).
+- **Recovery codes**: with the current password and the app's code, makes **10 new one-time codes** (10 letters and digits each) for
   Forgot password? and for the code step of signing in. They are shown once, to write down; the old ones stop working.
   Only a keyed hash of each code is stored. A warning shows when no codes are left.
 
@@ -1564,18 +1564,30 @@ Measured during development (not a formal benchmark):
 | Gap | Why it matters | Suggested fix |
 | :--- | :--- | :--- |
 | Real data in a training set used on Kaggle | Stage 1's set was made from real words, names and paper, and holds 3,835 recombined pieces of real handwriting ([8.1](#81-privacy)) | Confirm; if so, delete the Kaggle dataset and say so in the manuscript; later, retrain stage 1 on public names and plain paper only |
-| PHP 8.2.12 (XAMPP) | A security review on 25 Oct 2026 found it affected by a published critical PHP vulnerability fixed in PHP 8.2.35; PHP 8.2 security support ends 31 Dec 2026 | Update PHP (Docker: rebuild the image) |
-| MySQL 9.3 on Windows | Out of support; the Windows MySQL also accepts network connections, and its `root` has no password | Bind MySQL to 127.0.0.1 (`tools/secure-lan.ps1` does) and give `root` a password; move to 9.7 (Docker already uses it) |
+| PHP 8.2.12 (XAMPP) | Affected by "PHP2Shell" (CVE-2026-109618/109619, fixed in 8.2.35); PHP 8.2 security support ends 31 Dec 2026. The way in, `session.upload_progress`, is turned off in both `php.ini` files, and `php artisan serve` answers this computer only | Update PHP to 8.3 or 8.4 (Docker: rebuild the image) |
+| MySQL 9.3 on Windows | Out of support since July 2025, and the app signs in as `root`, which could drop the audit log's triggers. `my.ini` now limits it to this computer (`bind-address=127.0.0.1`, `mysqlx=OFF`) from its next restart | Give the app its own account with row rights only, as Docker does; a long `root` password; move to 9.7 |
 | The Windows database is not encrypted | Saved files are encrypted, but the database rows (names, dates) are plain on disk outside Docker | Turn on disk encryption (BitLocker), or run CRMS in Docker, whose tables are encrypted |
 | `APP_KEY` is the key to everything | Losing it loses every saved scan, image and crop, the authenticator key and the recovery codes; anyone who has it and a copy of the files can read them | Keep a copy of `.env` apart from the backups (a password manager, a sealed note), never beside them |
 | The audit log can still be changed by a database administrator | Triggers stop the app and its account, but an administrator can drop them; there is no hash chain | Keep the administrator password apart; optionally chain entry hashes |
 | A saved record's values are edited directly, with no second person approving | With one account there is no separation of duties; a wrong edit is caught only by reading the audit log | Review `record.edited` entries regularly (the dashboard's **Edits after saving** links to them) |
-| Backups are not automatic | The Docker backup is one command, but nothing runs it by itself; outside Docker there is no backup script | Schedule `crms-backup` (Windows Task Scheduler), and keep its passphrase apart ([DOCKER-SETUP.md](DOCKER-SETUP.md#backup-and-restore)) |
+| Backups are not automatic | The Docker backup is one command, but nothing runs it by itself; outside Docker there is no backup script, and older plain `.sql` dumps may sit on the computer | Schedule `crms-backup` (Windows Task Scheduler), and keep its passphrase apart ([DOCKER-SETUP.md](DOCKER-SETUP.md#backup-and-restore)); encrypt or delete plain dumps |
+| Layout samples are not encrypted | A layout's sample page is often a real register page, kept plain in `template-samples/` (and copied for each version) | Encrypt them like saved scans, or use blank forms as samples |
+| The project folder sits in `C:\xampp\htdocs` | Starting XAMPP's Apache would publish the whole folder, `.env` included | Move it out of `htdocs`, or never start Apache |
 | `php artisan serve` is a development web server | Fine for one local computer, not for a shared office server | Use Docker (Nginx with PHP-FPM) or Apache with HTTPS ([LAN-SETUP.md](LAN-SETUP.md)) if CRMS is shared on the office network |
 
 Closed since 3 November: the published default password (there is no seeded account now), "no encryption at rest"
 (saved files, sessions, and in Docker the database and backups, are encrypted), and "audit log protected by the
 application only" (database triggers).
+
+Closed on 1 December (security review): "remember me" (it skipped both factors for 400 days); other browsers staying
+signed in after a password change, a recovery or a new phone; a PC left on a page that polls never signing out (now 30
+idle minutes, 12 hours at most); pages kept by the browser after signing out; scan files kept in the browser after
+signing out; typed passwords and codes saved in the session on a form error; the form token surviving sign-in; record
+edits without their audit entry when the entry could not be written; audit entries lost to malformed text; a scan
+lost when encrypting it failed halfway; codes usable twice by two requests at once; wrong tries counted after the
+check; recovery codes surviving `crms:reset-password`; the authenticator reset and new recovery codes needing only the
+password (now also the app's code); the username changed without the password; a CSV formula slipping past the guard;
+the unused `/storage` file routes; debug pages on this computer (`APP_DEBUG=false`).
 
 ---
 
@@ -1921,7 +1933,7 @@ In order of value for the defense and for real use:
 
 | Area | Actions |
 | :--- | :--- |
-| Sign-in | `auth.login`, `auth.logout`, `auth.login_failed` (without the password), `auth.locked_out` (after 5 wrong tries), `auth.two_factor_failed` (a wrong authenticator or recovery code), `auth.password_check_failed` (a wrong current password entered while signed in) |
+| Sign-in | `auth.login`, `auth.logout`, `auth.login_failed` (without the password), `auth.locked_out` (after 5 wrong tries), `auth.two_factor_failed` (a wrong authenticator or recovery code), `auth.password_check_failed` (a wrong current password entered while signed in), `auth.two_factor_check_failed` (a wrong authenticator code in Account Settings), `auth.session_ended` (a browser signed out because the password or authenticator changed) |
 | The account | `user.created` (at Set up CRMS), `user.updated` (name or username), `user.password_changed`, `user.password_reset` (command line), `user.password_recovered` (recovery code), `user.recovery_failed`, `user.recovery_codes_generated`, `user.details_unlocked`, `user.two_factor_enabled`, `user.two_factor_reset` |
 | Records | `record.submitted`, `record.viewed` (a record opened), `record.edited` (a save in Review & Export, with every old and new value), `record.exported` (one record, several records, or one book) |
 | Batches | `scan.discarded` (a batch discarded before all its records were saved) |
@@ -1941,7 +1953,8 @@ Set in the `.env` file. Defaults from `.env.example`.
 | `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD` | `crms`, `root`, empty | Database connection |
 | `QUEUE_CONNECTION` | `database` | The job queue lives in the database |
 | `DB_QUEUE_RETRY_AFTER` | `960` | Seconds before a stuck page job is tried again; keep it above the worker's 900 |
-| `SESSION_DRIVER`, `SESSION_LIFETIME`, `SESSION_ENCRYPT` | `database`, `240`, `true` | Sign-in sessions, their length in minutes, and whether they are stored encrypted |
+| `SESSION_DRIVER`, `SESSION_LIFETIME`, `SESSION_ENCRYPT` | `database`, `240`, `true` | Sign-in sessions, how long the server keeps one (minutes, not shorter than `CRMS_IDLE_MINUTES`), and whether they are stored encrypted |
+| `CRMS_IDLE_MINUTES`, `CRMS_SESSION_MAX_HOURS` | `30`, `12` | Signed out after this many minutes without use (background checks do not count; the page warns a minute before), and this many hours after signing in in any case |
 | `OCR_API_URL` | `http://127.0.0.1:8001` | Where the website reaches the OCR service |
 | `OCR_BROWSER_API_URL` | `http://127.0.0.1:8001` | Where the browser uploads models |
 | `OCR_API_TIMEOUT` | `120` | Seconds to wait for a reading |

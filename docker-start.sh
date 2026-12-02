@@ -62,17 +62,27 @@ make_app_key
 # Docker had to make itself would belong to root, and they could not write it.
 make_data_folders() {
     mkdir -p docker-data/storage/app docker-data/storage/logs docker-data/backups ml/models
-    # On Linux, folders an older CRMS (whose containers ran as root) wrote into
-    # may still belong to root. Say how to hand them over, once.
-    if [ "$(uname -s)" = Linux ]; then
-        owned_by_root=$(find docker-data/storage ml/models -maxdepth 3 -uid 0 2>/dev/null | head -n 1)
-        if [ -n "$owned_by_root" ]; then
-            echo "Some CRMS files belong to root (from an older CRMS). Hand them to the containers' user with:"
-            echo "  sudo chown -R 1000:1000 docker-data/storage ml/models"
-        fi
-    fi
 }
 make_data_folders
+
+# Files an older CRMS wrote (its containers ran as root) can still belong to
+# root, and then saving a page, a layout sample or a log line fails with
+# "Permission denied" ("Server error" in the browser). Hand them to crms with
+# the app image itself (nothing to download), only when something there is not
+# crms's already. Only the owner changes: nothing is deleted or moved.
+repair_ownership() {
+    out=$(docker run --rm --user root --entrypoint sh \
+        -v "$PWD/docker-data/storage:/crms/storage" -v "$PWD/ml/models:/crms/models" \
+        crms-app -c 'if find /crms/storage /crms/models ! -uid 1000 -print -quit | grep -q .; then chown -R 1000:1000 /crms/storage /crms/models && echo CHANGED; fi' 2>&1)
+    status=$?
+    if [ "$status" -ne 0 ]; then
+        echo "Could not check who owns docker-data/storage and ml/models. If saving a page says \"Server error\", run:"
+        echo "  docker run --rm --user root --entrypoint chown -v \"\$PWD/docker-data/storage:/s\" crms-app -R 1000:1000 /s"
+        echo "$out" | sed 's/^/  /'
+    elif echo "$out" | grep -q CHANGED; then
+        echo "Files an older CRMS left to root now belong to the containers again (docker-data/storage, ml/models)."
+    fi
+}
 
 start_crms() {
     if [ "$1" = gpu ]; then
@@ -107,6 +117,10 @@ if ! start_crms "$mode"; then
         exit 1
     fi
 fi
+
+# After the build, so the app image is there; the running containers see the
+# new owner at once, with no restart.
+repair_ownership
 
 # Accounts, grants and encryption; also upgrades a database made before them.
 echo "Securing the database..."

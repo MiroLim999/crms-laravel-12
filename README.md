@@ -111,9 +111,10 @@ Then, in **Account Settings** (CRMS opens it right after that; later: initials b
 
 - **Recovery codes**: make your 10 one-time codes and keep them somewhere safe. They are shown only once. They are
   also the way in when the phone is lost: on the code page, choose **Use a recovery code**.
-- **Two-factor sign-in → Set up on a new phone**: for a new or lost phone (needs your password).
+- **Two-factor sign-in → Set up on a new phone**: for a new or lost phone (needs your password and the app's code, or a recovery code if the phone is lost). Making new recovery codes also needs the app's code.
+- Changing your password, or setting up a new phone, signs out every other browser signed in to CRMS.
 
-Signing out happens by itself after **4 hours** without a click (`SESSION_LIFETIME`, in minutes).
+Signing out happens by itself after **30 minutes** without a click or a key press (`CRMS_IDLE_MINUTES`), with a note a minute before, and **12 hours** after signing in in any case (`CRMS_SESSION_MAX_HOURS`). Pages checking something in the background (the OCR service's status, a batch) do not keep you signed in. After signing out, the browser keeps no copy of the pages, and forgets the scan files a batch kept in it.
 - **Your details**: your name and username. They can be changed **once**; after that they are locked
   (`php artisan crms:unlock-details` on the CRMS computer allows one more change).
 

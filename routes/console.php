@@ -9,8 +9,9 @@ Artisan::command('inspire', function () {
 })->purpose('Display an inspiring quote');
 
 // Unsubmitted aligned pages are civil registry scans; do not keep them around.
-Schedule::command('documents:prune-pages')->hourly();
+// A run still going when the next is due is let finish: the next one waits.
+Schedule::command('documents:prune-pages')->hourly()->withoutOverlapping();
 
 // Saved records' files are encrypted when saved; this catches any left plain
 // (saved before encryption, or while it failed).
-Schedule::command('crms:encrypt-files')->dailyAt('02:30');
+Schedule::command('crms:encrypt-files')->dailyAt('02:30')->withoutOverlapping();

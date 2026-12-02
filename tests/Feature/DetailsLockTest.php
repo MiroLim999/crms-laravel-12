@@ -21,7 +21,7 @@ class DetailsLockTest extends TestCase
 
         $this->actingAs($user)
             ->from(route('settings.edit'))
-            ->put(route('settings.profile.update'), ['name' => 'Rosa Reyes', 'username' => 'rosa'])
+            ->put(route('settings.profile.update'), ['current_password' => 'password', 'name' => 'Rosa Reyes', 'username' => 'rosa'])
             ->assertSessionHas('success');
 
         $user->refresh();
@@ -48,7 +48,7 @@ class DetailsLockTest extends TestCase
 
         $this->actingAs($user)
             ->from(route('settings.edit'))
-            ->put(route('settings.profile.update'), ['name' => 'Someone Else', 'username' => 'else'])
+            ->put(route('settings.profile.update'), ['current_password' => 'password', 'name' => 'Someone Else', 'username' => 'else'])
             ->assertRedirect(route('settings.edit'))
             ->assertSessionHas('error');
 
@@ -62,7 +62,7 @@ class DetailsLockTest extends TestCase
         $user = User::factory()->create(['name' => 'Rosa', 'username' => 'rosa']);
 
         $this->actingAs($user)
-            ->put(route('settings.profile.update'), ['name' => 'Rosa', 'username' => 'rosa'])
+            ->put(route('settings.profile.update'), ['current_password' => 'password', 'name' => 'Rosa', 'username' => 'rosa'])
             ->assertSessionHas('info');
 
         $this->assertNull($user->refresh()->details_locked_at);

@@ -8044,6 +8044,9 @@
                     'X-CSRF-TOKEN': config.csrf,
                     'X-Requested-With': 'XMLHttpRequest',
                     Accept: 'application/json',
+                    // "Still here" every 30 s is not someone using CRMS: it does
+                    // not keep the sign-in alive (EnsureSessionIsCurrent).
+                    ...(name === 'ping' ? { 'X-CRMS-Background': '1' } : {}),
                 },
                 credentials: 'same-origin',
                 body: JSON.stringify({ ...(versioned ? { version: batchServer.version, tab: batchTab } : {}), ...(body ?? {}) }),

@@ -39,18 +39,71 @@ class AuditLogger
             $actor = $authenticated instanceof User ? $authenticated : null;
         }
 
+        // Every text is made safe to store first. Much of it was typed by someone
+        // (a username at sign-in, a register value) or sent by a browser (its
+        // User-Agent): bytes that are not UTF-8 would make MySQL refuse the row,
+        // and the action would then go unrecorded.
         return AuditLog::create([
             'user_id' => $actor?->getKey(),
-            'actor_name' => $actor?->name,
+            'actor_name' => self::text($actor?->name, maxBytes: 255 * 4, maxChars: 255),
             'action' => $action,
             'auditable_type' => $subject ? $subject::class : null,
             'auditable_id' => $subject?->getKey(),
-            'description' => $description,
-            'old_values' => $this->redact($old),
-            'new_values' => $this->redact($new),
+            'description' => self::text($description, maxBytes: self::TEXT_COLUMN_BYTES),
+            'old_values' => self::values($this->redact($old)),
+            'new_values' => self::values($this->redact($new)),
             'ip_address' => Request::ip(),
-            'user_agent' => substr((string) Request::userAgent(), 0, 1000),
+            'user_agent' => self::text(Request::userAgent(), maxBytes: 1000),
         ]);
+    }
+
+    /** What a MySQL TEXT column holds. */
+    private const TEXT_COLUMN_BYTES = 65535;
+
+    /**
+     * `value` as stored: valid UTF-8 (anything else becomes "?"), without
+     * control or direction-changing characters (which could make an entry look
+     * like something it is not; tab and newline stay), cut at a whole character.
+     */
+    private static function text(?string $value, int $maxBytes = PHP_INT_MAX, ?int $maxChars = null): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        $value = mb_scrub($value, 'UTF-8');
+        $value = preg_replace('/[\x{0}-\x{8}\x{B}\x{C}\x{E}-\x{1F}\x{7F}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', ' ', $value) ?? '';
+        if ($maxChars !== null) {
+            $value = mb_substr($value, 0, $maxChars, 'UTF-8');
+        }
+
+        return mb_strcut($value, 0, $maxBytes, 'UTF-8');
+    }
+
+    /**
+     * Old or new values with every key and text made safe as text() does (not
+     * shortened: they are the record of what changed).
+     *
+     * @param  array<array-key, mixed>|null  $values
+     * @return array<array-key, mixed>|null
+     */
+    private static function values(?array $values): ?array
+    {
+        if ($values === null) {
+            return null;
+        }
+
+        $clean = [];
+        foreach ($values as $key => $value) {
+            $key = is_string($key) ? (string) self::text($key) : $key;
+            $clean[$key] = match (true) {
+                is_array($value) => self::values($value),
+                is_string($value) => self::text($value),
+                default => $value,
+            };
+        }
+
+        return $clean;
     }
 
     /**

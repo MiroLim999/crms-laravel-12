@@ -38,8 +38,11 @@ const post = (endpoint, body, headers = {}, options = {}) =>
         ...options,
     });
 
-const getJson = async (endpoint) => {
-    const response = await fetch(endpoint, { headers: { Accept: 'application/json' } });
+/** `background`: a check the page makes by itself, which does not keep the sign-in alive. */
+const getJson = async (endpoint, { background = false } = {}) => {
+    const response = await fetch(endpoint, {
+        headers: { Accept: 'application/json', ...(background ? { 'X-CRMS-Background': '1' } : {}) },
+    });
 
     if (!response.ok) {
         throw new Error(`HTTP ${response.status}`);
@@ -570,9 +573,14 @@ function initEngineStatus() {
 
     const loop = async () => {
         let next = lastReachable ? FAST_MS : SLOW_MS;
+        // Nobody is looking at a hidden tab: ask again once it is shown.
+        if (document.visibilityState === 'hidden') {
+            window.setTimeout(loop, next);
+            return;
+        }
 
         try {
-            const engine = await getJson(config.urls.engineStatus);
+            const engine = await getJson(config.urls.engineStatus, { background: true });
             const reachable = engine?.reachable === true;
 
             status.classList.toggle('is-online', reachable);

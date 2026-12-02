@@ -77,6 +77,27 @@ foreach ($folder in 'docker-data\storage\app', 'docker-data\storage\logs', 'dock
     New-Item -ItemType Directory -Force (Join-Path $PSScriptRoot $folder) | Out-Null
 }
 
+# The containers run as the user crms (number 1000), never root. Files an older
+# CRMS wrote (its containers ran as root) can still belong to root, and then
+# saving a page, a layout sample or a log line fails with "Permission denied"
+# ("Server error" in the browser). Hand them to crms with the app image itself
+# (nothing to download), only when something there is not crms's already.
+# Only the owner changes: nothing is deleted or moved.
+function Repair-CrmsOwnership {
+    $storage = Join-Path $PSScriptRoot 'docker-data\storage'
+    $models = Join-Path $PSScriptRoot 'ml\models'
+    # No double quotes inside: Windows PowerShell would drop them on the way to docker.
+    $fix = 'if find /crms/storage /crms/models ! -uid 1000 -print -quit | grep -q .; then chown -R 1000:1000 /crms/storage /crms/models && echo CHANGED; fi'
+    $out = & docker run --rm --user root --entrypoint sh -v "${storage}:/crms/storage" -v "${models}:/crms/models" crms-app -c $fix 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host 'Could not check who owns docker-data\storage and ml\models. If saving a page says "Server error", run:' -ForegroundColor Yellow
+        Write-Host '  docker run --rm --user root --entrypoint chown -v "${PWD}\docker-data\storage:/s" crms-app -R 1000:1000 /s'
+        $out | ForEach-Object { Write-Host "  $_" }
+    } elseif ($out -match 'CHANGED') {
+        Write-Host 'Files an older CRMS left to root now belong to the containers again (docker-data\storage, ml\models).' -ForegroundColor Green
+    }
+}
+
 function Start-Crms([bool]$Gpu) {
     $files = @('-f', 'docker-compose.yml')
     if ($Gpu) { $files += @('-f', 'docker-compose.gpu.yml') }
@@ -110,6 +131,10 @@ if (-not $started) {
     Write-Host 'Docker could not start CRMS. See the messages above.' -ForegroundColor Red
     exit 1
 }
+
+# After the build, so the app image is there; the running containers see the
+# new owner at once, with no restart.
+Repair-CrmsOwnership
 
 # Accounts, grants and encryption; also upgrades a database made before them.
 Write-Host 'Securing the database...'

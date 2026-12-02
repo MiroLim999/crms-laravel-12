@@ -136,13 +136,13 @@ class MultiPageSourceTest extends TestCase
         $record = CivilRecord::sole();
 
         // Without the page Detect kept, a PDF can only be opened in a new tab.
-        $this->actingAs($this->account)->get(route('records.show', $record))
+        $this->actingAs($this->account)->get(route('records.review', $record))
             ->assertOk()
             ->assertSee('Open scanned PDF')
             ->assertDontSee('data-scan-image', escape: false);
 
         $record->update(['page_image_path' => 'records/'.$record->getKey().'/page.png']);
-        $this->actingAs($this->account)->get(route('records.show', $record))
+        $this->actingAs($this->account)->get(route('records.review', $record))
             ->assertOk()
             ->assertSee('data-scan-image', escape: false)
             ->assertSee(route('records.page-image', $record), escape: false)

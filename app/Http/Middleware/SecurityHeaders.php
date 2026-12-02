@@ -19,6 +19,9 @@ use Symfony\Component\HttpFoundation\Response;
  * runs, and nothing on a page can send data to another site: the only other
  * address a page may talk to is the OCR service, for model uploads.
  * CRMS_CSP=report-only (or off) is the way back if a page ever breaks.
+ *
+ * Cache-Control: no-store on every response that did not choose its own
+ * caching, so no page with records on it is kept by the browser.
  */
 class SecurityHeaders
 {
@@ -52,6 +55,17 @@ class SecurityHeaders
             if (! $headers->has($name)) {
                 $headers->set($name, $value);
             }
+        }
+
+        // Pages hold names and register values: the browser must not keep
+        // them on disk or show them again with Back after signing out. Only a
+        // response that chose its own caching (a crop kept for a few minutes,
+        // say) is left as it is.
+        if (! $headers->hasCacheControlDirective('no-store')
+            && ! $headers->hasCacheControlDirective('max-age')
+            && ! $headers->hasCacheControlDirective('s-maxage')
+            && ! $headers->hasCacheControlDirective('public')) {
+            $headers->set('Cache-Control', 'no-store, private');
         }
 
         return $response;

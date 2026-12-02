@@ -74,8 +74,10 @@ class PasswordRecoveryController extends Controller
         ]);
 
         $key = 'password-recovery|'.Str::transliterate(User::normalizeUsername($validated['username']));
-        if (RateLimiter::tooManyAttempts($key, self::MAX_ATTEMPTS)) {
-            $minutes = (int) ceil(RateLimiter::availableIn($key) / 60);
+        // Counted before the code is checked, so that many tries sent at the
+        // same moment cannot get past the limit. A right code clears it.
+        if (RateLimiter::hit($key, self::DECAY_SECONDS) > self::MAX_ATTEMPTS) {
+            $minutes = max(1, (int) ceil(RateLimiter::availableIn($key) / 60));
             throw ValidationException::withMessages([
                 'code' => "Too many tries. Try again in {$minutes} minute".($minutes === 1 ? '' : 's').'.',
             ]);
@@ -84,7 +86,6 @@ class PasswordRecoveryController extends Controller
         $user = User::where('username', User::normalizeUsername($validated['username']))->first();
         $hash = $user?->matchRecoveryCode($validated['code']);
         if ($hash === null) {
-            RateLimiter::hit($key, self::DECAY_SECONDS);
             if ($user !== null) {
                 $this->audit->log('user.recovery_failed', $user, description: 'A wrong recovery code was entered on the sign-in page.', actor: $user);
             }

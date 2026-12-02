@@ -39,15 +39,8 @@
             <a href="{{ route('password.recover') }}" class="small position-absolute top-0 end-0">Forgot password?</a>
         </div>
 
-        <div class="mb-8">
-            <div class="form-check mb-0">
-                <input class="form-check-input" type="checkbox" id="remember" name="remember" value="1"
-                    @checked(old('remember'))>
-                <label class="form-check-label" for="remember">Remember me</label>
-            </div>
-        </div>
-
-        <div class="mb-6">
+        {{-- No "Remember me": a remembered browser would skip the password and the code. --}}
+        <div class="mb-6 mt-8">
             <button class="btn btn-primary d-grid w-100" type="submit">Sign In</button>
         </div>
     </form>
