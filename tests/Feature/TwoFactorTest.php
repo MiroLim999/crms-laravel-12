@@ -97,6 +97,19 @@ class TwoFactorTest extends TestCase
         $this->assertFalse(AuditLog::where('action', 'auth.login')->exists());
     }
 
+    public function test_the_code_page_counts_down_by_this_computers_clock(): void
+    {
+        $user = User::factory()->create(['password' => 'password']);
+        $this->travelTo(now()->setTimestamp(1_764_590_412));
+
+        $this->password($user);
+        $this->get(route('two-factor.challenge'))
+            ->assertOk()
+            ->assertSee('data-code-countdown data-server-time="1764590412000"', false)
+            // Without JavaScript the plain note stays.
+            ->assertSee('A new code every 30 seconds. Each code works once.');
+    }
+
     public function test_the_code_page_needs_a_right_password_first(): void
     {
         // An account exists (otherwise every page leads to Set up CRMS).

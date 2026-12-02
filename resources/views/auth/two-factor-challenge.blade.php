@@ -17,7 +17,13 @@
             @error('code')
                 <div class="invalid-feedback">{{ $message }}</div>
             @enderror
-            <div class="form-text">A new code every 30 seconds. Each code works once.</div>
+            {{-- resources/js/code-countdown.js counts down by this computer's clock, which checks the code. --}}
+            <div class="form-text code-countdown" data-code-countdown data-server-time="{{ now()->getTimestampMs() }}">
+                <span data-code-countdown-text>A new code every 30 seconds. Each code works once.</span>
+                <span class="code-countdown__meter" data-code-countdown-meter hidden aria-hidden="true">
+                    <span class="code-countdown__bar" data-code-countdown-bar></span>
+                </span>
+            </div>
             @if ($errors->has('code'))
                 <div class="form-text">Code not working? If your app lists CRMS more than once, use the entry you added last
                     and delete the old ones. Also check that the phone's clock is set to automatic time.</div>
@@ -45,4 +51,25 @@
     <p class="text-center mb-0">
         <a href="{{ route('login') }}">Back to sign in</a>
     </p>
+
+    <style>
+        .code-countdown__meter {
+            display: block;
+            block-size: 4px;
+            margin-block-start: .4rem;
+            border-radius: 2px;
+            background: #e4e8f0;
+            overflow: hidden;
+        }
+        .code-countdown__bar {
+            display: block;
+            block-size: 100%;
+            inline-size: 100%;
+            border-radius: inherit;
+            background: #1a3466;
+            /* resources/js/code-countdown.js sets its own transition: one run for the whole code. */
+        }
+        .code-countdown.is-soon { color: #b35c00; }
+        .code-countdown.is-soon .code-countdown__bar { background: #e07b00; }
+    </style>
 @endsection
