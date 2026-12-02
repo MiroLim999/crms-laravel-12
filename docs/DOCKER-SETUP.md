@@ -248,6 +248,7 @@ It refuses a backup that was changed or damaged since it was made. Every table i
 | **OCR service offline** | Reader is still starting. Wait a minute and reload. Still offline: `docker compose logs ocr`. |
 | Windows: WSL or virtualization missing | Enable virtualization in the BIOS, restart, run `wsl --update`. |
 | Mac: scans stop halfway or a container keeps restarting | Docker → **Settings → Resources → Memory**: 8 GB or more. |
+| A PDF will not open in the Template Builder or the scan workspace: `Setting up fake worker failed: Failed to fetch dynamically imported module ... pdf.worker.min.mjs` | The web server sent PDF.js's worker as the wrong file type (nginx has no type for `.mjs`). Fixed in `docker/nginx/crms.conf`: update, then `docker compose up -d --build`, and reload the page with the cache cleared (Cmd+Shift+R). Check with `curl -sI http://localhost:8080/vendor/pdfjs/pdf.worker.min.mjs`: it must say `200` and `Content-Type: text/javascript`. |
 
 ---
 
