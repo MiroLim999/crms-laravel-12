@@ -173,6 +173,158 @@ class SecurityHardeningTest extends TestCase
         $this->newRequest()->getJson(route('documents.ocr-status'))->assertUnauthorized();
     }
 
+    // ------------------------------------------- idle and maximum sign-in length
+
+    public function test_a_sign_in_left_unused_is_signed_out(): void
+    {
+        config(['crms.session.idle_minutes' => 30]);
+        $user = User::factory()->create(['password' => 'password']);
+        $this->signIn($user);
+
+        $this->travel(29)->minutes();
+        $this->get(route('dashboard'))->assertOk();
+
+        // 29 minutes after that click: still in. 31: out.
+        $this->travel(29)->minutes();
+        $this->get(route('dashboard'))->assertOk();
+        $this->travel(31)->minutes();
+        $this->get(route('dashboard'))
+            ->assertRedirect(route('login'))
+            ->assertSessionHas('warning', 'You were signed out after 30 minutes without use. Sign in again.');
+        $this->assertGuest();
+        $this->assertStringContainsString('without use', AuditLog::where('action', 'auth.session_ended')->sole()->description);
+    }
+
+    public function test_background_checks_do_not_keep_a_sign_in_alive(): void
+    {
+        config(['crms.session.idle_minutes' => 30]);
+        $user = User::factory()->create(['password' => 'password']);
+        $this->signIn($user);
+
+        // The OCR page asks for the service's status all the time, all night.
+        foreach (range(1, 2) as $ignored) {
+            $this->travel(10)->minutes();
+            $this->withHeader('X-CRMS-Background', '1')->getJson(route('ocr.engine.status'))->assertOk();
+        }
+
+        // 35 minutes since anyone used it: those checks did not count, so this one is signed out.
+        $this->travel(15)->minutes();
+        $this->withHeader('X-CRMS-Background', '1')->getJson(route('ocr.engine.status'))->assertUnauthorized();
+        $this->assertGuest();
+    }
+
+    public function test_a_sign_in_ends_after_the_maximum_length_however_busy(): void
+    {
+        config(['crms.session.idle_minutes' => 30, 'crms.session.max_hours' => 12]);
+        $user = User::factory()->create(['password' => 'password']);
+        $this->signIn($user);
+
+        foreach (range(1, 48) as $ignored) {
+            $this->travel(15)->minutes();
+            $this->get(route('dashboard'))->assertOk();
+        }
+
+        $this->travel(15)->minutes();
+        $this->get(route('dashboard'))
+            ->assertRedirect(route('login'))
+            ->assertSessionHas('warning', 'You were signed out 12 hours after signing in. Sign in again.');
+    }
+
+    public function test_the_page_tells_the_browser_when_to_sign_out(): void
+    {
+        config(['crms.session.idle_minutes' => 25]);
+        $user = User::factory()->create();
+
+        $this->actingAs($user)->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('<meta name="crms-idle-minutes" content="25">', false)
+            ->assertSee('<meta name="crms-logout-url" content="'.route('logout').'">', false)
+            ->assertDontSee('crms-signed-out');
+
+        $this->post(route('logout'));
+        $this->get(route('login'))->assertOk()->assertSee('<meta name="crms-signed-out" content="1">', false);
+    }
+
+    public function test_the_browser_signing_itself_out_is_logged_and_explained(): void
+    {
+        config(['crms.session.idle_minutes' => 30]);
+        $user = User::factory()->create();
+
+        $this->actingAs($user)->postJson(route('logout'), ['reason' => 'idle'])->assertNoContent();
+        $this->assertGuest();
+        $this->assertStringContainsString('after 30 minutes without use', AuditLog::where('action', 'auth.logout')->sole()->description);
+
+        $this->get(route('login', ['signed_out' => 'idle']))->assertOk()->assertSee('You were signed out after 30 minutes without use.');
+    }
+
+    // --------------------------------------- the browser keeps nothing of a page
+
+    public function test_pages_are_never_kept_by_the_browser(): void
+    {
+        $user = User::factory()->create();
+
+        $page = $this->actingAs($user)->get(route('dashboard'))->assertOk();
+        $this->assertTrue($page->headers->hasCacheControlDirective('no-store'));
+        $this->assertTrue($this->get(route('settings.edit'))->headers->hasCacheControlDirective('no-store'));
+        $this->assertTrue($this->get(route('records.index'))->headers->hasCacheControlDirective('no-store'));
+    }
+
+    public function test_signing_out_clears_what_the_browser_kept(): void
+    {
+        $user = User::factory()->create();
+
+        $this->actingAs($user)->post(route('logout'))
+            ->assertRedirect(route('login'))
+            ->assertHeader('Clear-Site-Data', '"cache"');
+    }
+
+    public function test_an_automatic_sign_out_clears_what_the_browser_kept_too(): void
+    {
+        $user = User::factory()->create(['password' => 'password']);
+        $this->signIn($user);
+        $user->forceFill(['password' => 'Another-pass1'])->save();
+
+        $this->newRequest()->get(route('dashboard'))->assertHeader('Clear-Site-Data', '"cache"');
+    }
+
+    // ------------------------------------------------- what the session holds
+
+    public function test_passwords_and_codes_typed_into_a_form_are_not_kept_after_an_error(): void
+    {
+        $user = User::factory()->create(['password' => 'password']);
+
+        $this->actingAs($user)->from(route('settings.edit'))
+            ->post(route('settings.two-factor.reset'), ['two_factor_password' => 'my-real-password', 'two_factor_code' => '123456'])
+            ->assertSessionHasErrors('two_factor_password');
+        $this->assertNull(session()->getOldInput('two_factor_password'));
+        $this->assertNull(session()->getOldInput('two_factor_code'));
+
+        $this->actingAs($user)->from(route('settings.edit'))
+            ->post(route('settings.recovery-codes.generate'), ['recovery_password' => 'my-real-password', 'recovery_app_code' => '123456'])
+            ->assertSessionHasErrors('recovery_password');
+        $this->assertNull(session()->getOldInput('recovery_password'));
+        $this->assertNull(session()->getOldInput('recovery_app_code'));
+
+        $this->post(route('logout'));
+        $this->from(route('password.recover'))
+            ->post(route('password.recover.store'), ['username' => $user->username, 'code' => 'ABCDE-12345'])
+            ->assertSessionHasErrors('code');
+        $this->assertNull(session()->getOldInput('code'));
+        $this->assertSame($user->username, session()->getOldInput('username'));
+    }
+
+    public function test_signing_in_gives_a_new_form_token(): void
+    {
+        $user = User::factory()->create(['password' => 'password']);
+
+        $this->get(route('login'));
+        $before = session()->token();
+
+        $this->signIn($user);
+
+        $this->assertNotSame($before, session()->token());
+    }
+
     public function test_the_stamp_holds_no_password_hash_or_key(): void
     {
         $user = User::factory()->create();

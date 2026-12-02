@@ -31,9 +31,12 @@ class SignIn
 
         Auth::login($user);
         $request->session()->regenerate();
+        // A new form token too: none from before signing in works after it.
+        $request->session()->regenerateToken();
         // This browser signed in with the password and code as they are now
-        // (EnsureSessionIsCurrent signs it out once either changes elsewhere).
-        SessionStamp::keep($request, $user);
+        // (EnsureSessionIsCurrent signs it out once either changes elsewhere,
+        // or after a while unused, or after crms.session.max_hours).
+        SessionStamp::start($request, $user);
 
         $user->forceFill(['last_login_at' => now()])->save();
 

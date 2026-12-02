@@ -141,7 +141,8 @@ class TwoPageRecordTest extends TestCase
 
         // Each page's scan is served for the record page.
         $this->actingAs($this->account)->get(route('records.extra-page-scan', [$record, 2]))->assertOk();
-        $this->actingAs($this->account)->get(route('records.show', $record))
+        // The scan card with its page tabs is on Check & Save (records.review).
+        $this->actingAs($this->account)->get(route('records.review', $record))
             ->assertOk()->assertSee('data-scan-page-tab="2"', escape: false);
 
         $response->assertJsonPath('redirect', route('records.show', $record));

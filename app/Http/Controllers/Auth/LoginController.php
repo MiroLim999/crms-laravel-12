@@ -8,6 +8,7 @@ use App\Services\AuditLogger;
 use App\Services\SignIn;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\View\View;
 
@@ -21,8 +22,15 @@ class LoginController extends Controller
 {
     public function __construct(private readonly AuditLogger $audit, private readonly SignIn $signIn) {}
 
-    public function create(): View
+    public function create(Request $request): View
     {
+        // The browser signed itself out after a while unused (idle-signout.js),
+        // unless the server already said why.
+        if ($request->query('signed_out') === 'idle' && ! $request->session()->has('warning')) {
+            $minutes = (int) config('crms.session.idle_minutes', 30);
+            $request->session()->now('warning', "You were signed out after {$minutes} minutes without use. Sign in again.");
+        }
+
         return view('auth.login');
     }
 
@@ -43,14 +51,22 @@ class LoginController extends Controller
         return $this->signIn->complete($request, $user);
     }
 
-    public function destroy(Request $request): RedirectResponse
+    public function destroy(Request $request): RedirectResponse|Response
     {
-        $this->audit->log('auth.logout', $request->user(), description: 'Signed out.');
+        $idle = $request->input('reason') === 'idle';
+        $this->audit->log('auth.logout', $request->user(), description: $idle
+            ? 'Signed out by the browser after '.(int) config('crms.session.idle_minutes', 30).' minutes without use.'
+            : 'Signed out.');
 
         Auth::logout();
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 
-        return redirect()->route('login');
+        $response = $request->expectsJson() ? response()->noContent() : redirect()->route('login');
+        // The pages the browser kept go too, so Back after signing out shows
+        // nothing of them (browsers act on it on localhost and over HTTPS).
+        $response->headers->set('Clear-Site-Data', '"cache"');
+
+        return $response;
     }
 }

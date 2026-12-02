@@ -48,7 +48,7 @@ class AuditLog extends Model
         'auth.two_factor_failed' => 'Wrong authenticator code',
         'auth.password_check_failed' => 'Wrong current password',
         'auth.two_factor_check_failed' => 'Wrong authenticator code in settings',
-        'auth.session_ended' => 'Signed out an old sign-in',
+        'auth.session_ended' => 'Signed out automatically',
         'user.two_factor_enabled' => 'Authenticator set up',
         'user.two_factor_reset' => 'Authenticator reset',
         'user.created' => 'Account created',

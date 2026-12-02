@@ -42,5 +42,16 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->redirectGuestsTo(fn () => route('login'));
     })
     ->withExceptions(function (Exceptions $exceptions) {
-        //
+        // A form that fails validation is shown again with what was typed, which
+        // Laravel keeps in the session until then. Never these: passwords under
+        // other names than Laravel's own, codes, and the setup token.
+        $exceptions->dontFlash([
+            'two_factor_password',
+            'recovery_password',
+            'two_factor_code',
+            'recovery_app_code',
+            'code',
+            'recovery_code',
+            'setup_token',
+        ]);
     })->create();

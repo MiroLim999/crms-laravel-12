@@ -6,7 +6,8 @@ use App\Models\User;
 use Illuminate\Http\Request;
 
 /**
- * Which password and authenticator a signed-in session was opened with.
+ * Which password and authenticator a signed-in session was opened with, when
+ * it was opened, and when it was last used.
  *
  * A full sign-in (password and code) stamps its session. Changing the
  * password, recovering it, or setting up the authenticator again changes what
@@ -20,6 +21,15 @@ use Illuminate\Http\Request;
 final class SessionStamp
 {
     public const KEY = 'auth.stamp';
+
+    /** When the full sign-in happened (Unix time). */
+    public const SIGNED_IN_AT = 'auth.signed_in_at';
+
+    /** When the account was last used in this session: a request that was not a background check. */
+    public const ACTIVE_AT = 'auth.active_at';
+
+    /** Sent by a page's background checks, which do not count as using CRMS. */
+    public const BACKGROUND_HEADER = 'X-CRMS-Background';
 
     /**
      * The stamp for the account as it is now: a keyed hash of its id, its
@@ -38,10 +48,26 @@ final class SessionStamp
         ]), (string) config('app.key'));
     }
 
-    /** Stamp this session for the account as it is now. */
+    /** A full sign-in just happened: stamp it, and start its clocks now. */
+    public static function start(Request $request, User $user): void
+    {
+        $request->session()->put([
+            self::KEY => self::for($user),
+            self::SIGNED_IN_AT => now()->getTimestamp(),
+            self::ACTIVE_AT => now()->getTimestamp(),
+        ]);
+    }
+
+    /**
+     * Stamp this session for the account as it is now (after this browser
+     * changed the password or the authenticator). The sign-in keeps its age.
+     */
     public static function keep(Request $request, User $user): void
     {
         $request->session()->put(self::KEY, self::for($user));
+        if (! is_int($request->session()->get(self::SIGNED_IN_AT))) {
+            $request->session()->put(self::SIGNED_IN_AT, now()->getTimestamp());
+        }
     }
 
     /** null: the session was never stamped (opened before stamps, or by a "remember me" cookie). */
@@ -53,5 +79,11 @@ final class SessionStamp
         }
 
         return hash_equals(self::for($user), $stamp);
+    }
+
+    /** Whether the request is only a page's background check, not someone using CRMS. */
+    public static function isBackground(Request $request): bool
+    {
+        return $request->headers->get(self::BACKGROUND_HEADER) === '1';
     }
 }

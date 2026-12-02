@@ -87,6 +87,25 @@ return [
     'csp' => env('CRMS_CSP', 'enforce'),
 
     /*
+    | How long a sign-in lasts (App\Http\Middleware\EnsureSessionIsCurrent,
+    | resources/js/idle-signout.js).
+    |
+    | idle_minutes: signed out after this long without a click or a key press.
+    | A page that only checks something in the background (the OCR service's
+    | status, a batch's "still here") does not count as being used, so a PC
+    | left on such a page is signed out too. The browser warns a minute before.
+    |
+    | max_hours: signed out this long after signing in, however busy, so one
+    | sign-in never lasts for days.
+    |
+    | SESSION_LIFETIME must not be shorter than idle_minutes.
+    */
+    'session' => [
+        'idle_minutes' => max(1, (int) env('CRMS_IDLE_MINUTES', 30)),
+        'max_hours' => max(1, (int) env('CRMS_SESSION_MAX_HOURS', 12)),
+    ],
+
+    /*
     | Saved records' files (scans, page images, line crops) are encrypted on
     | disk with a key made from APP_KEY (App\Support\FileVault). Losing APP_KEY
     | loses them: keep a copy of .env with the backups' passphrase.

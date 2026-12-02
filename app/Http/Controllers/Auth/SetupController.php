@@ -89,7 +89,8 @@ class SetupController extends Controller
 
         Auth::login($user);
         $request->session()->regenerate();
-        SessionStamp::keep($request, $user);
+        $request->session()->regenerateToken();
+        SessionStamp::start($request, $user);
         $user->forceFill(['password_changed_at' => now(), 'last_login_at' => now()])->save();
 
         $this->audit->log('user.created', $user, description: 'Account made at Set up CRMS.');
