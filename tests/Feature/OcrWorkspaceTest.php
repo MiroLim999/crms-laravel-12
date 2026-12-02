@@ -133,6 +133,36 @@ class OcrWorkspaceTest extends TestCase
         );
     }
 
+    public function test_each_model_shows_its_score_with_the_test_set_it_came_from(): void
+    {
+        $models = [
+            [
+                'key' => 'trocr-v1', 'label' => 'TrOCR v1', 'available' => true, 'loaded' => false,
+                'files' => ['config.json', 'evaluation-report.json', 'model.safetensors'],
+                'evaluation' => $this->evaluation(str_repeat('a', 64), 0.0628, 0.2047, 0.792),
+            ],
+            ['key' => 'base', 'label' => 'TrOCR base', 'available' => true, 'loaded' => false, 'files' => []],
+        ];
+        $this->fakeHealthyService([
+            '*/models' => Http::response(['default' => 'trocr-v1', 'models' => $models]),
+        ]);
+        $actor = $this->account();
+        $this->actingAs($actor)->post(route('ocr.models.activate', 'trocr-v1'));
+
+        $this->actingAs($actor)
+            ->get(route('ocr.index'))
+            ->assertOk()
+            ->assertSee('93.7% characters')
+            ->assertSee('civil-records-v1 (5,000)')
+            ->assertSee('Tested on civil-records-v1 · 5,000 images')
+            ->assertSee('No test scores')
+            ->assertDontSee('Added just now by')
+            ->assertDontSee('Added 0 seconds ago by')
+            ->assertDontSee('Inspecting:')
+            ->assertDontSee('test_finetuned.py')
+            ->assertDontSee('before renaming or deleting this one');
+    }
+
     public function test_the_workspace_lets_the_super_admin_activate_a_model_when_the_service_is_up(): void
     {
         $this->fakeHealthyService();
@@ -628,10 +658,12 @@ class OcrWorkspaceTest extends TestCase
     {
         $this->fakeHealthyService();
 
+        // The pill says GPU or CPU; the precision is only in its hover text.
         $this->actingAs($this->account())
             ->get(route('ocr.index'))
             ->assertOk()
-            ->assertSee('OCR service online (GPU, fp16)');
+            ->assertSee('OCR service online (GPU)')
+            ->assertSee('Reading on: GPU, fp16.');
 
         $this->assertSame('GPU, fp32', EngineStatus::modeLabel('cuda', 'fp32'));
         $this->assertSame('GPU, fp32', EngineStatus::modeLabel('cuda', null)); // an older service

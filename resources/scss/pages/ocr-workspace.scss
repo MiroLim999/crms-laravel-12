@@ -120,10 +120,10 @@
     margin-top: 1rem;
   }
 
-  // About four and a half rows, then the list scrolls, so a long inventory
-  // does not stretch the card far past the chart beside it.
+  // About five rows, then the list scrolls, so a long inventory does not
+  // stretch the card far past the chart beside it.
   .ocr-models-scroll {
-    max-height: 28rem;
+    max-height: 34rem;
     overflow-y: auto;
     scrollbar-color: var(--bs-secondary-bg) transparent;
     scrollbar-width: thin;
@@ -161,6 +161,34 @@
       &:hover {
         background: color-mix(in sRGB, var(--bs-primary) 11%, transparent);
       }
+    }
+
+    // In place of the browser's black outline; inside the row, as the list clips.
+    &:focus {
+      outline: none;
+    }
+
+    &:focus-visible {
+      outline: 2px solid color-mix(in sRGB, var(--bs-primary) 55%, transparent);
+      outline-offset: -2px;
+    }
+  }
+
+  // Where the active model has no ⋮ menu: the same width as that button.
+  .ocr-model-spacer {
+    flex: 0 0 auto;
+    width: 1.25rem;
+  }
+
+  .ocr-model-score {
+    margin-top: 0.2rem;
+    color: var(--bs-secondary-color);
+    font-size: 0.75rem;
+    overflow-wrap: anywhere;
+
+    > strong {
+      color: var(--bs-heading-color);
+      font-weight: 600;
     }
   }
 
@@ -380,8 +408,15 @@
     padding-top: 1.25rem;
   }
 
-  // Overlay toggle and chart type on the right, above a divider that separates
-  // the controls from the chart.
+  .ocr-test-set {
+    margin: -0.25rem 0 0.75rem;
+    color: var(--bs-secondary-color);
+    font-size: 0.8125rem;
+    overflow-wrap: anywhere;
+  }
+
+  // Chart type on the right, above a divider that separates the controls from
+  // the chart.
   .ocr-performance-toolbar {
     display: flex;
     flex-wrap: wrap;
@@ -400,17 +435,14 @@
   }
 
   // "On the chart:" buttons, one per model in its own colour.
-  // One row: names are shortened (full name on hover) and, with many models, the
-  // row scrolls sideways instead of wrapping.
+  // Wraps onto more lines, so no model and no "Show all" is ever off-screen.
+  // A very long name is shortened (full name on hover).
   .ocr-chart-models {
     display: flex;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.4rem;
     margin-bottom: 0.5rem;
-    padding-bottom: 2px;
-    overflow-x: auto;
-    scrollbar-width: thin;
   }
 
   .ocr-chart-models-all {
@@ -739,18 +771,22 @@
       background: var(--bs-tertiary-bg);
     }
 
-    // The card that is about to become active takes the green "Active" colour.
+    // The card that is about to become active takes that model's own colour
+    // (set by ocr-workspace.js), or green when the model has none.
     &.is-to {
-      background: rgba(var(--bs-success-rgb), 0.07);
-      border-color: rgba(var(--bs-success-rgb), 0.4);
+      --ocr-to-color: var(--ocr-model-color, var(--bs-success));
+
+      background: color-mix(in srgb, var(--ocr-to-color) 8%, transparent);
+      border-color: color-mix(in srgb, var(--ocr-to-color) 45%, transparent);
 
       .ocr-activate-card__icon {
-        color: var(--bs-success);
-        border-color: rgba(var(--bs-success-rgb), 0.45);
+        color: var(--ocr-to-color);
+        border: 2px solid var(--ocr-to-color);
       }
 
+      // Mixed towards the text colour, so the lighter colours stay readable.
       .ocr-activate-card__caption {
-        color: var(--bs-success);
+        color: color-mix(in srgb, var(--ocr-to-color) 70%, var(--bs-heading-color));
       }
 
       .ocr-activate-card__name {

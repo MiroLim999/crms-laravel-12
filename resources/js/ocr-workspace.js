@@ -586,9 +586,9 @@ function initEngineStatus() {
             status.classList.toggle('is-online', reachable);
             status.classList.toggle('is-offline', !reachable);
             if (state) {
-                // "(GPU, fp16)" etc.: the mode can change without a reload, for
-                // example after the service fell back to the CPU.
-                const mode = reachable && engine?.mode ? ` (${engine.mode})` : '';
+                // "(GPU)" or "(CPU)", without the precision: it can change without
+                // a reload, for example after the service fell back to the CPU.
+                const mode = reachable && engine?.mode ? ` (${engine.mode.split(',')[0]})` : '';
                 state.textContent = (reachable ? 'OCR service online' : 'OCR service offline') + mode;
             }
 
@@ -628,6 +628,12 @@ function initModelActions() {
         $('#activateLabel').textContent = label;
         $('#activateKey').textContent = key;
         $('#activateKey').classList.toggle('d-none', label === key);
+
+        // "Will be active" takes the model's own colour, as in the list and the chart.
+        const slot = Number(readModelPerformance()?.models?.find((m) => m.key === key)?.color_slot);
+        const card = $('.ocr-activate-card.is-to', activateModal);
+        if (slot) card?.style.setProperty('--ocr-model-color', `var(--ocr-series-${slot})`);
+        else card?.style.removeProperty('--ocr-model-color');
     });
 
     activateForm?.addEventListener('submit', () => setButtonBusy(activateSubmit, true, 'Activating…'));
@@ -739,11 +745,11 @@ function initModelPerformance() {
     );
     const empty = $('#ocr-performance-empty');
     const emptyCopy = $('#ocr-performance-empty-copy');
-    const emptyCommand = $('#ocr-empty-command');
     const inspectedModelBadge = $('#ocr-inspected-model-name');
     const btnRadar = $('#ocr-btn-view-radar');
     const btnBars = $('#ocr-btn-view-bars');
     const compareWarning = $('#ocr-compare-warning');
+    const testSetLine = $('#ocr-test-set');
     const chipsWrap = $('#ocr-chart-models');
     const toolbar = $('#ocr-performance-toolbar');
     const kpiWrap = $('#ocr-performance-kpis');
@@ -753,22 +759,32 @@ function initModelPerformance() {
     let currentView = 'radar';
     let currentProfileKey = String(data.selected ?? '');
 
+    // Scores are only comparable when both models were tested on the same images.
+    const sameTestSet = (a, b) => Boolean(a?.test_set) && a.test_set === b?.test_set;
+
     // The models ticked in the "On the chart" row, besides the one being inspected.
-    // First visit: the base model (the built-in one, else one with "base" in its name).
-    const defaultExtra = () => {
-        const scored = [...profiles.values()].filter((p) => p.has_data);
-        const base = scored.find((p) => p.key === 'base')
-            ?? scored.find((p) => /base/i.test(`${p.key} ${p.label}`));
+    // Until the user clicks one, that is the base model (the built-in one, else one
+    // with "base" in its name), and only if it shares the inspected model's test set.
+    let picked = null;
+    const defaultExtra = (profile) => {
+        const base = [...profiles.values()].find((p) => p.has_data
+            && p.key !== profile?.key
+            && (p.key === 'base' || /base/i.test(`${p.key} ${p.label}`))
+            && sameTestSet(profile, p));
 
         return base ? [base.key] : [];
     };
-    const extraShown = new Set(defaultExtra());
+    const extraShown = (profile) => picked ?? new Set(defaultExtra(profile));
 
-    // The score badges are measured against the first other model that is ticked.
+    // The score badges are measured against a ticked model with the same test set,
+    // the base model first; a model tested on other images is drawn, never subtracted.
     const compareProfileFor = (profile) => {
-        for (const key of extraShown) {
+        const ticked = extraShown(profile);
+
+        for (const key of [...defaultExtra(profile), ...ticked]) {
             const other = profiles.get(key);
-            if (other?.has_data && other.key !== profile?.key) return other;
+            if (ticked.has(key) && other?.has_data && other.key !== profile?.key
+                && sameTestSet(profile, other)) return other;
         }
 
         return null;
@@ -781,8 +797,9 @@ function initModelPerformance() {
         const list = [profile];
         const compared = compareProfileFor(profile);
         if (compared) list.push(compared);
+        const ticked = extraShown(profile);
         profiles.forEach((other) => {
-            if (other.has_data && extraShown.has(other.key) && !list.includes(other)) list.push(other);
+            if (other.has_data && ticked.has(other.key) && !list.includes(other)) list.push(other);
         });
 
         return list;
@@ -849,9 +866,6 @@ function initModelPerformance() {
         }
         const inspectedDot = document.getElementById('ocr-inspected-model-dot');
         if (inspectedDot && profile) inspectedDot.style.background = seriesColor(profile);
-        if (emptyCommand && profile?.key) {
-            emptyCommand.textContent = `python ml/test_finetuned.py --model ${profile.key}`;
-        }
 
         // Reading speed from real scans, for whichever model is being inspected.
         const reading = profile?.reading;
@@ -879,16 +893,34 @@ function initModelPerformance() {
         const compared = compareProfileFor(profile);
         const isComparing = Boolean(compared);
 
-        // Scores from different test pictures are not a fair comparison: say so.
-        const differentTestSet = isComparing && profile?.test_set && compared.test_set
-            && profile.test_set !== compared.test_set;
+        // What these scores were measured on.
+        if (testSetLine) {
+            testSetLine.classList.toggle('d-none', !profile?.has_data);
+            if (profile?.has_data) {
+                testSetLine.textContent = `Tested on ${profile.dataset} · `
+                    + `${Number(profile.sample_count).toLocaleString()} images`
+                    + `${profile.evaluated_at ? ` · ${profile.evaluated_at}` : ''}. Not measured on your scans.`;
+            }
+        }
+
+        // Scores from different test images are not a fair comparison: say so for
+        // every such model on the chart, not only the first.
+        const unfair = profile?.has_data
+            ? chartProfiles(profile).slice(1).filter((other) => !sameTestSet(profile, other))
+            : [];
         if (compareWarning) {
-            compareWarning.classList.toggle('d-none', !differentTestSet);
+            compareWarning.classList.toggle('d-none', !unfair.length);
             const text = compareWarning.querySelector('[data-compare-warning-text]');
-            if (text && differentTestSet) {
-                text.textContent = `${nameOf(compared)} was tested on different pictures `
-                    + `(${compared.dataset}, ${Number(compared.sample_count).toLocaleString()} images), `
-                    + 'so this is not a fair comparison.';
+            if (text && unfair.length) {
+                // Models that share a test set are named together, once.
+                const sets = new Map();
+                unfair.forEach((other) => {
+                    const set = `${other.dataset}, ${Number(other.sample_count).toLocaleString()} images`;
+                    sets.set(set, [...(sets.get(set) ?? []), nameOf(other)]);
+                });
+                const names = [...sets].map(([set, models]) => `${models.join(', ')} (${set})`).join('; ');
+                text.textContent = `Tested on different images: ${names}. `
+                    + `${unfair.length > 1 ? 'Their' : 'Its'} scores cannot be compared fairly with this model.`;
             }
         }
 
@@ -990,8 +1022,6 @@ function initModelPerformance() {
         chipsWrap.classList.toggle('d-none', scored.length < 2);
         if (scored.length < 2) return;
 
-
-        const compared = compareProfileFor(profile);
         scored.forEach((p) => {
             const on = shown.includes(p);
             const fixed = p.key === profile.key;
@@ -1015,8 +1045,10 @@ function initModelPerformance() {
 
             if (!fixed) {
                 chip.addEventListener('click', () => {
-                    if (extraShown.has(p.key)) extraShown.delete(p.key);
-                    else extraShown.add(p.key);
+                    // Starts from what is on screen, so the default is not lost.
+                    picked = new Set(extraShown(profile));
+                    if (picked.has(p.key)) picked.delete(p.key);
+                    else picked.add(p.key);
                     render(profiles.get(currentProfileKey));
                 });
             }
@@ -1029,8 +1061,7 @@ function initModelPerformance() {
         all.className = 'btn btn-link btn-sm p-0 ocr-chart-models-all';
         all.textContent = allShown ? 'Show fewer' : 'Show all';
         all.addEventListener('click', () => {
-            if (allShown) extraShown.clear();
-            else scored.forEach((p) => extraShown.add(p.key));
+            picked = new Set(allShown ? [] : scored.map((p) => p.key));
             render(profiles.get(currentProfileKey));
         });
         chipsWrap.appendChild(all);
@@ -1071,7 +1102,7 @@ function initModelPerformance() {
             target.setAttribute('aria-label', 'No model performance data available');
             if (emptyCopy) {
                 emptyCopy.textContent = profile
-                    ? `${profile.display_label || profile.label} has no valid locked-test benchmark report.`
+                    ? `${profile.display_label || profile.label} has no test report yet.`
                     : 'Add a model before reviewing its performance.';
             }
             return;
