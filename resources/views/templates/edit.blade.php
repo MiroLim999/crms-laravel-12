@@ -157,9 +157,9 @@
                                      table's four corners clicked, and the grid bends onto the page's rules. --}}
                                 <button type="button" class="btn btn-sm btn-outline-primary template-corners-button" id="cornersGridBtn"
                                         aria-pressed="false"
-                                        title="Detect not working? Click the table's 4 corners yourself (add dots where the page curls), then Fit grid">
+                                        title="Detect not working? Click the table's 4 corners, double-click to add dots where the page curls, then Fit grid">
                                     <i class="icon-base bx bx-border-outer icon-sm" aria-hidden="true"></i>
-                                    <span>4 corners</span>
+                                    <span>Manual outline</span>
                                 </button>
                                 <button type="button" class="btn btn-sm btn-outline-secondary marker-reset-button" id="resetFieldsBtn"
                                         title="Restore the saved layout and document view" disabled>
@@ -254,8 +254,7 @@
                         {{-- "4 corners", as in the scan workspace's Align step: the table's corners clicked one by
                              one on the page (dots dragged to adjust, more double-clicked onto a curled outline),
                              then Fit grid. --}}
-                        <div class="template-corners-bar template-corners-bar--builder d-none" id="cornersBar" role="group" aria-label="Grid from four corners">
-                            <i class="icon-base bx bx-border-outer" aria-hidden="true"></i>
+                        <div class="template-corners-bar template-corners-bar--builder d-none" id="cornersBar" role="group" aria-label="Grid from a manual outline">
                             <label for="cornersRows">Rows</label>
                             {{-- Empty ("Auto"): the rows are counted on the sample between the corners. --}}
                             <input type="number" class="form-control form-control-sm" id="cornersRows" min="1" max="200" step="1"
@@ -268,9 +267,10 @@
                             <div class="align-corners-bar__actions ms-auto">
                                 <button type="button" class="btn btn-sm btn-outline-secondary" id="cornersClearBtn"
                                     title="Take the dots away and click the corners again">Start over</button>
-                                <button type="button" class="btn btn-sm btn-outline-secondary" id="cornersCancelBtn">Cancel</button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary" id="cornersCancelBtn"
+                                    title="Leave without changing the grid (Esc)">Cancel</button>
                                 <button type="button" class="btn btn-sm btn-primary" id="cornersFitBtn" disabled
-                                    title="Bend the grid onto the sample's printed rules, its frame on the outline as clicked">
+                                    title="Bend the grid onto the sample's printed rules, its frame on the outline as clicked (Enter)">
                                     <i class="icon-base bx bx-grid-alt icon-sm me-1" aria-hidden="true"></i>
                                     <span id="cornersFitLabel">Fit grid</span>
                                 </button>

@@ -3784,8 +3784,8 @@ html.layout-menu-collapsed .global-sidebar-toggle .bx-chevron-left {
   }
 }
 
-// Align: Save / Save Both / Scan stay in sight at the foot of the side panel
-// while the field list scrolls under them. A short panel puts them at its foot too.
+// Align: the new field box and Save / Save Both / Scan stay in sight at the foot
+// of the side panel while the field list scrolls under them. A short panel puts them at its foot too.
 #step-mark .field-marker-actions {
   position: sticky;
   inset-block-end: 0;
@@ -3827,8 +3827,11 @@ html.layout-menu-collapsed .global-sidebar-toggle .bx-chevron-left {
 }
 
 // One name box for + Field and + Column, and why one could not be added.
-.document-fields-card .field-add {
-  flex: 0 0 auto;
+.field-marker-actions .field-add {
+  padding: .6rem;
+  background: var(--bs-paper-bg);
+  border: 1px solid var(--bs-border-color);
+  border-radius: var(--bs-border-radius);
 
   .btn {
     white-space: nowrap;
@@ -6475,9 +6478,8 @@ html.layout-menu-collapsed .global-sidebar-toggle .bx-chevron-left {
     font-weight: 600;
   }
 
-  // Align step: Rows (− count +), Tilt, then Gridlines (All lines) as the rows of
-  // one grid. The labels share a column, and All lines is exactly as wide as the
-  // controls above it. Each line's box steps aside (display: contents) so its label
+  // Align step: Rows (− count +), then Tilt, as the rows of one grid. The labels
+  // share a column. Each line's box steps aside (display: contents) so its label
   // and control sit in the shared grid; the Tilt line's is-row-scope styles still
   // reach its children.
   &.document-rows-control {
@@ -6512,32 +6514,6 @@ html.layout-menu-collapsed .global-sidebar-toggle .bx-chevron-left {
     > .document-grid-card__source {
       grid-column: 1 / -1;
       margin-block-start: 0;
-    }
-
-    #selectAllRowsBtn {
-      justify-self: stretch;
-    }
-  }
-
-  #selectAllRowsBtn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    white-space: nowrap;
-    color: var(--bs-secondary-color);
-
-    &:hover:not(:disabled) {
-      color: var(--bs-primary);
-      border-color: var(--bs-primary);
-      background: rgba(var(--bs-primary-rgb), .08);
-    }
-
-    // Every line selected: the app's blue, like a selected line.
-    &.active {
-      color: var(--bs-primary);
-      border-color: var(--bs-primary);
-      background: rgba(var(--bs-primary-rgb), .16);
-      box-shadow: none;
     }
   }
 
@@ -11493,11 +11469,6 @@ $dashboard-reveal-step: 40ms;
   background: rgba(var(--bs-primary-rgb), .06);
   border-block-end: 1px solid rgba(var(--bs-primary-rgb), .18);
 
-  > .bx {
-    color: var(--bs-primary);
-    font-size: 1.1rem;
-  }
-
   label {
     margin: 0;
     font-weight: 500;
@@ -11516,13 +11487,46 @@ $dashboard-reveal-step: 40ms;
   }
 }
 
-// Template Builder: the step on its own line under the controls, two lines tall
-// whatever it says, so the bar keeps its height while the corners are clicked
-// (else the page under it moves between one click and the next).
-.template-corners-bar--builder .template-corners-bar__step {
+// The step on its own line under the controls, short enough for one line, so the
+// bar keeps its height while the corners are clicked (else the page under it
+// moves between one click and the next). Template Builder and Align.
+.template-corners-bar .template-corners-bar__step {
   order: 1;
   flex: 1 0 100%;
-  min-block-size: 2lh;
+  min-block-size: 1lh;
+}
+
+// The bar (and its note after Fit grid) slides open and shut instead of jumping.
+// A browser without these only shows and hides it at once, as before.
+@media (prefers-reduced-motion: no-preference) {
+  .template-corners-bar {
+    interpolate-size: allow-keywords;
+    overflow: clip;
+    transition: block-size .25s ease, padding .25s ease, margin .25s ease, border-width .25s ease,
+      opacity .2s ease, display .25s allow-discrete;
+    block-size: auto;
+    // In a column of flex items, its content would otherwise hold it open.
+    min-block-size: 0;
+
+    // Shut, and where it starts from when it opens.
+    &.d-none {
+      block-size: 0;
+      margin-block: 0;
+      padding-block: 0;
+      border-block-width: 0;
+      opacity: 0;
+    }
+
+    @starting-style {
+      &:not(.d-none) {
+        block-size: 0;
+        margin-block: 0;
+        padding-block: 0;
+        border-block-width: 0;
+        opacity: 0;
+      }
+    }
+  }
 }
 
 // While the corners are clicked, the page takes the clicks (not the markers under it).
@@ -12176,10 +12180,56 @@ $dashboard-reveal-step: 40ms;
     border-style: dashed;
     color: var(--bs-secondary-color);
   }
+}
 
-  // "Other…": the name box beside it takes the room.
-  &:not(.d-none) + .template-builder-field-name:not(.d-none) {
-    flex: 1 1 0;
+// A name of its own: one box, the name with the list's arrow at its right end.
+.template-builder-field-item:has(> .template-builder-field-pick:not(.d-none) ~ .template-builder-field-name:not(.d-none)) {
+  grid-template-columns: auto minmax(0, 1fr) 2rem auto auto auto;
+
+  > .template-builder-field-name {
+    grid-area: 1 / 2;
+    background: var(--bs-paper-bg);
+    border-color: var(--bs-border-color);
+    border-start-end-radius: 0;
+    border-end-end-radius: 0;
+  }
+
+  // The arrow alone, pulled over the grid gap so the two meet on one edge.
+  > .template-builder-field-pick {
+    grid-area: 1 / 3;
+    align-self: stretch;
+    inline-size: auto;
+    margin-inline-start: calc(-.45rem - 1px);
+    padding-inline: 0 2rem;
+    // The name is in the box: no clipped option text beside the arrow.
+    color: transparent;
+    background-color: var(--bs-paper-bg);
+    background-position: center;
+    border: 1px solid var(--bs-border-color);
+    border-start-start-radius: 0;
+    border-end-start-radius: 0;
+    cursor: pointer;
+
+    option {
+      color: var(--bs-heading-color);
+      background-color: var(--bs-paper-bg);
+    }
+
+    &:hover {
+      background-color: var(--bs-gray-100);
+    }
+  }
+
+  > .template-builder-field-name:focus,
+  > .template-builder-field-pick:focus {
+    position: relative;
+    z-index: 1;
+    border-color: var(--bs-primary);
+  }
+
+  // Last column, also when the settings tags are hidden.
+  > button {
+    grid-column: -2;
   }
 }
 

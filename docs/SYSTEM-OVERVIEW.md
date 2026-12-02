@@ -909,7 +909,7 @@ built-in types have a register table.
 - **Needed columns** (27 Nov): for Birth, Death and Marriage, lists the register fields that no column fills yet, in
   the order the columns run across the printed page, and ticks each one when a column fills it. In the marriage book
   a husband-and-wife pair is one needed column (the wife is written under the husband).
-- **A register column picks its field from a list** (28 Nov): no typing, so no typos. **Other…** gives a column a name
+- **A register column picks its field from a list** (28 Nov): no typing, so no typos. **Type my own name…** gives a column a name
   of its own that fills no register field. A field already taken by another column, on either page, is not offered
   again (29 Nov).
 - Fields drawn over a missed row can be merged into columns; a column can be turned back into a field (**Make selected
