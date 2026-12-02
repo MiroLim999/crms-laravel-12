@@ -2,7 +2,7 @@
 
 Extra Docker help for CRMS. **The installation steps are in the [README](../README.md#installation-docker).** This page covers what to prepare first, and running, updating, backing up and fixing CRMS afterwards.
 
-**Contents:** [Prepare the computer](#prepare-the-computer) · [Every day](#every-day) · [Updates](#updates) · [NVIDIA GPU](#nvidia-gpu) · [Database security](#database-security) · [Office network](#open-crms-to-the-office-network) · [Backup](#backup-and-restore) · [Troubleshooting](#troubleshooting)
+**Contents:** [Prepare the computer](#prepare-the-computer) · [Every day](#every-day) · [Reset the account](#reset-the-account) · [Updates](#updates) · [NVIDIA GPU](#nvidia-gpu) · [Database security](#database-security) · [Office network](#open-crms-to-the-office-network) · [Backup](#backup-and-restore) · [Troubleshooting](#troubleshooting)
 
 ---
 
@@ -49,6 +49,26 @@ docker compose logs -f worker        # worker messages (Ctrl+C to stop watching)
 | `ml/models` | models (empty on a new computer: CRMS downloads none by itself; add them from your USB with **OCR Workspace → Add model**) |
 | Docker volume `crms_mysql-data` | the database (encrypted) |
 | Docker volume `crms_mysql-keyring` | the database's encryption key |
+
+---
+
+## Reset the account
+
+For a forgotten password, or a lost phone with the authenticator app. If you still have a recovery code, use **Forgot password?** on the sign-in page instead.
+
+Without a code, open a terminal in the project folder with CRMS running. The command is the same on Windows, Mac and Linux:
+
+```bash
+docker compose exec web php artisan crms:reset-password
+```
+
+It runs at once, without asking you to confirm, and:
+
+- prints the **username** and a **temporary password**, shown only once
+- removes the authenticator app and the old recovery codes
+- signs out every browser
+
+Records, scans and models are not touched. Sign in with the temporary password, choose a new one, set up the authenticator app again, then make new recovery codes in **Account Settings**.
 
 ---
 
