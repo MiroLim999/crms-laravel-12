@@ -8249,79 +8249,12 @@ img.validation-field__crop {
   margin-inline-start: auto;
 }
 
-// The chart's key: a dot in the type's own colour, then its name.
-.dashboard-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: .35rem 1.15rem;
-  margin: 0;
-  padding: 0;
-  color: var(--bs-heading-color);
-  font-size: .8125rem;
-  font-weight: 500;
-  list-style: none;
-
-  li {
-    display: inline-flex;
-    align-items: center;
-    gap: .5rem;
-  }
-}
-
 .dashboard-legend__dot {
   flex: 0 0 auto;
   inline-size: .625rem;
   block-size: .625rem;
   background: var(--dashboard-type-color, var(--bs-primary));
   border-radius: 50%;
-}
-
-// The trend key doubles as a single-series focus control. A selected type is
-// highlighted; the remaining types stay available but recede until focus is cleared.
-.dashboard-legend__toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: .5rem;
-  margin: -.2rem -.45rem;
-  padding: .2rem .45rem;
-  color: inherit;
-  background: transparent;
-  border: 0;
-  border-radius: .375rem;
-  font: inherit;
-  cursor: pointer;
-  transition: background-color .16s ease, box-shadow .16s ease, color .16s ease, opacity .16s ease;
-
-  &:hover {
-    background: rgba(var(--crms-ink-rgb), .05);
-  }
-
-  &:focus-visible {
-    outline: 0;
-    box-shadow: 0 0 0 .2rem rgba(var(--bs-primary-rgb), .2);
-  }
-
-  &[aria-pressed="true"] {
-    color: var(--bs-heading-color);
-    background: rgba(var(--bs-primary-rgb), .09);
-    box-shadow: inset 0 0 0 1px rgba(var(--bs-primary-rgb), .14);
-    font-weight: 600;
-  }
-}
-
-.dashboard-legend:has(.dashboard-legend__toggle[aria-pressed="true"])
-.dashboard-legend__toggle[aria-pressed="false"] {
-  color: var(--bs-secondary-color);
-  opacity: .52;
-
-  &:hover {
-    opacity: .85;
-  }
-
-  .dashboard-legend__dot {
-    background: transparent;
-    box-shadow: inset 0 0 0 2px var(--dashboard-type-color, var(--bs-primary));
-  }
 }
 
 // The trend's total for the period, read before the chart.
@@ -9024,15 +8957,6 @@ img.validation-field__crop {
     padding: 0;
     list-style: none;
 
-    li {
-      display: grid;
-      grid-template-columns: auto minmax(0, 1fr) auto 3.25rem;
-      align-items: center;
-      gap: .6rem;
-      padding-block: .4rem;
-      font-size: .8125rem;
-    }
-
     li+li {
       border-block-start: 1px solid rgba(var(--crms-ink-rgb), .07);
     }
@@ -9056,6 +8980,64 @@ img.validation-field__crop {
     font-size: .75rem;
     font-variant-numeric: tabular-nums;
     text-align: end;
+  }
+
+  // A type row, and the trend chart's key: selecting it shows only that type
+  // there. The pressed one is highlighted; the others recede until it is cleared.
+  .dashboard-archive__type {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto 3.25rem;
+    align-items: center;
+    gap: .6rem;
+    inline-size: calc(100% + .9rem);
+    margin-inline: -.45rem;
+    padding: .4rem .45rem;
+    color: inherit;
+    background: transparent;
+    border: 0;
+    border-radius: .375rem;
+    font: inherit;
+    font-size: .8125rem;
+    text-align: start;
+    cursor: pointer;
+    transition: background-color .16s ease, box-shadow .16s ease, opacity .16s ease;
+
+    &:hover {
+      background: rgba(var(--crms-ink-rgb), .05);
+    }
+
+    &:focus-visible {
+      outline: 0;
+      box-shadow: 0 0 0 .2rem rgba(var(--bs-primary-rgb), .2);
+    }
+
+    &[aria-pressed="true"] {
+      background: rgba(var(--bs-primary-rgb), .09);
+      box-shadow: inset 0 0 0 1px rgba(var(--bs-primary-rgb), .14);
+
+      .dashboard-archive__name {
+        font-weight: 600;
+      }
+    }
+  }
+
+  .dashboard-archive__types:has([aria-pressed="true"]) .dashboard-archive__type[aria-pressed="false"] {
+    opacity: .52;
+
+    &:hover {
+      opacity: .85;
+    }
+
+    .dashboard-legend__dot {
+      background: transparent;
+      box-shadow: inset 0 0 0 2px var(--dashboard-type-color, var(--bs-primary));
+    }
+  }
+
+  .dashboard-archive__hint {
+    margin: .5rem 0 0;
+    color: var(--bs-secondary-color);
+    font-size: .75rem;
   }
 
 }
@@ -9872,124 +9854,6 @@ img.validation-field__crop {
 // The bottom row: the approval queue and the newest entries of the audit log.
 // The body is a flex column here so the queue can use the height a taller
 // neighbour (Recent changes) gives the card, instead of leaving it blank.
-#panel-requests .dashboard-panel__body {
-  display: flex;
-  flex-direction: column;
-}
-
-.dashboard-requests {
-  display: grid;
-  flex: 1 1 auto;
-  grid-template-rows: 1fr auto;
-  gap: 1rem;
-  min-inline-size: 0;
-  margin-block-start: 1rem;
-}
-
-.dashboard-requests__queue {
-  display: flex;
-  align-items: center;
-  gap: .9rem;
-  min-inline-size: 0;
-  padding: .9rem 1rem;
-  background: rgba(var(--crms-ink-rgb), .025);
-  border: 1px solid rgba(var(--crms-ink-rgb), .09);
-  border-radius: .625rem;
-  // Taller than its content when the card is stretched: the content stays centred.
-  align-self: stretch;
-
-  // Nothing waiting is calm, so the card says so quietly.
-  &--clear {
-    background: rgba(var(--bs-success-rgb), .045);
-    border-color: rgba(var(--bs-success-rgb), .16);
-  }
-}
-
-.dashboard-requests__icon {
-  display: inline-grid;
-  flex: 0 0 auto;
-  place-items: center;
-  inline-size: 2.5rem;
-  block-size: 2.5rem;
-  border-radius: .6rem;
-  font-size: 1.35rem;
-}
-
-.dashboard-requests__queue .btn {
-  flex: 0 0 auto;
-  white-space: nowrap;
-}
-
-.dashboard-requests__figure {
-  display: grid;
-  flex: 1 1 auto;
-  gap: .15rem;
-  min-inline-size: 0;
-
-  small {
-    color: var(--bs-secondary-color);
-    font-size: .75rem;
-  }
-}
-
-.dashboard-requests__headline {
-  color: var(--bs-heading-color);
-  font-size: .875rem;
-  font-weight: 500;
-
-  strong {
-    margin-inline-end: .2rem;
-    font-size: 1.5rem;
-    font-variant-numeric: tabular-nums;
-    font-weight: 700;
-    letter-spacing: -.02em;
-  }
-}
-
-.dashboard-requests__stats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin: 0;
-  background: rgba(var(--crms-ink-rgb), .025);
-  border: 1px solid rgba(var(--crms-ink-rgb), .09);
-  border-radius: .625rem;
-
-  >div {
-    display: grid;
-    gap: .15rem;
-    min-inline-size: 0;
-    padding: .7rem .85rem;
-  }
-
-  >div+div {
-    border-inline-start: 1px solid rgba(var(--crms-ink-rgb), .1);
-  }
-
-  dt {
-    overflow: hidden;
-    color: var(--bs-secondary-color);
-    font-size: .75rem;
-    font-weight: 500;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  dd {
-    margin: 0;
-    color: var(--bs-heading-color);
-    font-size: 1.05rem;
-    font-variant-numeric: tabular-nums;
-    font-weight: 700;
-  }
-}
-
-// On a phone-width card, tighter cells keep "Withdrawn" from being cut off.
-@container (max-width: 22rem) {
-  .dashboard-requests__stats>div {
-    padding: .6rem .55rem;
-  }
-}
-
 // Processing: figures in one bordered strip, like the change request decisions.
 .dashboard-processing__stats {
   display: grid;
@@ -10033,7 +9897,35 @@ img.validation-field__crop {
   }
 }
 
-// Says what the OCR Performance scores were measured on.
+// Why the average Scan can be shorter than Detect.
+.dashboard-processing__note {
+  margin: .6rem 0 0;
+  color: var(--bs-secondary-color);
+  font-size: .75rem;
+}
+
+// Edits after saving: the counts in one sentence, then the newest edits.
+.dashboard-edits__summary {
+  margin: 1rem 0 0;
+  color: var(--bs-heading-color);
+  font-size: .875rem;
+  font-weight: 500;
+
+  strong {
+    margin-inline-end: .2rem;
+    font-size: 1.5rem;
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+    letter-spacing: -.02em;
+  }
+
+  span {
+    color: var(--bs-secondary-color);
+    font-weight: 400;
+  }
+}
+
+// Says what the OCR Performance scores (and the OCR Quality confidence) mean.
 .dashboard-perf__note {
   margin: .5rem 0 0;
   color: var(--bs-secondary-color);
@@ -10090,13 +9982,18 @@ img.validation-field__crop {
   }
 }
 
+// The whole sentence, wrapped: a cut-off line hid what was changed.
 .dashboard-changes__what {
-  overflow: hidden;
   color: var(--bs-heading-color);
   font-size: .8125rem;
   font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+a.dashboard-changes__what:hover {
+  color: var(--bs-primary);
+  text-decoration: underline;
 }
 
 @media (min-width: 992px) and (orientation: portrait) {
@@ -10339,7 +10236,7 @@ $dashboard-reveal-step: 40ms;
   .dashboard-panel--loading,
   .dashboard-chart-data>summary,
   .dashboard-chart-data__chevron,
-  .dashboard-legend__toggle {
+  .dashboard-archive__type {
     transition: none;
   }
 

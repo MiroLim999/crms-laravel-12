@@ -189,14 +189,13 @@ function volumeTooltip(titles) {
   };
 }
 
-// A pressed legend button is the one document type being inspected. With no
-// pressed button the complete chart is shown.
-function focusedVolumeSeries() {
-  const button = document.querySelector('#panel-trend [data-dashboard-series][aria-pressed="true"]');
-  if (!button) return null;
+// The trend chart's key is the type list in the Total digitized records card.
+// A pressed type is the one being inspected; with none pressed the complete
+// chart is shown.
+const TYPE_BUTTONS = '#summary-total [data-dashboard-series-name]';
 
-  const index = Number(button.dataset.dashboardSeries);
-  return Number.isInteger(index) ? index : null;
+function focusedVolumeSeries() {
+  return document.querySelector(`${TYPE_BUTTONS}[aria-pressed="true"]`)?.dataset.dashboardSeriesName ?? null;
 }
 
 function renderVolume(data) {
@@ -205,12 +204,15 @@ function renderVolume(data) {
 
   const focused = focusedVolumeSeries();
   const allSeries = Array.isArray(data.series) ? data.series : [];
-  const series = focused === null ? allSeries : allSeries.filter((item, index) => index === focused);
+  // The list covers all time, so a focused type can have nothing in this period.
+  const series = focused === null ? allSeries : allSeries.filter(item => item.name === focused);
   const labels = Array.isArray(data.labels) ? data.labels : [];
   const titles = Array.isArray(data.titles) ? data.titles : labels;
   const peak = Math.max(0, ...series.flatMap(item => (item.data || []).map(Number)));
   if (peak === 0) {
-    emptyState(target, 'No submissions in this period.');
+    emptyState(target, focused === null
+      ? 'No submissions in this period.'
+      : `No ${escapeHtml(focused)} records in this period.`);
     return;
   }
 
@@ -313,8 +315,9 @@ function renderOcrPerformance(data) {
   if (!target || !series.length) return;
 
   const theme = themeOptions(target);
-  // Two decimals near the top, so 99.97% is not drawn as a perfect 100%.
-  const pct = value => `${Number(value).toFixed(value > 99 && value < 100 ? 2 : 0)}%`;
+  // One decimal, as the OCR Workspace writes them; two near the top, so 99.97%
+  // is not drawn as a perfect 100%.
+  const pct = value => `${Number(value).toFixed(value > 99 && value < 100 ? 2 : 1)}%`;
   // Scores ride on the axis labels (see xaxis.labels.formatter).
   const keys = ['character_accuracy', 'word_accuracy', 'exact_match'];
   const categories = ['Chars', 'Words', 'Exact'];
@@ -538,9 +541,6 @@ async function refreshPanel(panel, query, trigger) {
 
   const hadFocus = card.contains(document.activeElement);
   const chartDataWasOpen = card.querySelector('details.dashboard-chart-data')?.open === true;
-  const focusedVolumeSeriesName = card
-    .querySelector('[data-dashboard-series][aria-pressed="true"]')
-    ?.dataset.dashboardSeriesName;
   closeMenu(trigger);
 
   pending.get(panel)?.abort();
@@ -568,13 +568,7 @@ async function refreshPanel(panel, query, trigger) {
       if (freshDisclosure) freshDisclosure.open = true;
     }
 
-    if (focusedVolumeSeriesName) {
-      const matchingButton = [...freshCard.querySelectorAll('[data-dashboard-series]')]
-        .find(button => button.dataset.dashboardSeriesName === focusedVolumeSeriesName);
-      if (matchingButton) matchingButton.setAttribute('aria-pressed', 'true');
-    }
-    syncVolumeLegend(freshCard);
-
+    // The type chosen in the Total card stays chosen: that card is never swapped.
     const chartId = panels[panel].chart;
     waiting.get(chartId)?.();
     waiting.delete(chartId);
@@ -675,34 +669,33 @@ function setupChartData() {
   }, true);
 }
 
-// Keep the toggle text accurate for pointer and keyboard users. This also
-// works on a freshly fetched trend panel before it replaces the old one.
-function syncVolumeLegend(root = document) {
-  const panel = root.matches?.('#panel-trend') ? root : root.querySelector?.('#panel-trend');
-  const buttons = [...(panel?.querySelectorAll('[data-dashboard-series]') || [])];
+// Keep the type buttons' text accurate for pointer and keyboard users.
+function syncVolumeLegend() {
+  const buttons = [...document.querySelectorAll(TYPE_BUTTONS)];
   const focused = buttons.find(button => button.getAttribute('aria-pressed') === 'true');
 
   buttons.forEach(button => {
-    const name = button.dataset.dashboardSeriesName || button.textContent.trim();
+    const name = button.dataset.dashboardSeriesName;
     const isFocused = button === focused;
-    button.title = isFocused ? 'Show all document types' : `Focus on ${name}`;
+    button.title = isFocused ? 'Show all document types on the trend chart' : `Show only ${name} on the trend chart`;
     button.setAttribute('aria-label', isFocused
-      ? `${name} is focused. Show all document types`
-      : `Focus chart on ${name}`);
+      ? `${name} is shown alone on the trend chart. Show all document types`
+      : `Show only ${name} on the trend chart`);
   });
 }
 
-// Selecting a document type isolates it and rescales the graph. Selecting the
-// focused type again restores all series. Delegation survives a panel swap.
+// Selecting a document type in the Total card shows only it on the trend
+// chart and rescales the graph. Selecting it again restores all series. The
+// card is never swapped, so the choice survives a change of period.
 function setupVolumeLegend() {
   syncVolumeLegend();
 
   document.addEventListener('click', event => {
-    const button = event.target.closest?.('#panel-trend [data-dashboard-series]');
+    const button = event.target.closest?.(TYPE_BUTTONS);
     if (!button) return;
 
     const wasFocused = button.getAttribute('aria-pressed') === 'true';
-    const buttons = [...document.querySelectorAll('#panel-trend [data-dashboard-series]')];
+    const buttons = [...document.querySelectorAll(TYPE_BUTTONS)];
     buttons.forEach(item => item.setAttribute('aria-pressed', 'false'));
     if (!wasFocused) button.setAttribute('aria-pressed', 'true');
 
@@ -711,10 +704,10 @@ function setupVolumeLegend() {
 
     const status = document.querySelector('[data-dashboard-status]');
     if (status) {
-      const name = button.dataset.dashboardSeriesName || button.textContent.trim();
+      const name = button.dataset.dashboardSeriesName;
       status.textContent = wasFocused
         ? 'The digitization chart now shows all document types.'
-        : `The digitization chart is focused on ${name}. Select it again to show all document types.`;
+        : `The digitization chart shows only ${name}. Select it again to show all document types.`;
     }
   });
 }

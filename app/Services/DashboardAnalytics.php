@@ -76,6 +76,9 @@ class DashboardAnalytics
     /** How many entries the Recent changes card lists. */
     private const RECENT_CHANGES = 5;
 
+    /** How many edits the Edits after saving card lists. */
+    private const LATEST_EDITS = 3;
+
     /** Periods up to this many days are charted day by day, longer ones by month. */
     private const DAILY_LIMIT_DAYS = 90;
 
@@ -150,9 +153,9 @@ class DashboardAnalytics
 
     /**
      * Every panel that depends on a period has its own, so each is given its
-     * own scope: trend, ocr and requests.
+     * own scope: trend, ocr, requests and processing.
      *
-     * @param  array{trend: array<string, mixed>, ocr: array<string, mixed>, requests: array<string, mixed>}  $scopes
+     * @param  array{trend: array<string, mixed>, ocr: array<string, mixed>, requests: array<string, mixed>, processing: array<string, mixed>}  $scopes
      * @return array<string, mixed>
      */
     public function oversight(array $scopes): array
@@ -166,6 +169,7 @@ class DashboardAnalytics
             'trend' => $this->recordTrend($scopes['trend'], $entries, $first),
             'ocr_quality' => $this->ocrQuality($scopes['ocr']),
             'corrections' => $this->editSummary($scopes['requests']),
+            'latest_edits' => $this->latestEdits($scopes['requests']),
             'processing' => $this->processing($scopes['processing']),
             'recent_changes' => $this->recentChanges(),
         ];
@@ -462,6 +466,24 @@ class DashboardAnalytics
             'records' => $edits->pluck('auditable_id')->unique()->count(),
             'fields' => (int) $edits->sum(fn (AuditLog $edit) => count($edit->new_values['fields'] ?? [])),
         ];
+    }
+
+    /**
+     * The newest edits to saved records in the period, for the Edits after
+     * saving card: what was changed, on which record, and when.
+     *
+     * @param  array<string, mixed>  $scope  the requests panel's
+     * @return Collection<int, AuditLog>
+     */
+    private function latestEdits(array $scope): Collection
+    {
+        return AuditLog::query()
+            ->where('action', 'record.edited')
+            ->whereBetween('created_at', [$scope['db_start'], $scope['db_end']])
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->limit(self::LATEST_EDITS)
+            ->get(['id', 'auditable_id', 'description', 'created_at']);
     }
 
     /**
