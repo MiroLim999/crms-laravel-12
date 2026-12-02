@@ -1906,8 +1906,10 @@
             return '';
         }
 
-        const getBookNumber = () => el('bookNumberInput')?.value?.trim() || '';
-        const getPageNumber = () => el('pageNumberInput')?.value?.trim() || '';
+        // Without leading zeros ("02" is page 2), as the server stores and looks them up.
+        const plainNumber = (text) => (/^\d+$/.test(text) ? (text.replace(/^0+/, '') || '0') : text);
+        const getBookNumber = () => plainNumber(el('bookNumberInput')?.value?.trim() || '');
+        const getPageNumber = () => plainNumber(el('pageNumberInput')?.value?.trim() || '');
 
         /**
          * A batch record reopened (Continue unfinished, or another record opened)

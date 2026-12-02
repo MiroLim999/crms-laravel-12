@@ -219,6 +219,13 @@ class DocumentScanController extends Controller
     {
         $this->hydrateJsonFields($request);
         $this->hydrateExtraPages($request);
+        // "02" and "2" are one page: leading zeros go before the checks, so a page
+        // cannot be saved twice by typing a zero in front.
+        foreach (['book_no', 'page_no'] as $key) {
+            if (is_string($request->input($key))) {
+                $request->merge([$key => RegistryFields::plainNumber($request->input($key))]);
+            }
+        }
 
         $validated = $request->validate([
             'doc_type' => ['required', 'string', 'exists:document_types,key'],
@@ -715,8 +722,8 @@ class DocumentScanController extends Controller
         ]);
 
         $docType = $validated['doc_type'];
-        $bookNo = trim($validated['book_no']);
-        $pageNo = trim($validated['page_no']);
+        $bookNo = RegistryFields::plainNumber($validated['book_no']);
+        $pageNo = RegistryFields::plainNumber($validated['page_no']);
 
         $model = match ($docType) {
             'birth' => BirthRecord::class,

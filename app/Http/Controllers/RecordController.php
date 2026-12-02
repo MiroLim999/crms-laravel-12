@@ -91,7 +91,7 @@ class RecordController extends Controller
                 ($filters['book'] ?? null) !== null && RegistryFields::model((string) ($filters['type'] ?? '')) !== null,
                 fn ($q) => $q->whereIn('id', RegistryFields::model((string) $filters['type'])::query()
                     ->select('civil_record_id')
-                    ->where('book_no', (string) $filters['book'])
+                    ->where('book_no', RegistryFields::plainNumber($filters['book']))
                     ->whereNotNull('civil_record_id')),
             )
             ->when($filters['from'] ?? null, fn ($q, $from) => $q->where('submitted_at', '>=', LocalTime::dayStart($from)))
@@ -386,6 +386,8 @@ class RecordController extends Controller
         ]);
 
         $model = RegistryFields::model($validated['type']);
+        // Book 01 is book 1 (stored without leading zeros).
+        $validated['book_no'] = RegistryFields::plainNumber($validated['book_no']);
 
         $records = $model::where('book_no', $validated['book_no'])
             ->get()

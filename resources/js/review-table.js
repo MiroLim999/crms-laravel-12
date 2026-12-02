@@ -59,12 +59,48 @@ export function cellProblem(value, type = null) {
         return { kind: 'empty', message: type?.required ? 'Required: every row needs a value' : 'Empty' };
     }
     if (type?.integer && !/^\d+$/.test(text)) return { kind: 'invalid', message: 'Plain digits only, e.g. 27' };
+    // A sensible range (an age of 70000 does not fit its column; a mother is not 2).
+    if (type?.integer && Number.isFinite(type.min) && Number.isFinite(type.max)
+        && (Number(text) < type.min || Number(text) > type.max)) {
+        return { kind: 'invalid', message: `Between ${type.min} and ${type.max}` };
+    }
     if (type?.date && !toIsoDate(text, undefined, { dayFirst: Boolean(type.dayFirst) })
         && !repairedDate(text, type.usualMonth, { dayFirst: Boolean(type.dayFirst) })) return { kind: 'invalid', message: 'Not a whole date: write it as YYYY-MM-DD, e.g. 1957-03-11' };
-    if (type?.strict && Array.isArray(type.options) && !type.options.includes(text)) {
+    // One of the field's values; read as "Male", "m" or "female" is taken as the one it stands for.
+    if (type?.strict && Array.isArray(type.options) && !matchingChoice(text, type.options)) {
         return { kind: 'invalid', message: `One of: ${type.options.join(', ')}` };
     }
     return null;
+}
+
+/**
+ * How many days after the event an entry is registered late: births and deaths
+ * after 30 days, marriages after 15 (the solemnizing officer's deadline).
+ */
+export const LATE_AFTER_DAYS = { date_of_birth: 30, date_of_death: 30, date_of_marriage: 15 };
+
+/**
+ * What looks wrong between a row's dates (never blocks a save), or null:
+ * `reg` registered before `event` (the birth, death or marriage), or the
+ * late-registration answer disagreeing with the days between them.
+ *
+ *   dates  { event: 'date_of_birth', eventIso, regIso, late: 'true' | 'false' | '' }
+ *   on     'date_of_reg' or 'late_registration': which cell asks
+ */
+export function rowDateWarning({ event, eventIso, regIso, late }, on) {
+    if (!event || !eventIso || !regIso) return null;
+    const days = Math.round((Date.parse(`${regIso}T00:00:00Z`) - Date.parse(`${eventIso}T00:00:00Z`)) / 86400000);
+    const what = { date_of_birth: 'birth', date_of_death: 'death', date_of_marriage: 'marriage' }[event] ?? 'event';
+    if (days < 0) {
+        return on === 'date_of_reg' ? `Registered before the ${what} (${eventIso}). Check both dates on the scan.` : null;
+    }
+    const limit = LATE_AFTER_DAYS[event];
+    if (on !== 'late_registration' || !limit || !['true', 'false'].includes(late)) return null;
+    const isLate = days > limit;
+    if (isLate === (late === 'true')) return null;
+    return isLate
+        ? `Registered ${days} days after the ${what}: late registration is usually true after ${limit} days.`
+        : `Registered ${days} days after the ${what}: late registration is usually false within ${limit} days.`;
 }
 
 /** The option a select starts on: the value, or the option it stands for ("male" -> M). */
@@ -281,6 +317,8 @@ export function registryColumnType(field) {
         required: Boolean(field.required),
         optional: !field.required,
         integer: field.kind === 'integer',
+        // Its sensible range (App\Support\RegistryFields::RANGES), when it has one.
+        ...(Number.isFinite(field.min) && Number.isFinite(field.max) ? { min: field.min, max: field.max } : {}),
         // Shown, saved and downloaded as YYYY-MM-DD.
         date: field.kind === 'date',
     };
@@ -1569,7 +1607,7 @@ export class ReviewTable {
         if (!td || !cell) return null;
         const value = String(this.valueOf(cell) ?? '');
         // An added column is the reviewer's own: an empty cell in it is not an issue.
-        const problem = cell.column.custom ? null : cellProblem(value, cell.column.type);
+        const problem = this._problem(cell, rowIndex, value);
         // A cell being typed in keeps its box; it is drawn again once closed.
         if (td.classList.contains('is-editing')) return problem;
         // Not checked yet: shown, but not saved (greyed, with why; an edit saves it).
@@ -1580,7 +1618,11 @@ export class ReviewTable {
         td.textContent = iso && !unverified ? iso : value;
         // A misread date repaired from its column: red, saying what was read.
         const repaired = Boolean(cell.column.type?.date) && !problem && value.trim() !== ''
-            && !toIsoDate(value, this._rowToday(rowIndex), { dayFirst: Boolean(cell.column.type.dayFirst) });
+            && !this._rowDate(value, rowIndex, Boolean(cell.column.type.dayFirst));
+        // The row's dates disagree (registered before the birth, late registration
+        // not matching the days between): amber, never blocks a save.
+        const warning = problem || repaired ? null : this._dateWarning(cell, rowIndex);
+        td.classList.toggle('is-warning', Boolean(warning));
         td.classList.toggle('is-guessed', repaired);
         td.classList.toggle('is-empty', problem?.kind === 'empty');
         td.classList.toggle('is-cleared', problem?.kind === 'empty' && this.cleared.has(`${cell.row.id}|${cell.column.key}`));
@@ -1595,6 +1637,7 @@ export class ReviewTable {
         td.title = (cropDeleted ? 'Crop deleted: type the value in this cell, or draw the field again.' : null)
             ?? problem?.message
             ?? (repaired ? `Read as "${value.trim()}": taken as ${iso ?? value.trim()} from the other dates in this column. Check it on the scan.` : null)
+            ?? warning
             ?? (unverified ? 'Not checked yet: compare it with the handwriting, then press Space (or edit it) to keep it. Unchecked values are not saved.' : '');
         td.setAttribute('aria-invalid', String(Boolean(problem)));
         const readOnly = this.isReadOnly(cell);
@@ -2030,7 +2073,7 @@ export class ReviewTable {
             const row = Math.floor(index / columns);
             const column = index % columns;
             const cell = this.cell(row, column);
-            if (!cell.column.custom && cellProblem(this.valueOf(cell), cell.column.type)) {
+            if (this._problem(cell, row, String(this.valueOf(cell) ?? ''))) {
                 this.select(row, column);
                 return true;
             }
@@ -2742,29 +2785,87 @@ export class ReviewTable {
         if (this.isUnverified(cell)) return '';
         const value = String(this.valueOf(cell) ?? '').trim();
         // A register date is saved and downloaded as YYYY-MM-DD.
-        return cell.column.type?.date ? (this._isoDate(cell.column, value, this.model.rows.indexOf(cell.row)) ?? value) : value;
+        if (cell.column.type?.date) return this._isoDate(cell.column, value, this.model.rows.indexOf(cell.row)) ?? value;
+        // One of a field's values, as the list writes it ("Male" is saved as MALE).
+        if (cell.column.type?.strict && Array.isArray(cell.column.type.options)) {
+            return matchingChoice(value, cell.column.type.options) ?? value;
+        }
+        return value;
+    }
+
+    /**
+     * What is wrong with a cell (as cellProblem), with its row known: a date
+     * whose two-digit year comes after the row's registration ("2-18-58" on a
+     * 1957 entry) is not a whole date. It used to be taken as 1858.
+     */
+    _problem(cell, rowIndex, value) {
+        // An added column is the reviewer's own: nothing in it is an issue.
+        if (cell.column.custom) return null;
+        const problem = cellProblem(value, cell.column.type);
+        const text = String(value ?? '').trim();
+        if (problem || !cell.column.type?.date || text === '' || this._isoDate(cell.column, text, rowIndex)) return problem;
+        const read = toIsoDate(text, undefined, { dayFirst: Boolean(cell.column.type.dayFirst) });
+        const limit = this._rowLimit(rowIndex);
+        return {
+            kind: 'invalid',
+            message: read && limit.fromRegistration
+                ? `Read as "${text}": ${read.slice(0, 4)} is after this entry's registration (${limit.year}). Check the year on the scan and write the whole date, e.g. ${limit.year}-03-11`
+                : 'Not a whole date: write it as YYYY-MM-DD, e.g. 1957-03-11',
+        };
     }
 
     /** A date of `column` as YYYY-MM-DD (null: not a whole date), read as the column is written. */
     _isoDate(column, value, rowIndex = -1) {
         const dayFirst = Boolean(column.type?.dayFirst);
-        const today = this._rowToday(rowIndex);
-        return toIsoDate(value, today, { dayFirst }) ?? repairedDate(value, column.type?.usualMonth, { dayFirst, today });
+        const { today, fromRegistration } = this._rowLimit(rowIndex);
+        return this._rowDate(value, rowIndex, dayFirst)
+            ?? repairedDate(value, column.type?.usualMonth, { dayFirst, today, noCenturyBack: fromRegistration });
+    }
+
+    /** A value read as a date of the row: two-digit years no later than its registration year. */
+    _rowDate(value, rowIndex, dayFirst) {
+        const { today, fromRegistration } = this._rowLimit(rowIndex);
+        return toIsoDate(value, today, { dayFirst, noCenturyBack: fromRegistration });
     }
 
     /**
-     * The latest a row's two-digit years can be: the end of the year it was
-     * registered (its date_of_reg), as nothing in an entry is later than that
-     * ("7-15-25" on a 1957 entry is 1925); without one, today.
+     * The latest a row's two-digit years can be, as { today, year, fromRegistration }:
+     * the end of the year it was registered (its date_of_reg), as nothing in an
+     * entry is later than that ("7-15-25" on a 1957 entry is 1925); without one,
+     * today. A two-digit year after the registration year is a misread, not a
+     * century earlier.
      */
-    _rowToday(rowIndex) {
+    _rowLimit(rowIndex) {
         const now = new Date();
+        const none = { today: now, year: now.getFullYear(), fromRegistration: false };
         const regAt = this.model?.columns.findIndex((column) => column.field === 'date_of_reg' && column.type?.date) ?? -1;
-        if (rowIndex < 0 || regAt < 0 || !this.model.rows[rowIndex]) return now;
+        if (rowIndex < 0 || regAt < 0 || !this.model.rows[rowIndex]) return none;
         const iso = toIsoDate(String(this.valueOf(this.cell(rowIndex, regAt)) ?? ''), now, { dayFirst: Boolean(this.model.columns[regAt].type?.dayFirst) });
         // Not readable on this row: the year the page was registered (the column's usual month).
         const year = iso ? Number(iso.slice(0, 4)) : this.model.columns[regAt].type?.usualMonth?.year;
-        return year ? new Date(Date.UTC(year, 11, 31)) : now;
+        return year ? { today: new Date(Date.UTC(year, 11, 31)), year, fromRegistration: true } : none;
+    }
+
+    /**
+     * A register row's dates that disagree, for its date_of_reg and
+     * late_registration cells (see rowDateWarning), or null.
+     */
+    _dateWarning(cell, rowIndex) {
+        const field = cell.column.field;
+        if (field !== 'date_of_reg' && field !== 'late_registration') return null;
+        const at = (key) => this.model.columns.findIndex((column) => column.field === key);
+        // A death register also has the person's date_of_birth: the death is its event.
+        const event = ['date_of_death', 'date_of_marriage', 'date_of_birth']
+            .find((key) => this.model.columns[at(key)]?.type?.date);
+        if (!event) return null;
+        const isoOf = (key) => {
+            const index = at(key);
+            const value = index < 0 ? '' : String(this.valueOf(this.cell(rowIndex, index)) ?? '').trim();
+            return value === '' ? null : this._isoDate(this.model.columns[index], value, rowIndex);
+        };
+        const lateAt = at('late_registration');
+        const late = lateAt < 0 ? '' : String(this.valueOf(this.cell(rowIndex, lateAt)) ?? '').trim().toLowerCase();
+        return rowDateWarning({ event, eventIso: isoOf(event), regIso: isoOf('date_of_reg'), late }, field);
     }
 
     /**
@@ -2788,7 +2889,7 @@ export class ReviewTable {
                 dayFirst = dateOrderOf(values) === 'day';
             }
             // The column's usual month, for a date misread by one digit (repairedDate).
-            const read = this.model.rows.map((_, row) => toIsoDate(String(this.valueOf(this.cell(row, index)) ?? ''), this._rowToday(row), { dayFirst }));
+            const read = this.model.rows.map((_, row) => this._rowDate(String(this.valueOf(this.cell(row, index)) ?? ''), row, dayFirst));
             const usualMonth = usualMonthOf(read);
             const same = (a, b) => (a?.year === b?.year && a?.month === b?.month);
             if (Boolean(column.type.dayFirst) !== dayFirst || !same(column.type.usualMonth, usualMonth)) {
@@ -2827,7 +2928,7 @@ export class ReviewTable {
                 const cell = this.cell(row, column);
                 if (!cell.column.field || cell.column.noExport) continue;
                 const value = this._exported(cell);
-                const problem = cellProblem(value, cell.column.type);
+                const problem = this._problem(cell, row, value);
                 if (!problem) continue;
                 const where = `Row ${this.rowLabelOf(cell.row)}, ${cell.column.field}`;
                 const unverified = value === '' && String(this.valueOf(cell) ?? '').trim() !== '';

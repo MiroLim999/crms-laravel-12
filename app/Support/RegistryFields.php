@@ -37,6 +37,21 @@ final class RegistryFields
 
     public const BOOLEAN = ['true', 'false'];
 
+    /** Sex as the register keeps it. Read from the scan ("Male", "M", "f" are taken as these). */
+    public const SEX = ['MALE', 'FEMALE'];
+
+    /**
+     * The sensible range of each whole-number field, [lowest, highest]. Ages fit
+     * their SMALLINT columns, so a misread "70000" is refused with its row instead
+     * of failing the save; a parent or spouse is at least 10.
+     */
+    public const RANGES = [
+        'mother_age' => [10, 120], 'father_age' => [10, 120],
+        'husband_age' => [10, 120], 'wife_age' => [10, 120],
+        'age_years' => [0, 120], 'age_months' => [0, 11], 'age_days' => [0, 31],
+        'age_hours' => [0, 23], 'age_mins' => [0, 59],
+    ];
+
     /** The fields that hold a date (kind "date"). */
     public const DATE_FIELDS = ['date_of_birth', 'date_of_death', 'date_of_marriage', 'date_of_reg', 'parents_marriage_date'];
 
@@ -60,7 +75,7 @@ final class RegistryFields
     /**
      * The type's fields, in download order, or [] for a type with no register table.
      *
-     * @return list<array{key: string, kind: string, required: bool, manual: bool, options?: list<string>, default?: string}>
+     * @return list<array{key: string, kind: string, required: bool, manual: bool, options?: list<string>, default?: string, min?: int, max?: int}>
      */
     public static function for(string $type): array
     {
@@ -106,6 +121,13 @@ final class RegistryFields
         if (in_array($key, ['age_years', 'age_months', 'age_days', 'age_hours', 'age_mins'], true)) {
             $field['kind'] = 'integer';
         }
+        if (isset(self::RANGES[$key])) {
+            [$field['min'], $field['max']] = self::RANGES[$key];
+        }
+        // Read from the scan like any text, but kept as one of SEX (a misread "Malo" is refused).
+        if ($key === 'sex') {
+            $field = [...$field, 'kind' => 'choice', 'options' => self::SEX];
+        }
         // Dates: saved and downloaded as YYYY-MM-DD (isoDate).
         if (in_array($key, self::DATE_FIELDS, true)) {
             $field['kind'] = 'date';
@@ -126,6 +148,18 @@ final class RegistryFields
         return $field;
     }
 
+    /**
+     * A book or page number as it is stored and looked up: digits without leading
+     * zeros, so "02" and "2" are one page ("0" stays "0", which the checks refuse).
+     * Anything that is not digits is returned trimmed, for the checks to refuse.
+     */
+    public static function plainNumber(mixed $value): string
+    {
+        $text = trim((string) $value);
+
+        return preg_match('/^\d+$/', $text) ? (ltrim($text, '0') ?: '0') : $text;
+    }
+
     /** The type's field keys, in download order. */
     public static function keys(string $type): array
     {
@@ -141,6 +175,7 @@ final class RegistryFields
     public static function problems(string $type, array $row): array
     {
         $problems = [];
+        $registered = self::registrationYear($row);
         foreach (self::for($type) as $field) {
             $value = trim((string) ($row[$field['key']] ?? ''));
             if ($value === '') {
@@ -154,9 +189,14 @@ final class RegistryFields
             } elseif (in_array($field['key'], ['book_no', 'page_no'], true) && preg_match('/^0+$/', $value)) {
                 // Register books and pages start at 1.
                 $problems[$field['key']] = 'cannot be 0';
-            } elseif ($field['kind'] === 'date' && self::isoDate($value) === null) {
-                $problems[$field['key']] = 'is not a whole date (write it as YYYY-MM-DD)';
-            } elseif (isset($field['options']) && ! in_array($value, $field['options'], true)) {
+            } elseif (isset($field['min']) && ((int) $value < $field['min'] || (int) $value > $field['max'])) {
+                $problems[$field['key']] = "must be between {$field['min']} and {$field['max']}";
+            } elseif ($field['kind'] === 'date' && self::dateOf($field['key'], $value, $registered) === null) {
+                $problems[$field['key']] = self::isoDate($value) !== null
+                    // "2-18-58" on an entry registered in 1957: 1958 cannot be, and 1858 is a guess.
+                    ? "has a two-digit year after the registration year ({$registered}): write the whole date as YYYY-MM-DD"
+                    : 'is not a whole date (write it as YYYY-MM-DD)';
+            } elseif (isset($field['options']) && self::choice($value, $field['options']) === null) {
                 $problems[$field['key']] = 'must be one of: ' . implode(', ', $field['options']);
             } elseif (mb_strlen($value) > self::maxLength($type, $field['key'])) {
                 $problems[$field['key']] = 'is too long';
@@ -278,14 +318,17 @@ final class RegistryFields
     public static function attributes(string $type, array $row): array
     {
         $attributes = [];
+        $registered = self::registrationYear($row);
         foreach (self::for($type) as $field) {
             $value = trim((string) ($row[$field['key']] ?? ''));
             $attributes[$field['key']] = match (true) {
-                $field['kind'] === 'boolean' => $value === 'true',
+                $field['kind'] === 'boolean' => (self::choice($value, self::BOOLEAN) ?? $value) === 'true',
                 $value === '' => null,
-                $field['kind'] === 'date' => self::isoDate($value) ?? $value,
-                // The book and page are text columns: their digits are kept as typed.
-                $field['kind'] === 'integer' && in_array($field['key'], ['book_no', 'page_no'], true) => $value,
+                $field['kind'] === 'date' => self::dateOf($field['key'], $value, $registered) ?? $value,
+                // One of the field's values, as the list writes it ("Male" -> MALE).
+                $field['kind'] === 'choice' => self::choice($value, $field['options']) ?? $value,
+                // The book and page are text columns: digits, without leading zeros.
+                $field['kind'] === 'integer' && in_array($field['key'], ['book_no', 'page_no'], true) => self::plainNumber($value),
                 $field['kind'] === 'integer' => (int) $value,
                 default => $value,
             };
@@ -322,14 +365,67 @@ final class RegistryFields
     }
 
     /**
+     * The year a row was registered (its date_of_reg), or null when it has none
+     * that reads as a whole date.
+     *
+     * @param  array<string, mixed>  $row
+     */
+    public static function registrationYear(array $row): ?int
+    {
+        $iso = self::isoDate(trim((string) ($row['date_of_reg'] ?? '')));
+
+        return $iso === null ? null : (int) substr($iso, 0, 4);
+    }
+
+    /**
+     * One date field of a row as YYYY-MM-DD, or null: two-digit years are read
+     * against the row's registration year, and one after it is not a whole date
+     * (see isoDate's `strict`). The registration date itself is read as written.
+     */
+    public static function dateOf(string $key, string $value, ?int $registered): ?string
+    {
+        return $key === 'date_of_reg' || $registered === null
+            ? self::isoDate($value)
+            : self::isoDate($value, $registered, strict: true);
+    }
+
+    /**
+     * The option a value stands for, as the list writes it: the same words in any
+     * case ("Male" is MALE), or the start of exactly one option ("f" is FEMALE,
+     * "phy" is PHYSICIAN). Null when none. As matchingChoice in value-types.js.
+     *
+     * @param  list<string>  $options
+     */
+    public static function choice(string $value, array $options): ?string
+    {
+        $plain = fn (string $text): string => (string) preg_replace('/\s+/u', ' ', (string) preg_replace('/[.\s]+$/u', '', mb_strtolower(trim($text))));
+        $text = $plain($value);
+        if ($text === '') {
+            return null;
+        }
+        foreach ($options as $option) {
+            if ($plain($option) === $text) {
+                return $option;
+            }
+        }
+        $starts = array_values(array_filter($options, fn (string $option) => str_starts_with($plain($option), $text)));
+
+        return count($starts) === 1 ? $starts[0] : null;
+    }
+
+    /**
      * A date as YYYY-MM-DD, from the ways registers write it, or null when it is
      * not a whole, real date. As toIsoDate in resources/js/value-types.js (keep
      * them alike): "5-14-79" and "05/14/1979" month first; "14-5-79" day first
      * when the first number cannot be a month; "1979-05-14"; a month's name in any
      * place ("May 14, 1979"). A two-digit year is this century's up to this year,
      * else the last one's ("57" is 1957).
+     *
+     * `strict` (with `latestYear`, an entry's registration year): a two-digit year
+     * after it is not moved back a century but gives null. On a page registered in
+     * 1957, "2-18-58" is a misread, and 1858-02-18 would only look right.
      */
-    public static function isoDate(string $value, ?int $latestYear = null): ?string
+    public static function isoDate(string $value, ?int $latestYear = null, bool $strict = false): ?string
     {
         $text = mb_strtolower(trim($value));
         if ($text === '') {
@@ -337,7 +433,8 @@ final class RegistryFields
         }
         // A two-digit year is at most this one: the entry's registration year, else today's.
         $thisYear = $latestYear ?? (int) now()->format('Y');
-        $fullYear = function (string $token) use ($thisYear): ?int {
+        $strict = $strict && $latestYear !== null;
+        $fullYear = function (string $token) use ($thisYear, $strict): ?int {
             $digits = ltrim($token, "'");
             if (preg_match('/^\d{4}$/', $digits)) {
                 return (int) $digits;
@@ -346,8 +443,11 @@ final class RegistryFields
                 return null;
             }
             $century = intdiv($thisYear, 100) * 100;
+            if ($century + (int) $digits <= $thisYear) {
+                return $century + (int) $digits;
+            }
 
-            return $century + (int) $digits <= $thisYear ? $century + (int) $digits : $century - 100 + (int) $digits;
+            return $strict ? null : $century - 100 + (int) $digits;
         };
         $build = fn (?int $year, int $month, int $day): ?string => $year !== null && checkdate($month, $day, $year)
             ? sprintf('%04d-%02d-%02d', $year, $month, $day)
@@ -440,7 +540,8 @@ final class RegistryFields
             $read = [];
             foreach ($rows as $index => $row) {
                 if (array_key_exists($field, $row)) {
-                    $read[$index] = self::isoDate((string) ($row[$field] ?? ''), $latest[$index]);
+                    // A two-digit year after the registration is not moved back a century (isoDate strict).
+                    $read[$index] = self::isoDate((string) ($row[$field] ?? ''), $latest[$index], strict: $field !== 'date_of_reg');
                 }
             }
             $months = array_count_values(array_map(fn (string $iso) => substr($iso, 0, 7), array_filter($read)));
@@ -452,8 +553,8 @@ final class RegistryFields
                 $iso ??= self::repairedDate($value, $usual, $latest[$index]);
                 // Saved with a two-digit year read in the wrong century (2025 on a
                 // 1957 entry): nothing in an entry is later than its registration.
-                if ($iso !== null && $field !== 'date_of_reg' && $latest[$index] !== null && (int) substr($iso, 0, 4) > $latest[$index]) {
-                    $iso = sprintf('%04d', (int) substr($iso, 0, 4) - 100).substr($iso, 4);
+                if ($iso !== null && $field !== 'date_of_reg') {
+                    $iso = self::inRegistrationCentury($iso, $latest[$index]);
                 }
                 if ($iso !== null && $iso !== $value) {
                     $changes[$index][$field] = $iso;
@@ -493,18 +594,37 @@ final class RegistryFields
 
         $shown = [];
         foreach ($dated as [$id, $value, $isRegistration]) {
-            $iso = self::isoDate($value, $registered);
+            $iso = self::isoDate($value, $registered, strict: ! $isRegistration);
+            // Nothing in an entry is later than its registration (a "25" is 1925, not 2025).
+            if ($iso !== null && ! $isRegistration) {
+                $iso = self::inRegistrationCentury($iso, $registered);
+            }
             if ($iso === null) {
                 continue;
-            }
-            // Nothing in an entry is later than its registration (a "25" is 1925, not 2025).
-            if (! $isRegistration && $registered !== null && (int) substr($iso, 0, 4) > $registered) {
-                $iso = sprintf('%04d', (int) substr($iso, 0, 4) - 100).substr($iso, 4);
             }
             $shown[$id] = $iso;
         }
 
         return $shown;
+    }
+
+    /**
+     * A date saved in the wrong century put back in its registration's: 2025-02-11
+     * on an entry registered in 1957 is 1925-02-11. A date that would still be
+     * after the registration, or would leave that century (1958 on a 1957 entry
+     * is not 1858), is a misread: null, so it is left as it is, to be checked.
+     */
+    private static function inRegistrationCentury(string $iso, ?int $registered): ?string
+    {
+        $year = (int) substr($iso, 0, 4);
+        if ($registered === null || $year <= $registered) {
+            return $iso;
+        }
+        $back = $year - 100;
+
+        return $back <= $registered && intdiv($back, 100) === intdiv($registered, 100)
+            ? sprintf('%04d', $back).substr($iso, 4)
+            : null;
     }
 
     /** A value as a download writes it: a date field as YYYY-MM-DD where it can be, all capitals. */
