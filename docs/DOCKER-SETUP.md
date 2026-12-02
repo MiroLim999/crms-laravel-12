@@ -22,7 +22,7 @@ Good to know:
 
 - Before `migrate` runs, the worker may show `Restarting`. That is normal.
 - A new install has **no scanning layouts**. Build Book of Birth, Death and Marriage in the template builder before the first scan.
-- **Linux, upgrading from an older CRMS:** its containers ran as root, so files they wrote may belong to root. `docker-start.sh` says so; hand them over with `sudo chown -R 1000:1000 docker-data/storage ml/models`.
+- **Upgrading from an older CRMS (any computer):** its containers ran as root, so files they wrote in `docker-data/storage` and `ml/models` may still belong to root, and the new containers (user `crms`, number 1000) cannot write them. The start script hands them over by itself on every start (only the owner changes; nothing is deleted).
 - The first visit opens **Set up CRMS**, which asks for a **setup token**. See it with `docker compose exec web php artisan crms:setup-token`. It stops working once the account is made.
 - `docker compose ps` should show `crms-ocr-1` and `crms-mysql-1` as `Up (healthy)`.
 - Docker Desktop is free for personal use, education and small businesses. Larger companies may need a paid subscription.
@@ -247,6 +247,7 @@ It refuses a backup that was changed or damaged since it was made. Every table i
 | A scan waits forever | Worker is not running. Run `docker compose ps` and `docker compose logs worker`. |
 | **OCR service offline** | Reader is still starting. Wait a minute and reload. Still offline: `docker compose logs ocr`. |
 | Windows: WSL or virtualization missing | Enable virtualization in the BIOS, restart, run `wsl --update`. |
+| **Server error** on Detect page or 4 corners in the Template Builder, or on Scan with OCR; `laravel.log ... Permission denied` | Files an older CRMS left to root. Run the start script again (`docker-start.ps1` / `docker-start.sh`): it hands them back to the containers. By hand: `docker run --rm --user root --entrypoint chown -v "${PWD}\docker-data\storage:/s" crms-app -R 1000:1000 /s` (Mac: `"$PWD/docker-data/storage:/s"`). Check: `docker compose exec web sh -c "touch storage/app/private/.t && echo WRITE-OK; rm -f storage/app/private/.t"`. |
 | Mac: scans stop halfway or a container keeps restarting | Docker → **Settings → Resources → Memory**: 8 GB or more. |
 | A PDF will not open in the Template Builder or the scan workspace: `Setting up fake worker failed: Failed to fetch dynamically imported module ... pdf.worker.min.mjs` | The web server sent PDF.js's worker as the wrong file type (nginx has no type for `.mjs`). Fixed in `docker/nginx/crms.conf`: update, then `docker compose up -d --build`, and reload the page with the cache cleared (Cmd+Shift+R). Check with `curl -sI http://localhost:8080/vendor/pdfjs/pdf.worker.min.mjs`: it must say `200` and `Content-Type: text/javascript`. |
 

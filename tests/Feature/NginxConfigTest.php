@@ -43,6 +43,28 @@ class NginxConfigTest extends TestCase
         );
     }
 
+    /**
+     * An older CRMS's containers ran as root: files they left in docker-data/storage
+     * and ml/models stop the new ones (user crms, 1000) from saving a page, a sample
+     * or a log line ("Server error"). Both start scripts hand them back on every start.
+     */
+    public function test_both_start_scripts_hand_old_root_files_back_to_the_containers_user(): void
+    {
+        foreach (['docker-start.ps1', 'docker-start.sh'] as $script) {
+            $text = (string) file_get_contents(base_path($script));
+
+            $this->assertStringContainsString('--user root --entrypoint sh', $text, $script);
+            $this->assertStringContainsString('find /crms/storage /crms/models ! -uid 1000 -print -quit', $text, $script);
+            $this->assertStringContainsString('chown -R 1000:1000 /crms/storage /crms/models', $text, $script);
+            // With the local app image: nothing to download on an offline computer.
+            $this->assertStringContainsString(' crms-app -c ', $text, $script);
+        }
+
+        // The users the images run as are the number the scripts hand the files to.
+        $this->assertStringContainsString('ARG APP_UID=1000', (string) file_get_contents(base_path('docker/app/Dockerfile')));
+        $this->assertStringContainsString('ARG APP_UID=1000', (string) file_get_contents(base_path('docker/ocr/Dockerfile')));
+    }
+
     public function test_the_pdf_worker_path_the_scripts_ask_for_is_the_one_the_build_copies_and_the_image_keeps(): void
     {
         $path = '/vendor/pdfjs/pdf.worker.min.mjs';
