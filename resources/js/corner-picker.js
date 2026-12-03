@@ -227,10 +227,14 @@ export class CornerPicker {
         };
         this.points.forEach((point, index) => addDot(point, 'corner', index));
         this.extras.forEach((point, index) => addDot(point, 'extra', index));
-        this.polygon.setAttribute('points', cornerOutline(this.points, this.complete ? this.extras : [], this.aspect())
-            .map(([x, y]) => `${x * 100},${y * 100}`).join(' '));
+        this.polygon.setAttribute('points', this.outline().map(([x, y]) => `${x * 100},${y * 100}`).join(' '));
         this.element.classList.toggle('is-closed', this.complete);
         this.onChange();
+    }
+
+    /** The lit-up area, in order round it. */
+    outline() {
+        return cornerOutline(this.points, this.complete ? this.extras : [], this.aspect());
     }
 
     /** Where the pointer is on the page, as page fractions (kept on the page). */

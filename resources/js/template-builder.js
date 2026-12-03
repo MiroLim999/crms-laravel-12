@@ -24,6 +24,7 @@ import {
     isColumn,
     ledgerGridProblems,
     mergeFieldsIntoTable,
+    refitBends,
     remapRuledYs,
     respaceTilts,
     rowsWithinFrame,
@@ -34,6 +35,7 @@ import { attachMarqueeSelection } from './marquee-selection';
 import { RowLineLayer, rowKey } from './row-lines';
 import { CornerPicker, outlineGrid, suggestedColumns, suggestedRows } from './corner-picker';
 import { SnapWave } from './snap-wave';
+import { ColumnDots, columnKey, columnStepText, placeColumn, placedNote } from './column-place';
 import {
     nonNegativeInteger,
     positiveInteger,
@@ -235,6 +237,8 @@ let rowSpans = fitSpans(config.initialRuledSpans, ruledYs.length);
 // Kept as sent until the columns are known (see bendCount).
 let rowBends = Array.isArray(config.initialRuledBends) ? config.initialRuledBends : [];
 const baselineRowBendsRaw = Array.isArray(config.baselineRuledBends) ? config.baselineRuledBends : [];
+// The columns the row lines' bends were last held for.
+let bendLayout = [];
 
 /** The table's columns, left to right, as {l, r} page fractions: where each line's pieces and squares go. */
 function bendColumns(boxes = marker.toJSON()) {
@@ -257,6 +261,8 @@ let printedLines = null;
 let cornerPicking = null;
 // The outline last drawn on each sample page, brought back next time.
 const cornerMemory = new Map();
+// A column being added by its corners (see "a column placed"): {name, dots}, or null.
+let columnPlacing = null;
 // Fit grid at work, and the grid it is placing (lines for the light to run over).
 let cornersFitting = false;
 let cornersPreview = null;
@@ -401,6 +407,15 @@ function handleMarkerChange(boxes) {
         estimatedYs = new Set();
     }
     previousMarkerCount = boxes.length;
+
+    // A column added or deleted: the row lines keep their curves. (Bends that came
+    // with these columns already, from Detect or Manual outline, are left as they are.)
+    const layout = bendColumns(boxes);
+    if (!restoringHistory && layout.length !== bendLayout.length
+        && rowBends.some((bend) => Array.isArray(bend) && bend.length === bendLayout.length)) {
+        rowBends = refitBends(rowBends, bendLayout, layout);
+    }
+    bendLayout = layout;
 
     // Before recording: carrying the row lines along is part of this change.
     followTable(boxes);
@@ -982,7 +997,7 @@ function addNeededColumns(fields) {
     for (const field of fields) {
         newFieldInput.value = neededLabel(field.key);
         // Stops at the first that cannot be added (too many fields, a name taken): it says why.
-        if (!addPendingField()) break;
+        if (!addPendingField({ place: fields.length === 1 })) break;
     }
     newFieldInput.value = pending;
 }
@@ -1372,6 +1387,8 @@ function clearBuilderError() {
 function undoLayoutChange() {
     const previous = history.undo();
     if (!previous) return;
+    // A note about the change being taken back no longer holds.
+    showCornersNote(null);
 
     restoringHistory = true;
     groupingModeInput.value = previous.groupingMode;
@@ -1499,7 +1516,12 @@ function withNewColumn(boxes, props) {
     return added;
 }
 
-function addPendingField() {
+/**
+ * The name typed, added to the page. `place`: on a table over an open sample the
+ * new column's corners are clicked on the page first (see "a column placed"); else,
+ * and when saving, it goes where there is room.
+ */
+function addPendingField({ place = false } = {}) {
     const name = newFieldInput.value.trim();
     if (!name) return true;
 
@@ -1518,6 +1540,12 @@ function addPendingField() {
     // A page with a table: what is added is one more column (marked Col, read line by
     // line in the rows), never on top of another (see withNewColumn).
     if (ledgerColumns(boxes).length > 0 && ruledYs.length >= 2) {
+        if (place && sampleLoaded) {
+            newFieldInput.value = '';
+            clearBuilderError();
+            startColumnPlacing(name);
+            return true;
+        }
         const added = withNewColumn(boxes, { name });
         newFieldInput.value = '';
         clearBuilderError();
@@ -1866,13 +1894,13 @@ selectAllInput.addEventListener('change', () => {
 });
 
 element('addFieldBtn', HTMLButtonElement).addEventListener('click', () => {
-    if (addPendingField()) newFieldInput.focus();
+    if (addPendingField({ place: true }) && !columnPlacing) newFieldInput.focus();
 });
 
 newFieldInput.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter') return;
     event.preventDefault();
-    if (addPendingField()) newFieldInput.focus();
+    if (addPendingField({ place: true }) && !columnPlacing) newFieldInput.focus();
 });
 
 fileInput.addEventListener('change', () => openSample(fileInput.files?.[0]));
@@ -2129,6 +2157,12 @@ window.addEventListener('beforeunload', (event) => {
 });
 
 form.addEventListener('submit', (event) => {
+    // A column half placed would be left out of the saved layout without a word.
+    if (columnPlacing) {
+        event.preventDefault();
+        showBuilderError(`Finish the column “${columnPlacing.name}” (Add column) or cancel it, then save.`);
+        return;
+    }
     if (!addPendingField() || !validateFields()) {
         event.preventDefault();
         return;
@@ -3041,6 +3075,93 @@ async function detectLedgerGrid() {
 
 element('detectGridBtn', HTMLButtonElement).addEventListener('click', detectLedgerGrid);
 
+// ------------------------------------------------------- a column placed
+// A column added to a table over a sample, as the Align step does it: its four
+// corners are clicked on the page as for Manual outline, and more dots
+// double-clicked where its side lines bend (column-place.js). One undo step.
+
+function showColumnStep() {
+    if (!columnPlacing) return;
+    const { dots } = columnPlacing;
+    element('columnStep').textContent = columnStepText(dots, columnPlacing.name);
+    element('columnAddBtn', HTMLButtonElement).disabled = !dots.complete;
+    element('columnClearBtn', HTMLButtonElement).classList.toggle('d-none', dots.points.length === 0);
+}
+
+function startColumnPlacing(name) {
+    stopCornerPicking();
+    showCornersNote(null);
+    marker.clearSelection();
+    if (selectedRule !== null || allRulesSelected) selectRule(null);
+    // Both pages side by side: zoom onto the page being edited first, so the clicks land on it.
+    if (twoPage && focusedZoom === null && Math.abs(marker.zoom - 1) <= 0.01) focusActivePage();
+
+    const dots = new ColumnDots({
+        overlay,
+        aspect: pageAspect,
+        onChange: () => showColumnStep(),
+        onNotice: (message) => showBuilderError(message),
+    });
+    columnPlacing = { name, dots };
+    element('columnTitle').textContent = `New column “${name}”`;
+    element('columnBar').classList.remove('d-none');
+    showColumnStep();
+}
+
+function stopColumnPlacing() {
+    if (!columnPlacing) return;
+    columnPlacing.dots.destroy();
+    columnPlacing = null;
+    element('columnBar').classList.add('d-none');
+}
+
+/** Add column: put between the two lines, columns under it narrowed. */
+function placeLedgerColumn() {
+    if (!columnPlacing?.dots.complete) return;
+    const { name, dots } = columnPlacing;
+    const boxes = marker.toJSON();
+    // The fields may have changed in the panel while the lines were placed.
+    if (boxes.length >= maxFields) {
+        showBuilderError(`A layout can contain at most ${maxFields} fields.`);
+        return;
+    }
+    if (boxes.some((box) => box.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase())) {
+        showBuilderError(`A field named “${name}” already exists.`);
+        return;
+    }
+    const placed = placeColumn({
+        boxes,
+        column: { name, kind: 'column', personGroup: null, personFieldOrder: null },
+        left: dots.lines[0],
+        right: dots.lines[1],
+        rows: ruledYs,
+        tilts: rowTilts,
+        spans: fitSpans(rowSpans, ruledYs.length),
+        bends: fitBends(rowBends, ruledYs.length, bendColumns(boxes).length),
+        aspect: pageAspect(),
+    });
+    if (placed.error) {
+        showBuilderError(placed.error);
+        return;
+    }
+
+    stopColumnPlacing();
+    clearBuilderError();
+    // Set before the markers: recorded with them as one undo step.
+    rowSpans = placed.spans;
+    rowBends = placed.bends;
+    replaceBoxes(placed.boxes);
+    marker.selectIndexes([placed.index]);
+    showCornersNote(placedNote(placed, name));
+}
+
+element('columnAddBtn', HTMLButtonElement).addEventListener('click', placeLedgerColumn);
+element('columnCancelBtn', HTMLButtonElement).addEventListener('click', stopColumnPlacing);
+element('columnClearBtn', HTMLButtonElement).addEventListener('click', () => columnPlacing?.dots.clear());
+window.addEventListener('keydown', (event) => {
+    if (columnPlacing) columnKey(event, columnPlacing.dots, { add: placeLedgerColumn, cancel: stopColumnPlacing });
+}, true);
+
 // ------------------------------------------------------- 4 corners
 // For a sample Detect cannot read (rules worn faint, broken, or curled near the
 // spine), as the scan workspace's Align step does it: the admin clicks the
@@ -3132,6 +3253,7 @@ function startCornerPicking() {
         return;
     }
     if (cornerPicking) return;
+    stopColumnPlacing();
     clearBuilderError();
     showCornersNote(null);
     marker.clearSelection?.();
@@ -3174,7 +3296,9 @@ function setCornersFitted(fitted) {
     close.title = fitted ? 'Close the outline (Esc)' : 'Leave without changing the grid (Esc)';
 }
 
+// Also puts away a column being placed: whatever leaves the outline leaves that too.
 function stopCornerPicking() {
+    stopColumnPlacing();
     if (!cornerPicking) return;
     if (cornerPicking.complete) {
         cornerMemory.set(cornerPicking.memoryKey, {
@@ -3679,8 +3803,8 @@ new ResizeObserver(() => {
 // the markers under it are for working once it is in view.
 element('docMainPage').addEventListener('pointerdown', (event) => {
     if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    // Clicking the table's corners ("4 corners"): every click is a corner.
-    if (cornerPicking) return;
+    // Clicking the table's corners ("4 corners") or a new column's: every click is a dot.
+    if (cornerPicking || columnPlacing) return;
     // Already in focus (even where the fit lands near 100%): work on the page.
     if (!twoPage || focusedZoom !== null || Math.abs(marker.zoom - 1) > 0.01) return;
     if (event.target instanceof Element && event.target.closest('.doc-spread__label')) return;

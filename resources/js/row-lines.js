@@ -279,10 +279,10 @@ export class RowLineLayer {
             const left = column.l > l + 0.002 || startEnd;
             const right = column.r < r - 0.002 || finishEnd;
             const width = column.r - column.l;
-            // An edge between two columns may sit sideways of where the column's box has it;
-            // the table's own outer edges stay (they go with the columns and the line's grips).
-            const sl = left && !startEnd ? settled[c][0] : 0;
-            const sr = right && !finishEnd ? settled[c][1] : 0;
+            // An edge may sit sideways of where the column's box has it. (The squares only
+            // slide edges between columns; an outer edge is moved by placing a new column.)
+            const sl = left ? settled[c][0] : 0;
+            const sr = right ? settled[c][1] : 0;
             const xa = baseA + sl;
             const xb = baseB + sr;
             pieces.push({
@@ -344,8 +344,9 @@ export class RowLineLayer {
             if (piece.right) handles.push({ x: piece.xb, dy: piece.dr, refs: [[piece.column, 1]], end: piece.finishEnd ? 'r' : null, base: piece.baseB });
         });
         // The line's own ends, where no column's piece already starts or finishes it.
-        if (!line.length || line[0].x > l + 1e-6) line.unshift({ x: l, y: at(l, 0) });
-        if (line[line.length - 1].x < r - 1e-6) line.push({ x: r, y: at(r, 0) });
+        const pieces = this.piecesOf(index);
+        if (!line.length || (!pieces.some((piece) => piece.startEnd) && line[0].x > l + 1e-6)) line.unshift({ x: l, y: at(l, 0) });
+        if (!pieces.some((piece) => piece.finishEnd) && line[line.length - 1].x < r - 1e-6) line.push({ x: r, y: at(r, 0) });
 
         const joined = [];
         handles.forEach((handle) => {
@@ -481,6 +482,11 @@ export class RowLineLayer {
     /** The pointer moved over the page: show the squares of the line it is near. */
     track(event) {
         if (this.dragging || this.state.locked || !this.paths.length) return;
+        // Nor do the lines' squares show under those dots.
+        if (event.target instanceof Element && event.target.closest('.corner-picker')) {
+            this.setNear(null);
+            return;
+        }
         const box = this.overlay.getBoundingClientRect();
         if (box.width < 1 || box.height < 1) return;
         this.setNear(this.lineNear((event.clientX - box.left) / box.width, (event.clientY - box.top) / box.height, box));
@@ -517,6 +523,8 @@ export class RowLineLayer {
     addOrRemovePoint(event) {
         if (this.state.locked || !this.state.rows.length) return;
         const target = event.target instanceof Element ? event.target : null;
+        // Dots being placed over the page (Manual outline, a new column) take their own double-clicks.
+        if (target?.closest('.corner-picker')) return;
         const square = target?.closest('.row-line__bend');
         if (square) {
             event.preventDefault();

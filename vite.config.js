@@ -39,6 +39,8 @@ export default defineConfig({
                 // with the Template Builder, and the layer drawn over the page.
                 'resources/js/ledger-grid.js',
                 'resources/js/row-lines.js',
+                // A column placed by clicking its lines (Align step, + Column).
+                'resources/js/column-place.js',
                 // The glow over the grid while Snap to table works (Align step).
                 'resources/js/snap-wave.js',
                 // The value checks Verify runs from each template field's settings.

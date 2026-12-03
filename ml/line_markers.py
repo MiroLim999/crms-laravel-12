@@ -806,6 +806,14 @@ def _rows_in_column(column, ruled):
     return None if len(rows) == len(ruled) - 1 else rows
 
 
+def _rows_at(ruled, paths, x):
+    """The row lines' heights at x: along the bent or turned lines when drawn
+    (paths: (xs, ys) pairs), else as ruled (their height at the page's middle)."""
+    if not paths or len(paths) != len(ruled):
+        return ruled
+    return [float(np.interp(x, xs, ys)) for xs, ys in paths]
+
+
 def _keep_shortened_columns(before, after):
     """`after` (a fitted grid) with the columns the user shortened in Align still shortened.
 
@@ -2540,7 +2548,9 @@ def process_page(page_path, geometry, out_dir, detector=kraken_lines, debug=None
         if has_table:
             removed = _removed_columns(columns, dividers, centre_y, row_height)
             for column in columns:
-                column["rows"] = _rows_in_column(column, ruled)
+                # Row lines drawn bent are measured where they cross this column.
+                column["rows"] = _rows_in_column(
+                    column, _rows_at(ruled, paths, (column["left"] + column["right"]) / 2))
 
         if not has_table:
             # No table: any long printed line (a ruled notebook page, a form's

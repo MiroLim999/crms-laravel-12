@@ -567,7 +567,10 @@ test('columnEdgePaths gives the edges a square moved as points top to bottom, an
     const swapped = columnEdgePaths([0.3, 0.6], [columns[1], columns[0]], { bends });
     assert.deepEqual(swapped[1][1], edges[0][1]);
     assert.deepEqual(swapped[0][0], edges[1][0]);
-    // The table's own outer edges are not moved sideways, whatever the data says.
+    // A table's outer edge that was moved (a column placed at its end) is cut along too.
     const outer = [[[0, 0, [], [0.05, 0]], [0, 0]], null];
-    assert.equal(columnEdgePaths([0.3, 0.6], columns, { bends: outer }), null);
+    const [[left, right]] = columnEdgePaths([0.3, 0.6], columns, { bends: outer });
+    assert.ok(Math.abs(left[0][0] - (columns[0].x + 0.05)) < 1e-9);
+    assert.ok(Math.abs(left[1][0] - columns[0].x) < 1e-9);
+    assert.equal(right, null);
 });
