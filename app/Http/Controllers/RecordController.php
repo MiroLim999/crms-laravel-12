@@ -8,8 +8,6 @@ use App\Support\FileVault;
 use App\Models\DocumentTypeDefinition;
 use App\Models\RecordField;
 use App\Models\RecordPage;
-use App\Models\ScanBatch;
-use App\Models\ScanBatchPage;
 use App\Services\AuditLogger;
 use App\Support\CsvCell;
 use App\Support\RegistryFields;
@@ -41,9 +39,6 @@ class RecordController extends Controller
 {
     /** The most records one download joins (Download ticked, or Download all / these). */
     public const EXPORT_LIMIT = 1000;
-
-    /** See batchesKeptSince(): false until asked. */
-    private \Illuminate\Support\Carbon|false|null $batchesKeptSince = false;
 
     public function __construct(private readonly RecordFieldGrouper $fieldGrouper) {}
 
@@ -82,12 +77,11 @@ class RecordController extends Controller
                 'documentTypeDefinition',
                 fn ($typeQuery) => $typeQuery->where('key', $type),
             ))
-            // The records one batch saved (its pages know their record), or those saved
-            // one file at a time since batches are kept (older ones cannot be told apart).
+            // The records one batch saved, or those saved one file at a time (each
+            // record keeps which: the batches themselves are deleted after a while).
             ->when($filters['batch'] ?? null, fn ($q, $batch) => $batch === 'single'
-                ? $q->whereNotIn('id', ScanBatchPage::query()->select('record_id')->whereNotNull('record_id'))
-                    ->where('submitted_at', '>=', $this->batchesKeptSince() ?? now()->addYear())
-                : $q->whereIn('id', ScanBatchPage::query()->select('record_id')->where('scan_batch_id', (int) $batch)->whereNotNull('record_id')))
+                ? $q->where('saved_from', 'single')
+                : $q->where('scan_batch_id', (int) $batch))
             // A book of a register type: the records with entries in it.
             ->when(
                 ($filters['book'] ?? null) !== null && RegistryFields::model((string) ($filters['type'] ?? '')) !== null,
@@ -209,13 +203,6 @@ class RecordController extends Controller
             ->get(['record_id', 'page_no', 'line_column', 'line_row', 'verified_value'])
             ->groupBy('record_id');
         $extraPages = RecordPage::query()->whereIn('record_id', $ids)->get(['record_id', 'source_page'])->groupBy('record_id');
-        // The batch each one was saved from (its pages know their record).
-        $batchOf = ScanBatchPage::query()
-            ->whereIn('record_id', $ids)
-            ->join('scan_batches', 'scan_batches.id', '=', 'scan_batch_pages.scan_batch_id')
-            ->get(['scan_batch_pages.record_id', 'scan_batches.id as batch_id', 'scan_batches.created_at as batch_created'])
-            ->keyBy('record_id');
-        $keptSince = $this->batchesKeptSince();
         // The register book(s) each one's entries are in (birth, death, marriage), so
         // the list says which book downloads it, or that none does (saved before the
         // register tables were kept).
@@ -228,7 +215,7 @@ class RecordController extends Controller
             ->groupBy('civil_record_id')
             ->map(fn ($rows) => $rows->pluck('book_no')->map(fn ($book) => (string) $book)->unique()->sort(SORT_NATURAL)->values()->all());
 
-        return $page->mapWithKeys(function (CivilRecord $record) use ($people, $lines, $extraPages, $batchOf, $keptSince, $booksOf) {
+        return $page->mapWithKeys(function (CivilRecord $record) use ($people, $lines, $extraPages, $booksOf) {
             $count = (int) ($people[$record->getKey()] ?? 0);
             $titleField = $record->fields->first();
 
@@ -264,9 +251,8 @@ class RecordController extends Controller
             $file = filled($record->source_name) ? $record->source_name.($pages ? " · {$pages}" : '') : null;
             $register = $count > 1 && $file !== null;
 
-            $fromBatch = $batchOf[$record->getKey()] ?? null;
-            $source = $fromBatch ? 'batch'
-                : ($keptSince !== null && $record->submitted_at !== null && $record->submitted_at->gte($keptSince) ? 'single' : 'unknown');
+            $fromBatch = $record->saved_from === 'batch' && $record->scan_batch_id !== null;
+            $source = $fromBatch ? 'batch' : ($record->saved_from === 'single' ? 'single' : 'unknown');
 
             return [$record->getKey() => [
                 'title' => $register ? $file : $record->title(),
@@ -279,60 +265,37 @@ class RecordController extends Controller
                     ? ($booksOf[$record->getKey()] ?? [])
                     : null,
                 'batch' => $fromBatch ? [
-                    'id' => (int) $fromBatch->batch_id,
-                    'label' => LocalTime::format(\Illuminate\Support\Carbon::parse($fromBatch->batch_created), 'j M, g:i a'),
+                    'id' => $record->scan_batch_id,
+                    'label' => LocalTime::format($record->scan_batch_started_at, 'j M, g:i a'),
                 ] : null,
             ]];
         })->all();
     }
 
     /**
-     * Since when a batch is kept on the server, so a record saved since then
-     * without one was saved one file at a time. Null: no batch yet.
-     */
-    private function batchesKeptSince(): ?\Illuminate\Support\Carbon
-    {
-        // Asked once per request (never kept between requests: batches come and go).
-        if ($this->batchesKeptSince === false) {
-            $first = ScanBatch::query()->min('created_at');
-            $this->batchesKeptSince = $first ? \Illuminate\Support\Carbon::parse($first) : null;
-        }
-
-        return $this->batchesKeptSince;
-    }
-
-    /**
      * Batches that saved records, newest first, for the archive's Batch filter:
      * "22 Nov 2026, 1:13 am · 4 records". The one picked stays in the list.
+     * Read from the records, so a batch stays listed after it is deleted.
      *
      * @return list<array{id: int, label: string}>
      */
     private function savedBatches(?int $picked): array
     {
-        return ScanBatch::query()
-            ->whereHas('pages', fn ($pages) => $pages->whereNotNull('record_id'))
-            ->withCount(['pages as saved_records' => fn ($pages) => $pages
-                ->whereNotNull('record_id')
-                ->select(DB::raw('count(distinct record_id)'))])
-            ->latest('id')
-            ->limit(50)
-            ->get(['id', 'created_at'])
-            ->when($picked !== null, function ($batches) use ($picked) {
-                if ($batches->contains('id', $picked)) {
-                    return $batches;
-                }
-                $one = ScanBatch::query()
-                    ->withCount(['pages as saved_records' => fn ($pages) => $pages
-                        ->whereNotNull('record_id')
-                        ->select(DB::raw('count(distinct record_id)'))])
-                    ->find($picked, ['id', 'created_at']);
+        $query = fn () => CivilRecord::query()
+            ->whereNotNull('scan_batch_id')
+            ->selectRaw('scan_batch_id, min(scan_batch_started_at) as scan_batch_started_at, count(*) as saved_records')
+            ->groupBy('scan_batch_id');
 
-                return $one ? $batches->push($one) : $batches;
-            })
-            ->map(fn (ScanBatch $batch) => [
-                'id' => $batch->getKey(),
-                'label' => LocalTime::format($batch->created_at, 'j M Y, g:i a')
-                    .' · '.$batch->saved_records.' '.str('record')->plural($batch->saved_records),
+        $batches = $query()->orderByDesc('scan_batch_id')->limit(50)->get();
+        if ($picked !== null && ! $batches->contains('scan_batch_id', $picked)) {
+            $batches = $batches->concat($query()->where('scan_batch_id', $picked)->get());
+        }
+
+        return $batches
+            ->map(fn (CivilRecord $batch) => [
+                'id' => $batch->scan_batch_id,
+                'label' => LocalTime::format($batch->scan_batch_started_at, 'j M Y, g:i a')
+                    .' · '.$batch->saved_records.' '.str('record')->plural((int) $batch->saved_records),
             ])
             ->values()
             ->all();

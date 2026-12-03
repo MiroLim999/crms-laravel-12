@@ -462,6 +462,7 @@ class DocumentScanController extends Controller
                     'source_page' => $source['page'],
                     'source_page_count' => $source['page_count'],
                     'source_hash' => $source['hash'],
+                    ...$this->savedFrom($request, $validated),
                     'ocr_model_key' => $validated['ocr_model_key'],
                     'created_by' => $request->user()->getKey(),
                     'submitted_by' => $request->user()->getKey(),
@@ -639,6 +640,32 @@ class DocumentScanController extends Controller
         return redirect()
             ->to($redirect)
             ->with('success', $message);
+    }
+
+    /**
+     * Where a record being saved comes from, kept on the record itself. The
+     * workspace sends scan_batch_id only for a batch's files. A batch that is
+     * not the user's, or is gone, leaves it unknown.
+     *
+     * @param  array<string, mixed>  $validated
+     * @return array{saved_from?: string, scan_batch_id?: int, scan_batch_started_at?: \Illuminate\Support\Carbon}
+     */
+    private function savedFrom(Request $request, array $validated): array
+    {
+        if (empty($validated['scan_batch_id'])) {
+            return ['saved_from' => 'single'];
+        }
+
+        $batch = ScanBatch::query()
+            ->whereKey((int) $validated['scan_batch_id'])
+            ->where('user_id', $request->user()->getKey())
+            ->first();
+
+        return $batch === null ? [] : [
+            'saved_from' => 'batch',
+            'scan_batch_id' => $batch->getKey(),
+            'scan_batch_started_at' => $batch->created_at,
+        ];
     }
 
     /**

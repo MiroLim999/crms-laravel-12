@@ -447,6 +447,10 @@ class ScanBatchTest extends TestCase
         $linked = $batch->pages()->where('client_key', 'p1')->firstOrFail();
         $this->assertSame($record->getKey(), $linked->record_id);
         $this->assertSame('imported', $linked->status);
+        // The record itself keeps the batch: the batch is deleted after a while.
+        $this->assertSame('batch', $record->saved_from);
+        $this->assertSame($batch->getKey(), $record->scan_batch_id);
+        $this->assertTrue($batch->created_at->equalTo($record->scan_batch_started_at));
         $this->assertNull($batch->pages()->where('client_key', 'p3')->firstOrFail()->record_id);
 
         // A resumed batch lists it as saved, with its link.

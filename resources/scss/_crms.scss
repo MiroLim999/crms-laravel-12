@@ -241,10 +241,47 @@ textarea,
 }
 
 
+// Saved Records' filters. Search keeps a line to itself until 1850px: with
+// everything on one line, the words, the batch and the dates were cut off.
+.records-filters__search .d-flex {
+  max-inline-size: 44rem;
+}
+
+.records-filters__q {
+  flex: 1 1 14rem;
+  inline-size: auto;
+  min-inline-size: 0;
+}
+
+@media (min-width: 1200px) {
+  // A batch's name is the longest thing to show.
+  .row > .records-filters__batch {
+    flex-grow: 1.4;
+  }
+
+  // A whole yyyy-mm-dd and its calendar button.
+  .row > .records-filters__date {
+    min-inline-size: 12rem;
+  }
+}
+
+@media (min-width: 1850px) {
+  .row > .records-filters__search {
+    inline-size: 34%;
+  }
+}
+
 // Saved Records' From / To: a yyyy-mm-dd text box with a calendar button. The browser's
 // own date box only opens the calendar: unseen, at the button, so the calendar opens there.
 .records-date {
   position: relative;
+
+  // The calendar button is part of the box: slim, with the box's own border.
+  .input-group .btn {
+    padding-inline: .625rem;
+    // The same mix as --bs-input-border-color, which only the inputs carry.
+    border-color: color-mix(in sRGB, var(--bs-base-color) 22%, var(--bs-paper-bg));
+  }
 }
 
 .records-date__picker {

@@ -207,6 +207,9 @@ class DocumentUploadWorkflowTest extends TestCase
         ]);
 
         $record = CivilRecord::firstOrFail();
+        // No batch sent: saved as a single file, whatever batches exist.
+        $this->assertSame('single', $record->saved_from);
+        $this->assertNull($record->scan_batch_id);
         Storage::disk('local')->assertExists($record->scan_path);
     }
 
