@@ -153,7 +153,8 @@
                             <div class="dropdown">
                                 <button type="button"
                                     class="btn btn-sm btn-outline-secondary dropdown-toggle marker-help-button"
-                                    data-bs-toggle="dropdown" aria-expanded="false" aria-label="Show editor shortcuts">
+                                    data-bs-toggle="dropdown" aria-expanded="false" aria-label="Show editor shortcuts"
+                                    title="Shortcuts">
                                     <i class="icon-base bx bx-terminal icon-sm me-1" aria-hidden="true"></i>
                                     <span>Shortcuts</span>
                                 </button>
@@ -225,8 +226,8 @@
                             </div>
 
                             <button type="button" class="btn btn-sm btn-outline-primary marker-snap-button"
-                                id="snapTableBtn"
-                                title="Fit the column and row markers onto the page's printed table lines">
+                                id="snapTableBtn" aria-label="Snap to table"
+                                title="Snap to table: fit the column and row markers onto the page's printed table lines">
                                 <i class="icon-base bx bx-grid-alt icon-sm me-1" aria-hidden="true"></i>
                                 <span id="snapTableLabel">Snap to table</span>
                             </button>
@@ -234,13 +235,15 @@
                                  then Set scan area bends the columns and row lines onto the page from there. --}}
                             <button type="button" class="btn btn-sm btn-outline-primary marker-corners-button d-none"
                                 id="cornersSnapBtn"
-                                title="Snap not working? Click the table's 4 corners, double-click to add dots where the page curls, then Set scan area: only the area inside is scanned">
-                                <i class="icon-base bx bx-border-outer icon-sm me-1" aria-hidden="true"></i>
+                                aria-label="Manual outline"
+                                title="Manual outline. Snap not working? Click the table's 4 corners, double-click to add dots where the page curls, then Set scan area: only the area inside is scanned">
+                                <i class="icon-base bx bx-radio-circle-marked icon-sm me-1" aria-hidden="true"></i>
                                 <span>Manual outline</span>
                             </button>
 
                             <button type="button" class="btn btn-sm btn-outline-secondary marker-reset-button"
-                                id="resetFieldsBtn" title="Restore the original template fields and document view" disabled>
+                                id="resetFieldsBtn" title="Reset: restore the original template fields and document view" aria-label="Reset"
+                                disabled>
                                 <i class="icon-base bx bx-refresh icon-sm me-1" aria-hidden="true"></i>
                                 <span>Reset</span>
                             </button>

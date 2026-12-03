@@ -158,7 +158,7 @@
                                 <button type="button" class="btn btn-sm btn-outline-primary template-corners-button" id="cornersGridBtn"
                                         aria-pressed="false"
                                         title="Detect not working? Click the table's 4 corners, double-click to add dots where the page curls, then Fit grid">
-                                    <i class="icon-base bx bx-border-outer icon-sm" aria-hidden="true"></i>
+                                    <i class="icon-base bx bx-radio-circle-marked icon-sm" aria-hidden="true"></i>
                                     <span>Manual outline</span>
                                 </button>
                                 <button type="button" class="btn btn-sm btn-outline-secondary marker-reset-button" id="resetFieldsBtn"

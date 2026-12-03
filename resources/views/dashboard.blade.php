@@ -232,13 +232,6 @@
                             <strong>{{ number_format($quality['below_threshold']) }}</strong> {{ $belowNoun }} below {{ $quality['threshold'] }}%
                         </span>
                     </div>
-                    {{-- Confidence is the OCR's own guess, not accuracy: say what was measured. --}}
-                    @if ($quality['correction_rate'] !== null)
-                        <p class="dashboard-perf__note">
-                            Confidence is how sure the OCR was, not its accuracy.
-                            {{ $percent(100 - $quality['correction_rate']) }} of fields needed no correction.
-                        </p>
-                    @endif
                 </div>
             </x-dashboard.panel>
         </div>
@@ -298,12 +291,6 @@
                                 </span>
                             @endif
                         </div>
-                        @if ($perfInUse && $perfInUse['has_data'])
-                            {{-- Where the scores come from, so they are not read as accuracy on real scans (OCR Quality is that). --}}
-                            <p class="dashboard-perf__note">
-                                Scored on {{ number_format($perfInUse['sample_count']) }} test images ({{ $perfInUse['dataset'] }}), not on your scans.
-                            </p>
-                        @endif
                     @endif
                 </div>
             </div>

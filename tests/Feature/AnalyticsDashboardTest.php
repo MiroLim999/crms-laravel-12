@@ -78,9 +78,6 @@ class AnalyticsDashboardTest extends TestCase
             ->assertOk()
             // The chip says what it counts.
             ->assertSee('<strong>1</strong> field below 80%', escape: false)
-            // Confidence is said not to be accuracy, beside what was measured.
-            ->assertSee('Confidence is how sure the OCR was, not its accuracy.')
-            ->assertSee('50.0% of fields needed no correction.')
             ->viewData('analytics');
 
         $this->assertSame(1, $analytics['headline']['records']);
@@ -680,9 +677,6 @@ class AnalyticsDashboardTest extends TestCase
             array_map(fn (array $item) => [$item['role'], $item['name']], $series),
         );
         $this->assertEquals(['character_accuracy' => 90.0, 'word_accuracy' => 70.0, 'exact_match' => 50.0], $series[0]['scores']);
-
-        // The card says the scores are from test images, so they are not read as accuracy on real scans.
-        $response->assertSee('test images')->assertSee('not on your scans');
     }
 
     public function test_ocr_performance_never_draws_a_score_nobody_measured(): void
