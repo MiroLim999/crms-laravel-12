@@ -1855,6 +1855,9 @@
         let inspectorRows = [];
         let reviewModel = null;
         const reviewExtras = new Map();
+        // Check & Save: the keys of the columns removed on this record. Kept beside what was
+        // typed, because a batch opens each record again to save it, with a fresh table.
+        let reviewRemoved = [];
         // ------------------------------------------------ Document Reference (Book No & Page No)
         const docRefStorageKey = 'crms_last_book_no_' + config.docType;
         let lastEnteredBookNo = (function () {
@@ -8196,12 +8199,13 @@
         /** A record's draft as the server keeps it: what was typed and ticked, or once saved its table. */
         function draftOf(item) {
             if (pageDone(item)) return item.exportTable ? { exportTable: item.exportTable } : null;
-            if (!item.verifyDraft && !(item.reviewExtras?.size > 0) && !item.inReview) return null;
+            if (!item.verifyDraft && !(item.reviewExtras?.size > 0) && !(item.removedColumns?.length > 0) && !item.inReview) return null;
             return {
                 verify: item.verifyDraft
                     ? [...item.verifyDraft].map(([line, entry]) => ({ line, value: entry.value, verified: entry.verified }))
                     : [],
                 review: item.reviewExtras ? [...item.reviewExtras] : [],
+                ...(item.removedColumns?.length > 0 ? { removed: item.removedColumns } : {}),
                 // Left on Review & Export: a resume opens it there.
                 step: item.inReview ? 'review' : 'verify',
             };
@@ -8226,9 +8230,12 @@
             [el('step-verify'), el('step-review')].forEach((step) => step.addEventListener(type, () => {
                 if (!batchOpenOnServer()) return;
                 window.clearTimeout(batchServer.draftTimer);
+                const typedOn = currentVerifyItem();
                 batchServer.draftTimer = window.setTimeout(() => {
+                    // Not once another record is being opened (it was kept as it was left): the
+                    // screen still shows its work while the next one loads, and would be filed there.
                     const lead = currentVerifyItem();
-                    if (lead) keepVerifyDraft(lead, { commit: false });
+                    if (lead && lead === typedOn) keepVerifyDraft(lead, { commit: false });
                 }, 1500);
             }));
         });
@@ -9083,6 +9090,9 @@
             members.forEach((it) => {
                 if (it.status !== 'imported') it.status = 'verifying';
             });
+            // Step 1's book and page boxes show this record's own numbers: saving reads them,
+            // and they would otherwise still hold the record before's.
+            syncReferenceInputsForCurrentPage();
             renderBatchQueueBanner();
 
             // The record knows the file and page(s) it came from, as a single scan does.
@@ -9234,6 +9244,7 @@
                         it.skipped = skipped;
                         it.verifyDraft = null;
                         it.reviewExtras = null;
+                        it.removedColumns = null;
                     });
                     syncBatchDraft(currentItem);
                 }
@@ -9475,6 +9486,9 @@
                 recordSubmitting = false;
                 button.innerHTML = idleButton;
                 button.disabled = false;
+                // The record open now (the next one): its own label, and off while nothing is checked.
+                updateReviewSaveLabel();
+                if (activeStep === 'review') updateVerificationSummary();
             }
             // None left to check: Save & finish batch saves them all (its own button state).
             await finishBatchSave();
@@ -12721,6 +12735,7 @@
             });
             item.verifyDraft = draft;
             item.reviewExtras = new Map(reviewExtras);
+            item.removedColumns = [...reviewRemoved];
             // The step it was left on (a resume opens it there again).
             item.inReview = reviewing;
             syncBatchDraft(item);
@@ -12729,6 +12744,8 @@
         /** Call after Verify is set up for the record (that clears what was typed in Review & Export). */
         function restoreVerifyDraft(item) {
             item?.reviewExtras?.forEach((value, key) => reviewExtras.set(key, value));
+            // Taken out of the table when Check & Save opens (openReview).
+            reviewRemoved = [...(item?.removedColumns ?? [])];
             const draft = item?.verifyDraft;
             if (!draft) return;
             // Lines of a page read again are new: what was kept for the old ones goes.
@@ -12762,6 +12779,7 @@
             reviewExtras.clear();
             reviewModel = null;
             reviewTable?.reset();
+            reviewRemoved = [];
             stopAddingMissedField();
             stopGroupingFields();
             // A deleted field being drawn again belongs to the page before.
@@ -12902,6 +12920,7 @@
             reviewExtras.clear();
             reviewModel = null;
             reviewTable?.reset();
+            reviewRemoved = [];
             stopAddingMissedField();
             stopGroupingFields();
             stopRedrawField();
@@ -15538,7 +15557,10 @@
                 const more = records.some((record) => record.key !== current.key && !recordSettled(record));
                 label = more ? 'Save & next' : 'Save & finish batch';
             }
-            el('reviewSaveLabel').textContent = label;
+            // Gone while the button shows a spinner: opening the next record must not fail on it
+            // (it did, and the table of the record before stayed on screen).
+            const text = document.getElementById('reviewSaveLabel');
+            if (text) text.textContent = label;
         }
 
         /** Move Verify's document pane and its notices into step 4 (on) or back to Verify (off). */
@@ -16126,6 +16148,12 @@
                         if (cells.length > 0) relevelReviewScan();
                         else window.clearTimeout(relevelTimer);
                     },
+                    // A column removed or shown again: kept with the batch's record at once.
+                    onColumnsChange: () => {
+                        reviewRemoved = reviewTable.removedColumns();
+                        const lead = reviewing && batchState.active ? currentVerifyItem() : null;
+                        if (lead) keepVerifyDraft(lead, { commit: false });
+                    },
                     // Emptied cells show red on the scan as well.
                     onCleared: (refs) => lineOverlay.setCleared(reviewing ? refs : []),
                     // Only fields ticked Verified are saved (submitRecord): a cell none of
@@ -16170,6 +16198,7 @@
             reviewSaveUnchecked = false;
             inspectorKey = null;
             reviewTable.render(reviewModel);
+            reviewTable.setRemovedColumns(reviewRemoved);
             renderUnplacedFields();
             updateVerificationSummary();
             // Start on the first cell, without zooming the scan.
@@ -17086,6 +17115,7 @@
                         item.recordId = payload.record?.recordId ?? null;
                         item.verifyDraft = null;
                         item.reviewExtras = null;
+                        item.removedColumns = null;
                         item.approved = null;
                     });
                     currentBatchItem.exportTable = exportedTable;

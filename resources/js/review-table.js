@@ -1112,6 +1112,24 @@ export class ReviewTable {
             .map((column) => ({ key: column.key, header: this.headerOf(column) }));
     }
 
+    /** The removed columns' keys, to keep with a record that is closed and opened again. */
+    removedColumns() {
+        return [...this.hiddenColumns];
+    }
+
+    /**
+     * Take out exactly these columns (a record opened again, as it was left).
+     * Not something Ctrl+Z takes back. Nothing happens when they are out already.
+     */
+    setRemovedColumns(keys) {
+        const wanted = new Set(keys);
+        if (wanted.size === this.hiddenColumns.size && [...wanted].every((key) => this.hiddenColumns.has(key))) return;
+        this._closeEditor(true);
+        this.hiddenColumns = wanted;
+        if (this.sourceModel) this.render(this.sourceModel);
+        this.onColumnsChange();
+    }
+
     /** A removed read column back in the table (Ctrl+Z removes it again). */
     showColumn(key) {
         if (!this.hiddenColumns.has(key)) return;
@@ -1667,8 +1685,8 @@ export class ReviewTable {
             th.textContent = shown;
             th.classList.toggle('is-renamed', renamed);
             th.title = renamed
-                ? `Row ${shown} (was ${row.label}). Double-click to change it in the downloads.`
-                : 'Double-click to change this row number in the downloads.';
+                ? `Row ${shown} (was ${row.label}). Double-click to change it.`
+                : 'Double-click to change this row number in this table.';
         });
     }
 
@@ -1805,12 +1823,11 @@ export class ReviewTable {
         const current = this.headerOf(column);
         const name = await this._ask({
             title: `Rename column "${current}"`,
-            message: 'The new name shows in this table and in the downloads you make here. Leave it empty to go back to '
+            message: 'The new name is only for this table while you work on it. It is not saved. Leave it empty to go back to '
                 + `"${column.header}".`,
             warning: column.field
-                ? `"${column.field}" is a field of the register. The database keeps that name, so Saved Records `
-                    + `and book downloads still say "${column.field}".`
-                : null,
+                ? `Downloads from Saved Records still say "${column.field}", in the register's own column order.`
+                : 'Downloads from Saved Records keep the column\'s own name.',
             input: current,
             confirm: 'Rename',
         });
@@ -1833,14 +1850,16 @@ export class ReviewTable {
         const header = this.headerOf(column);
         const typed = [...this.addedValues.keys()].filter((id) => id.endsWith(`|${key}`)).length;
         const back = column.custom ? 'Ctrl+Z brings it back.' : 'Ctrl+Z, or Removed columns, brings it back.';
-        const message = column.custom
-            ? `${typed > 0 ? `${typed} typed ${typed === 1 ? 'value' : 'values'} in it will be removed too.` : 'Nothing has been typed in it yet.'} ${back}`
-            : `It leaves this table and its downloads. ${back}`;
+        let message = `It is only hidden from this table. What is saved does not change. ${back}`;
+        if (column.field) message = `It is taken out of this table. ${back}`;
+        if (column.custom) {
+            message = `${typed > 0 ? `${typed} typed ${typed === 1 ? 'value' : 'values'} in it will be removed too.` : 'Nothing has been typed in it yet.'} ${back}`;
+        }
         const ok = await this._ask({
             title: `Remove column "${header}"?`,
             message,
             warning: column.field
-                ? `"${column.field}" will not be saved for this document: it stays blank in the register.`
+                ? `"${column.field}" will not be saved for this document: it stays blank in the register, so downloads show that column empty.`
                 : null,
             confirm: 'Remove column',
             danger: true,
@@ -2597,7 +2616,7 @@ export class ReviewTable {
         input.autocomplete = 'off';
         input.spellcheck = false;
         input.value = current;
-        input.setAttribute('aria-label', 'New name for the downloads');
+        input.setAttribute('aria-label', 'New name');
         let done = false;
         const finish = (save) => {
             if (done) return;
