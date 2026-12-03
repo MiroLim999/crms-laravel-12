@@ -37,7 +37,8 @@ class OcrClient
     /**
      * @param  string|null  $serviceKey  The secret Laravel and the service share
      *                                   (services.ocr.upload_secret). The service
-     *                                   refuses every call but /health without it.
+     *                                   refuses every call but /health without it,
+     *                                   and /health then lists no models.
      */
     public function __construct(
         private readonly string $baseUrl,

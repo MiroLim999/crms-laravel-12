@@ -13,12 +13,13 @@
              and the empty-search check are in resources/js/record-search.js. --}}
             @unless (request()->routeIs('records.index'))
                 <div class="navbar-nav align-items-center">
-                    <form action="{{ route('records.index') }}" method="GET"
+                    <form action="{{ route('records.search') }}" method="POST"
                           class="nav-item d-flex align-items-center" role="search" data-record-search-form>
+                        @csrf
                         <button type="submit" class="btn btn-link navbar-search-submit" aria-label="Search records" title="Search">
                             <i class="icon-base bx bx-search icon-md" aria-hidden="true"></i>
                         </button>
-                        <input type="search" name="q" maxlength="255"
+                        <input type="search" name="q" maxlength="255" autocomplete="off"
                                class="form-control border-0 shadow-none ps-1 ps-sm-2"
                                placeholder="Search records..." aria-label="Search records"
                                aria-keyshortcuts="/" data-record-search>

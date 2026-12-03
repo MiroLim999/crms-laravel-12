@@ -197,6 +197,8 @@ Route::middleware('auth')->group(function () {
      */
     Route::group([], function () {
         Route::get('records', [RecordController::class, 'index'])->name('records.index');
+        // The search words are POSTed, then kept in the address only as a sealed code.
+        Route::post('records/search', [RecordController::class, 'search'])->name('records.search');
         // One register book as one UTF-8 CSV: the Type and Book filters pick it.
         Route::get('records/books/download', [RecordController::class, 'downloadBook'])
             ->name('records.books.download');
@@ -229,6 +231,9 @@ Route::middleware('auth')->group(function () {
      */
     Route::get('audit', [AuditLogController::class, 'index'])
         ->name('audit.index');
+    // The one POST under audit: it changes nothing, it only seals the search words.
+    Route::post('audit/search', [AuditLogController::class, 'search'])
+        ->name('audit.search');
 
     /*
      * Document template builder. Templates decide which fields a scan captures,
@@ -283,8 +288,10 @@ Route::middleware('auth')->group(function () {
      * deliberately not driven from here, and CRMS does not start or stop the service
      * process either.
      *
-     * These routes still reach through to a service that has no authentication of
-     * its own and can delete ~1.3 GB of weights, which is why it stays behind its gate.
+     * These routes still reach through to a service that can delete ~1.3 GB of
+     * weights. The service takes such calls only with the key it shares with
+     * CRMS and knows nothing of who is signed in, so that is decided here:
+     * these routes stay behind sign-in.
      */
     Route::prefix('ocr')->name('ocr.')->group(function () {
         Route::get('/', [OcrModelController::class, 'index'])->name('index');

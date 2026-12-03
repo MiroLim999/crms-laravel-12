@@ -16,10 +16,12 @@ use App\Support\RegistryFields;
 use App\Services\RecordCsv;
 use App\Services\RecordFieldGrouper;
 use App\Support\LocalTime;
+use App\Support\SealedSearch;
 use App\Support\SearchWords;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -116,9 +118,19 @@ class RecordController extends Controller
                 ->map(fn ($book) => (string) $book)->sort(SORT_NATURAL)->values()->all();
     }
 
-    public function index(Request $request): View
+    /** The search form: its words are sealed before they reach the address bar. */
+    public function search(Request $request): RedirectResponse
     {
-        $validator = Validator::make($request->all(), $this->filterRules(), [
+        return redirect()->route('records.index', SealedSearch::address($request->post()));
+    }
+
+    public function index(Request $request): View|RedirectResponse
+    {
+        if (is_string($request->query('q'))) {
+            return redirect()->route('records.index', SealedSearch::address($request->query()));
+        }
+
+        $validator = Validator::make(SealedSearch::input($request), $this->filterRules(), [
             'date_format' => 'The :attribute must be written yyyy-mm-dd, for example 1957-02-11.',
         ], ['q' => 'search', 'from' => 'from date', 'to' => 'to date']);
 
@@ -453,14 +465,14 @@ class RecordController extends Controller
      */
     public function export(Request $request, RecordCsv $csv, AuditLogger $audit): JsonResponse
     {
-        $validated = $request->validate([
+        $validated = Validator::make(SealedSearch::input($request), [
             'ids' => ['required_without:all', 'array', 'min:1', 'max:'.self::EXPORT_LIMIT],
             'ids.*' => ['integer', 'min:1'],
             'all' => ['sometimes', 'boolean'],
             ...$this->filterRules(),
         ], [
             'ids.max' => 'Pick at most '.number_format(self::EXPORT_LIMIT).' records for one download.',
-        ]);
+        ])->validate();
 
         $query = CivilRecord::query()->with(['fields', 'documentTypeDefinition']);
         if (! empty($validated['ids'])) {

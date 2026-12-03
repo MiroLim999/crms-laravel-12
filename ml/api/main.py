@@ -589,7 +589,8 @@ def require_service_key(supplied: str = Header("", alias="X-CRMS-Service-Key")) 
     """Only Laravel may call the service: it sends the secret both sides share.
 
     Binding to 127.0.0.1 keeps other machines out, but not other programs on this
-    one, such as a page in the browser. /health stays open for "is it up?", and
+    one, such as a page in the browser. /health stays open for "is it up?"
+    (without the key it names no models), and
     /add_model has its own short-lived signed ticket instead."""
     if not hmac.compare_digest(supplied.encode("utf-8"), _upload_secret()):
         raise HTTPException(status_code=401, detail="This call needs the CRMS service key.")
@@ -827,17 +828,27 @@ def _device_name() -> str:
         return f"unavailable ({type(e).__name__})"
 
 
+def _has_service_key(supplied: str) -> bool:
+    try:
+        return hmac.compare_digest(supplied.encode("utf-8"), _upload_secret())
+    except HTTPException:  # no key set up: nobody has it, and /health still answers
+        return False
+
+
 @app.get("/health", response_model=HealthResponse)
-def health() -> dict:
+def health(supplied: str = Header("", alias="X-CRMS-Service-Key")) -> dict:
     # Touches no GPU, so it keeps answering while a scan is mid-flight. That is
     # what lets the workspace poll for reachability at all.
+    # Open to anyone for "is it up, and on what?". Which models are installed,
+    # their files and scores, only for Laravel, which sends the key.
+    trusted = _has_service_key(supplied)
     return {
         "status": "ok",
         "model_loaded": bool(_models),
         "device": _device_name(),
         "precision": _precision_name(),
-        "default": _default_key(),
-        "models": _model_info(),
+        "default": _default_key() if trusted else None,
+        "models": _model_info() if trusted else [],
     }
 
 

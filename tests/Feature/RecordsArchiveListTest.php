@@ -57,7 +57,7 @@ class RecordsArchiveListTest extends TestCase
         $wanted = $this->register($user, 'register - Copy (2).pdf', ['A-1', 'A-2']);
         $this->register($user, 'another-book.pdf', ['B-1', 'B-2']);
 
-        $this->actingAs($user)->get(route('records.index', ['q' => 'copy (2)']))
+        $this->actingAs($user)->followingRedirects()->get(route('records.index', ['q' => 'copy (2)']))
             ->assertOk()
             ->assertSee(route('records.show', $wanted), false)
             ->assertSee('1 matching record')
