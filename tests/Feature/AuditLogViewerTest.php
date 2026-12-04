@@ -72,6 +72,7 @@ class AuditLogViewerTest extends TestCase
         $this->assertSame(1, $byAction->total());
 
         $bySearch = $this->actingAs($admin)
+            ->followingRedirects()
             ->get(route('audit.index', ['q' => 'surname']))
             ->assertOk()
             ->viewData('entries');
@@ -132,7 +133,8 @@ class AuditLogViewerTest extends TestCase
             ->values()
             ->all();
 
-        $this->assertSame(['GET audit'], $auditRoutes);
+        // The one POST only seals search words into the address (SealedSearchTest).
+        $this->assertSame(['GET audit', 'POST audit/search'], $auditRoutes);
     }
 
     private function entries(User $actor, int $count): void

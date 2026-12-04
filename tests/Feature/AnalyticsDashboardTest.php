@@ -411,6 +411,22 @@ class AnalyticsDashboardTest extends TestCase
         $this->assertSame(['365', '30'], [$response->viewData('scopes')['trend']['period'], $response->viewData('scopes')['ocr']['period']]);
     }
 
+    public function test_the_trend_chart_is_keyed_by_the_total_card_alone(): void
+    {
+        Carbon::setTestNow('2026-08-11 04:00:00');
+        $this->record(User::factory()->create(), DocumentType::Birth, ['submitted_at' => Carbon::parse('2026-08-05 02:00:00')]);
+
+        $html = $this->actingAs(User::factory()->create())
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('Select a type to show only it on the trend chart.')
+            ->getContent();
+
+        // The type list in the Total card is the chart's key; the chart has no list of its own.
+        $this->assertSame(1, substr_count($html, 'data-dashboard-series-name="Birth"'));
+        $this->assertStringNotContainsString('dashboard-legend__toggle', $html);
+    }
+
     public function test_processing_counts_runs_and_times_them(): void
     {
         Carbon::setTestNow('2026-08-11 04:00:00');
@@ -444,6 +460,9 @@ class AnalyticsDashboardTest extends TestCase
         $this->assertArrayNotHasKey('staff', $processing);
 
         $response->assertSee('Average Detect')->assertSee('25 s')->assertSee('35 s')->assertSee('53 ms / line')
+            // Every model's lines together, so it is not mistaken for one model's speed.
+            ->assertSee('Reading speed, all models')
+            ->assertSee('A Scan after Detect only reads the lines Detect already found')
             ->assertSee('title="Runs cancelled"', false)
             // No people table and no accounts line any more.
             ->assertDontSee('Last sign-in')->assertDontSee('accounts active')->assertDontSee('Manage users');
@@ -491,10 +510,19 @@ class AnalyticsDashboardTest extends TestCase
             ['corrections' => 3, 'records' => 3, 'fields' => 6],
             $response->viewData('analytics')['corrections'],
         );
+        // The counts in one sentence, then the newest edits, each linking to its record.
         $response->assertSee('edits saved')
+            ->assertSee('6 fields')
+            ->assertSee('on 3 records')
+            ->assertDontSee('Records edited')
+            ->assertDontSee('Fields changed')
             ->assertSee('All edits')
             ->assertSee(route('audit.index', ['action' => 'record.edited']), escape: false)
             ->assertDontSee('waiting for a decision');
+
+        $latest = $response->viewData('analytics')['latest_edits'];
+        $this->assertCount(3, $latest);
+        $response->assertSee(route('records.show', $latest->first()->auditable_id), escape: false);
 
         // The last 30 days leave out the May one.
         $this->assertSame(
@@ -511,6 +539,7 @@ class AnalyticsDashboardTest extends TestCase
             ->get(route('dashboard'))
             ->assertOk()
             ->assertSee('edits saved')
+            ->assertSee('No edits in this period')
             ->assertDontSee('Nothing is waiting');
 
         $this->assertSame(
@@ -550,6 +579,9 @@ class AnalyticsDashboardTest extends TestCase
             ->assertDontSee('Submitted and locked a Birth record.')
             ->assertSee(route('audit.index'));
 
+        // One account, so its name is not repeated on every row.
+        $this->assertStringNotContainsString('Super Admin', $response->getContent());
+
         $changes = $response->viewData('analytics')['recent_changes'];
         $this->assertCount(5, $changes);
         $this->assertSame('Edited template number 8.', $changes->first()->description);
@@ -580,10 +612,12 @@ class AnalyticsDashboardTest extends TestCase
         // Marriage loses its template, so the New Document page cannot start one.
         DocumentTemplate::activeFor(DocumentType::Marriage)->update(['is_active' => false]);
 
+        // The note names it; no badge repeats it.
         $response = $this->actingAs($superAdmin)
             ->get(route('dashboard'))
             ->assertOk()
-            ->assertSee('2 of 3 ready')
+            ->assertDontSee('2 of 3 ready')
+            ->assertDontSee('id="dashboard-scan-status"', escape: false)
             ->assertSee('Marriage has no template yet.');
 
         $this->assertSame(
@@ -620,6 +654,7 @@ class AnalyticsDashboardTest extends TestCase
             ->assertOk()
             ->assertSee('Average OCR confidence')
             ->assertSee('Human correction rate')
+            ->assertSee('Average confidence')
             ->assertDontSee('accounts active')
             ->assertDontSee('Template usage and OCR review signals');
     }
@@ -642,9 +677,6 @@ class AnalyticsDashboardTest extends TestCase
             array_map(fn (array $item) => [$item['role'], $item['name']], $series),
         );
         $this->assertEquals(['character_accuracy' => 90.0, 'word_accuracy' => 70.0, 'exact_match' => 50.0], $series[0]['scores']);
-
-        // The card says the scores are from test images, so they are not read as accuracy on real scans.
-        $response->assertSee('test images')->assertSee('not on your scans');
     }
 
     public function test_ocr_performance_never_draws_a_score_nobody_measured(): void

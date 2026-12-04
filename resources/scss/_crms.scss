@@ -241,10 +241,47 @@ textarea,
 }
 
 
+// Saved Records' filters. Search keeps a line to itself until 1850px: with
+// everything on one line, the words, the batch and the dates were cut off.
+.records-filters__search .d-flex {
+  max-inline-size: 44rem;
+}
+
+.records-filters__q {
+  flex: 1 1 14rem;
+  inline-size: auto;
+  min-inline-size: 0;
+}
+
+@media (min-width: 1200px) {
+  // A batch's name is the longest thing to show.
+  .row > .records-filters__batch {
+    flex-grow: 1.4;
+  }
+
+  // A whole yyyy-mm-dd and its calendar button.
+  .row > .records-filters__date {
+    min-inline-size: 12rem;
+  }
+}
+
+@media (min-width: 1850px) {
+  .row > .records-filters__search {
+    inline-size: 34%;
+  }
+}
+
 // Saved Records' From / To: a yyyy-mm-dd text box with a calendar button. The browser's
 // own date box only opens the calendar: unseen, at the button, so the calendar opens there.
 .records-date {
   position: relative;
+
+  // The calendar button is part of the box: slim, with the box's own border.
+  .input-group .btn {
+    padding-inline: .625rem;
+    // The same mix as --bs-input-border-color, which only the inputs carry.
+    border-color: color-mix(in sRGB, var(--bs-base-color) 22%, var(--bs-paper-bg));
+  }
 }
 
 .records-date__picker {
@@ -3784,8 +3821,8 @@ html.layout-menu-collapsed .global-sidebar-toggle .bx-chevron-left {
   }
 }
 
-// Align: Save / Save Both / Scan stay in sight at the foot of the side panel
-// while the field list scrolls under them. A short panel puts them at its foot too.
+// Align: the new field box and Save / Save Both / Scan stay in sight at the foot
+// of the side panel while the field list scrolls under them. A short panel puts them at its foot too.
 #step-mark .field-marker-actions {
   position: sticky;
   inset-block-end: 0;
@@ -3827,8 +3864,11 @@ html.layout-menu-collapsed .global-sidebar-toggle .bx-chevron-left {
 }
 
 // One name box for + Field and + Column, and why one could not be added.
-.document-fields-card .field-add {
-  flex: 0 0 auto;
+.field-marker-actions .field-add {
+  padding: .6rem;
+  background: var(--bs-paper-bg);
+  border: 1px solid var(--bs-border-color);
+  border-radius: var(--bs-border-radius);
 
   .btn {
     white-space: nowrap;
@@ -6475,9 +6515,8 @@ html.layout-menu-collapsed .global-sidebar-toggle .bx-chevron-left {
     font-weight: 600;
   }
 
-  // Align step: Rows (− count +), Tilt, then Gridlines (All lines) as the rows of
-  // one grid. The labels share a column, and All lines is exactly as wide as the
-  // controls above it. Each line's box steps aside (display: contents) so its label
+  // Align step: Rows (− count +), then Tilt, as the rows of one grid. The labels
+  // share a column. Each line's box steps aside (display: contents) so its label
   // and control sit in the shared grid; the Tilt line's is-row-scope styles still
   // reach its children.
   &.document-rows-control {
@@ -6512,32 +6551,6 @@ html.layout-menu-collapsed .global-sidebar-toggle .bx-chevron-left {
     > .document-grid-card__source {
       grid-column: 1 / -1;
       margin-block-start: 0;
-    }
-
-    #selectAllRowsBtn {
-      justify-self: stretch;
-    }
-  }
-
-  #selectAllRowsBtn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    white-space: nowrap;
-    color: var(--bs-secondary-color);
-
-    &:hover:not(:disabled) {
-      color: var(--bs-primary);
-      border-color: var(--bs-primary);
-      background: rgba(var(--bs-primary-rgb), .08);
-    }
-
-    // Every line selected: the app's blue, like a selected line.
-    &.active {
-      color: var(--bs-primary);
-      border-color: var(--bs-primary);
-      background: rgba(var(--bs-primary-rgb), .16);
-      box-shadow: none;
     }
   }
 
@@ -8249,79 +8262,12 @@ img.validation-field__crop {
   margin-inline-start: auto;
 }
 
-// The chart's key: a dot in the type's own colour, then its name.
-.dashboard-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: .35rem 1.15rem;
-  margin: 0;
-  padding: 0;
-  color: var(--bs-heading-color);
-  font-size: .8125rem;
-  font-weight: 500;
-  list-style: none;
-
-  li {
-    display: inline-flex;
-    align-items: center;
-    gap: .5rem;
-  }
-}
-
 .dashboard-legend__dot {
   flex: 0 0 auto;
   inline-size: .625rem;
   block-size: .625rem;
   background: var(--dashboard-type-color, var(--bs-primary));
   border-radius: 50%;
-}
-
-// The trend key doubles as a single-series focus control. A selected type is
-// highlighted; the remaining types stay available but recede until focus is cleared.
-.dashboard-legend__toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: .5rem;
-  margin: -.2rem -.45rem;
-  padding: .2rem .45rem;
-  color: inherit;
-  background: transparent;
-  border: 0;
-  border-radius: .375rem;
-  font: inherit;
-  cursor: pointer;
-  transition: background-color .16s ease, box-shadow .16s ease, color .16s ease, opacity .16s ease;
-
-  &:hover {
-    background: rgba(var(--crms-ink-rgb), .05);
-  }
-
-  &:focus-visible {
-    outline: 0;
-    box-shadow: 0 0 0 .2rem rgba(var(--bs-primary-rgb), .2);
-  }
-
-  &[aria-pressed="true"] {
-    color: var(--bs-heading-color);
-    background: rgba(var(--bs-primary-rgb), .09);
-    box-shadow: inset 0 0 0 1px rgba(var(--bs-primary-rgb), .14);
-    font-weight: 600;
-  }
-}
-
-.dashboard-legend:has(.dashboard-legend__toggle[aria-pressed="true"])
-.dashboard-legend__toggle[aria-pressed="false"] {
-  color: var(--bs-secondary-color);
-  opacity: .52;
-
-  &:hover {
-    opacity: .85;
-  }
-
-  .dashboard-legend__dot {
-    background: transparent;
-    box-shadow: inset 0 0 0 2px var(--dashboard-type-color, var(--bs-primary));
-  }
 }
 
 // The trend's total for the period, read before the chart.
@@ -9024,15 +8970,6 @@ img.validation-field__crop {
     padding: 0;
     list-style: none;
 
-    li {
-      display: grid;
-      grid-template-columns: auto minmax(0, 1fr) auto 3.25rem;
-      align-items: center;
-      gap: .6rem;
-      padding-block: .4rem;
-      font-size: .8125rem;
-    }
-
     li+li {
       border-block-start: 1px solid rgba(var(--crms-ink-rgb), .07);
     }
@@ -9056,6 +8993,64 @@ img.validation-field__crop {
     font-size: .75rem;
     font-variant-numeric: tabular-nums;
     text-align: end;
+  }
+
+  // A type row, and the trend chart's key: selecting it shows only that type
+  // there. The pressed one is highlighted; the others recede until it is cleared.
+  .dashboard-archive__type {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto 3.25rem;
+    align-items: center;
+    gap: .6rem;
+    inline-size: calc(100% + .9rem);
+    margin-inline: -.45rem;
+    padding: .4rem .45rem;
+    color: inherit;
+    background: transparent;
+    border: 0;
+    border-radius: .375rem;
+    font: inherit;
+    font-size: .8125rem;
+    text-align: start;
+    cursor: pointer;
+    transition: background-color .16s ease, box-shadow .16s ease, opacity .16s ease;
+
+    &:hover {
+      background: rgba(var(--crms-ink-rgb), .05);
+    }
+
+    &:focus-visible {
+      outline: 0;
+      box-shadow: 0 0 0 .2rem rgba(var(--bs-primary-rgb), .2);
+    }
+
+    &[aria-pressed="true"] {
+      background: rgba(var(--bs-primary-rgb), .09);
+      box-shadow: inset 0 0 0 1px rgba(var(--bs-primary-rgb), .14);
+
+      .dashboard-archive__name {
+        font-weight: 600;
+      }
+    }
+  }
+
+  .dashboard-archive__types:has([aria-pressed="true"]) .dashboard-archive__type[aria-pressed="false"] {
+    opacity: .52;
+
+    &:hover {
+      opacity: .85;
+    }
+
+    .dashboard-legend__dot {
+      background: transparent;
+      box-shadow: inset 0 0 0 2px var(--dashboard-type-color, var(--bs-primary));
+    }
+  }
+
+  .dashboard-archive__hint {
+    margin: .5rem 0 0;
+    color: var(--bs-secondary-color);
+    font-size: .75rem;
   }
 
 }
@@ -9872,124 +9867,6 @@ img.validation-field__crop {
 // The bottom row: the approval queue and the newest entries of the audit log.
 // The body is a flex column here so the queue can use the height a taller
 // neighbour (Recent changes) gives the card, instead of leaving it blank.
-#panel-requests .dashboard-panel__body {
-  display: flex;
-  flex-direction: column;
-}
-
-.dashboard-requests {
-  display: grid;
-  flex: 1 1 auto;
-  grid-template-rows: 1fr auto;
-  gap: 1rem;
-  min-inline-size: 0;
-  margin-block-start: 1rem;
-}
-
-.dashboard-requests__queue {
-  display: flex;
-  align-items: center;
-  gap: .9rem;
-  min-inline-size: 0;
-  padding: .9rem 1rem;
-  background: rgba(var(--crms-ink-rgb), .025);
-  border: 1px solid rgba(var(--crms-ink-rgb), .09);
-  border-radius: .625rem;
-  // Taller than its content when the card is stretched: the content stays centred.
-  align-self: stretch;
-
-  // Nothing waiting is calm, so the card says so quietly.
-  &--clear {
-    background: rgba(var(--bs-success-rgb), .045);
-    border-color: rgba(var(--bs-success-rgb), .16);
-  }
-}
-
-.dashboard-requests__icon {
-  display: inline-grid;
-  flex: 0 0 auto;
-  place-items: center;
-  inline-size: 2.5rem;
-  block-size: 2.5rem;
-  border-radius: .6rem;
-  font-size: 1.35rem;
-}
-
-.dashboard-requests__queue .btn {
-  flex: 0 0 auto;
-  white-space: nowrap;
-}
-
-.dashboard-requests__figure {
-  display: grid;
-  flex: 1 1 auto;
-  gap: .15rem;
-  min-inline-size: 0;
-
-  small {
-    color: var(--bs-secondary-color);
-    font-size: .75rem;
-  }
-}
-
-.dashboard-requests__headline {
-  color: var(--bs-heading-color);
-  font-size: .875rem;
-  font-weight: 500;
-
-  strong {
-    margin-inline-end: .2rem;
-    font-size: 1.5rem;
-    font-variant-numeric: tabular-nums;
-    font-weight: 700;
-    letter-spacing: -.02em;
-  }
-}
-
-.dashboard-requests__stats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin: 0;
-  background: rgba(var(--crms-ink-rgb), .025);
-  border: 1px solid rgba(var(--crms-ink-rgb), .09);
-  border-radius: .625rem;
-
-  >div {
-    display: grid;
-    gap: .15rem;
-    min-inline-size: 0;
-    padding: .7rem .85rem;
-  }
-
-  >div+div {
-    border-inline-start: 1px solid rgba(var(--crms-ink-rgb), .1);
-  }
-
-  dt {
-    overflow: hidden;
-    color: var(--bs-secondary-color);
-    font-size: .75rem;
-    font-weight: 500;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  dd {
-    margin: 0;
-    color: var(--bs-heading-color);
-    font-size: 1.05rem;
-    font-variant-numeric: tabular-nums;
-    font-weight: 700;
-  }
-}
-
-// On a phone-width card, tighter cells keep "Withdrawn" from being cut off.
-@container (max-width: 22rem) {
-  .dashboard-requests__stats>div {
-    padding: .6rem .55rem;
-  }
-}
-
 // Processing: figures in one bordered strip, like the change request decisions.
 .dashboard-processing__stats {
   display: grid;
@@ -10033,12 +9910,32 @@ img.validation-field__crop {
   }
 }
 
-// Says what the OCR Performance scores were measured on.
-.dashboard-perf__note {
-  margin: .5rem 0 0;
+// Why the average Scan can be shorter than Detect.
+.dashboard-processing__note {
+  margin: .6rem 0 0;
   color: var(--bs-secondary-color);
-  font-size: .6875rem;
-  line-height: 1.35;
+  font-size: .75rem;
+}
+
+// Edits after saving: the counts in one sentence, then the newest edits.
+.dashboard-edits__summary {
+  margin: 1rem 0 0;
+  color: var(--bs-heading-color);
+  font-size: .875rem;
+  font-weight: 500;
+
+  strong {
+    margin-inline-end: .2rem;
+    font-size: 1.5rem;
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+    letter-spacing: -.02em;
+  }
+
+  span {
+    color: var(--bs-secondary-color);
+    font-weight: 400;
+  }
 }
 
 .dashboard-changes {
@@ -10090,13 +9987,18 @@ img.validation-field__crop {
   }
 }
 
+// The whole sentence, wrapped: a cut-off line hid what was changed.
 .dashboard-changes__what {
-  overflow: hidden;
   color: var(--bs-heading-color);
   font-size: .8125rem;
   font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+a.dashboard-changes__what:hover {
+  color: var(--bs-primary);
+  text-decoration: underline;
 }
 
 @media (min-width: 992px) and (orientation: portrait) {
@@ -10339,7 +10241,7 @@ $dashboard-reveal-step: 40ms;
   .dashboard-panel--loading,
   .dashboard-chart-data>summary,
   .dashboard-chart-data__chevron,
-  .dashboard-legend__toggle {
+  .dashboard-archive__type {
     transition: none;
   }
 
@@ -11596,11 +11498,6 @@ $dashboard-reveal-step: 40ms;
   background: rgba(var(--bs-primary-rgb), .06);
   border-block-end: 1px solid rgba(var(--bs-primary-rgb), .18);
 
-  > .bx {
-    color: var(--bs-primary);
-    font-size: 1.1rem;
-  }
-
   label {
     margin: 0;
     font-weight: 500;
@@ -11619,13 +11516,46 @@ $dashboard-reveal-step: 40ms;
   }
 }
 
-// Template Builder: the step on its own line under the controls, two lines tall
-// whatever it says, so the bar keeps its height while the corners are clicked
-// (else the page under it moves between one click and the next).
-.template-corners-bar--builder .template-corners-bar__step {
+// The step on its own line under the controls, short enough for one line, so the
+// bar keeps its height while the corners are clicked (else the page under it
+// moves between one click and the next). Template Builder and Align.
+.template-corners-bar .template-corners-bar__step {
   order: 1;
   flex: 1 0 100%;
-  min-block-size: 2lh;
+  min-block-size: 1lh;
+}
+
+// The bar (and its note after Fit grid) slides open and shut instead of jumping.
+// A browser without these only shows and hides it at once, as before.
+@media (prefers-reduced-motion: no-preference) {
+  .template-corners-bar {
+    interpolate-size: allow-keywords;
+    overflow: clip;
+    transition: block-size .25s ease, padding .25s ease, margin .25s ease, border-width .25s ease,
+      opacity .2s ease, display .25s allow-discrete;
+    block-size: auto;
+    // In a column of flex items, its content would otherwise hold it open.
+    min-block-size: 0;
+
+    // Shut, and where it starts from when it opens.
+    &.d-none {
+      block-size: 0;
+      margin-block: 0;
+      padding-block: 0;
+      border-block-width: 0;
+      opacity: 0;
+    }
+
+    @starting-style {
+      &:not(.d-none) {
+        block-size: 0;
+        margin-block: 0;
+        padding-block: 0;
+        border-block-width: 0;
+        opacity: 0;
+      }
+    }
+  }
 }
 
 // While the corners are clicked, the page takes the clicks (not the markers under it).
@@ -12160,6 +12090,70 @@ $dashboard-reveal-step: 40ms;
   }
 }
 
+// Align's toolbar: one compact row on a laptop. Shortcuts and Reset show only
+// their icons (their names stay in the title and aria-label); in a narrow page
+// column Snap to table and Manual outline do too. Measured on the bar itself, so
+// it follows the splitter as well as the screen.
+#step-mark .marker-toolbar {
+  // Above the page under it: the Shortcuts and page menus open over it.
+  position: relative;
+  z-index: 40;
+  container: align-toolbar / inline-size;
+  flex-wrap: nowrap;
+  gap: .5rem;
+  padding-inline: .6rem;
+
+  .marker-toolbar__primary,
+  .marker-toolbar__actions {
+    flex: 0 0 auto;
+    gap: .4rem;
+  }
+
+  .btn {
+    white-space: nowrap;
+  }
+
+  .marker-help-button > span,
+  .marker-reset-button > span {
+    display: none;
+  }
+
+  .marker-help-button > i,
+  .marker-reset-button > i {
+    margin-inline-end: 0 !important;
+  }
+
+  .marker-page-select {
+    min-inline-size: 6.75rem;
+  }
+
+  .marker-grid-toggle {
+    margin-inline-end: 0;
+  }
+}
+
+@container align-toolbar (max-width: 49.99rem) {
+  .marker-snap-button > span,
+  .marker-corners-button > span {
+    display: none;
+  }
+
+  .marker-snap-button > i,
+  .marker-corners-button > i {
+    margin-inline-end: 0 !important;
+  }
+}
+
+// Narrower still (a phone, or the splitter dragged far over): two rows again.
+@container align-toolbar (max-width: 35.99rem) {
+  .marker-toolbar__primary,
+  .marker-toolbar__actions {
+    flex-wrap: wrap;
+    min-inline-size: 0;
+    flex-shrink: 1 !important;
+  }
+}
+
 // "0 selected" says nothing: the count shows only while something is selected.
 .marker-toolbar .marker-selection-summary:not(.is-active) {
   display: none !important;
@@ -12279,10 +12273,56 @@ $dashboard-reveal-step: 40ms;
     border-style: dashed;
     color: var(--bs-secondary-color);
   }
+}
 
-  // "Other…": the name box beside it takes the room.
-  &:not(.d-none) + .template-builder-field-name:not(.d-none) {
-    flex: 1 1 0;
+// A name of its own: one box, the name with the list's arrow at its right end.
+.template-builder-field-item:has(> .template-builder-field-pick:not(.d-none) ~ .template-builder-field-name:not(.d-none)) {
+  grid-template-columns: auto minmax(0, 1fr) 2rem auto auto auto;
+
+  > .template-builder-field-name {
+    grid-area: 1 / 2;
+    background: var(--bs-paper-bg);
+    border-color: var(--bs-border-color);
+    border-start-end-radius: 0;
+    border-end-end-radius: 0;
+  }
+
+  // The arrow alone, pulled over the grid gap so the two meet on one edge.
+  > .template-builder-field-pick {
+    grid-area: 1 / 3;
+    align-self: stretch;
+    inline-size: auto;
+    margin-inline-start: calc(-.45rem - 1px);
+    padding-inline: 0 2rem;
+    // The name is in the box: no clipped option text beside the arrow.
+    color: transparent;
+    background-color: var(--bs-paper-bg);
+    background-position: center;
+    border: 1px solid var(--bs-border-color);
+    border-start-start-radius: 0;
+    border-end-start-radius: 0;
+    cursor: pointer;
+
+    option {
+      color: var(--bs-heading-color);
+      background-color: var(--bs-paper-bg);
+    }
+
+    &:hover {
+      background-color: var(--bs-gray-100);
+    }
+  }
+
+  > .template-builder-field-name:focus,
+  > .template-builder-field-pick:focus {
+    position: relative;
+    z-index: 1;
+    border-color: var(--bs-primary);
+  }
+
+  // Last column, also when the settings tags are hidden.
+  > button {
+    grid-column: -2;
   }
 }
 
@@ -13498,6 +13538,12 @@ body.review-table-dragging {
 
   tr.is-active > &.is-guessed {
     background-color: rgba(var(--bs-danger-rgb), .16);
+  }
+
+  // The row's dates disagree (registered before the birth, or late registration
+  // not matching the days between): an amber edge, to check; never blocks a save.
+  &.is-warning {
+    box-shadow: inset 0 0 0 2px rgba(var(--bs-warning-rgb), .85);
   }
 
   // Not checked yet: shown, but not saved or downloaded (greyed, in italics).

@@ -56,6 +56,22 @@ class ServiceKeyTest(unittest.TestCase):
     def test_health_stays_open(self):
         self.assertEqual(200, self.client.get("/health").status_code)
 
+    def test_health_names_models_only_with_the_key(self):
+        listed = [{"key": "secret-model", "label": "Secret model", "available": True, "loaded": False}]
+        with mock.patch.object(main, "_model_info", return_value=listed), \
+                mock.patch.object(main, "_default_key", return_value="secret-model"):
+            for headers in ({}, {KEY_HEADER: "not-the-key"}):
+                with self.subTest(headers=headers):
+                    response = self.client.get("/health", headers=headers)
+                    self.assertEqual("ok", response.json()["status"])
+                    self.assertEqual([], response.json()["models"])
+                    self.assertIsNone(response.json()["default"])
+                    self.assertNotIn("secret-model", response.text)
+
+            health = self.client.get("/health", headers=self.key()).json()
+            self.assertEqual("secret-model", health["default"])
+            self.assertEqual(["secret-model"], [model["key"] for model in health["models"]])
+
 
 if __name__ == "__main__":
     unittest.main()

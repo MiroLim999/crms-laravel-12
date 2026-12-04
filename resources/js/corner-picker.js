@@ -169,6 +169,9 @@ export class CornerPicker {
         this.drag = null;
         this.lastPress = null;
         this.busy = false;
+        // What Ctrl+Z takes back, newest last: the dots as they were before a
+        // change, and (added by the page) each grid fitted from them.
+        this.steps = [];
 
         this.element = document.createElement('div');
         this.element.className = 'corner-picker corner-picker--movable';
@@ -224,10 +227,14 @@ export class CornerPicker {
         };
         this.points.forEach((point, index) => addDot(point, 'corner', index));
         this.extras.forEach((point, index) => addDot(point, 'extra', index));
-        this.polygon.setAttribute('points', cornerOutline(this.points, this.complete ? this.extras : [], this.aspect())
-            .map(([x, y]) => `${x * 100},${y * 100}`).join(' '));
+        this.polygon.setAttribute('points', this.outline().map(([x, y]) => `${x * 100},${y * 100}`).join(' '));
         this.element.classList.toggle('is-closed', this.complete);
         this.onChange();
+    }
+
+    /** The lit-up area, in order round it. */
+    outline() {
+        return cornerOutline(this.points, this.complete ? this.extras : [], this.aspect());
     }
 
     /** Where the pointer is on the page, as page fractions (kept on the page). */
@@ -237,6 +244,27 @@ export class CornerPicker {
             Math.min(1, Math.max(0, (event.clientX - box.left) / Math.max(1, box.width))),
             Math.min(1, Math.max(0, (event.clientY - box.top) / Math.max(1, box.height))),
         ];
+    }
+
+    /** Keep the dots as they are now, before they are changed. */
+    remember() {
+        this.steps.push({
+            points: this.points.map((point) => [...point]),
+            extras: this.extras.map((point) => [...point]),
+            missing: this.missing,
+        });
+        if (this.steps.length > 100) this.steps.shift();
+    }
+
+    /** The dots as a remembered step had them. */
+    restore({ points, extras, missing }) {
+        this.points = points.map((point) => [...point]);
+        this.extras = extras.map((point) => [...point]);
+        this.missing = missing;
+        this.selected = null;
+        this.drag = null;
+        this.lastPress = null;
+        this.draw();
     }
 
     list(kind) {
@@ -261,6 +289,7 @@ export class CornerPicker {
         // A corner double-clicked is only dragged: it is removed with Delete.
         if (double && this.complete && dot?.dataset.kind !== 'corner') {
             if (dot) {
+                this.remember();
                 this.extras.splice(Number(dot.dataset.index), 1);
                 this.selected = null;
             } else {
@@ -268,6 +297,7 @@ export class CornerPicker {
                     this.onLimit(this.maxExtras);
                     return;
                 }
+                this.remember();
                 this.extras.push(this.at(event));
                 this.selected = { kind: 'extra', index: this.extras.length - 1 };
             }
@@ -278,6 +308,7 @@ export class CornerPicker {
         let target;
         if (dot) target = { kind: dot.dataset.kind, index: Number(dot.dataset.index) };
         else if (!this.complete) {
+            this.remember();
             this.points.push(this.at(event));
             this.missing = null;
             target = { kind: 'corner', index: this.points.length - 1 };
@@ -308,6 +339,7 @@ export class CornerPicker {
         if (!drag.moving) {
             if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < DOT_DRAG_PX) return;
             drag.moving = true;
+            this.remember();
             this.element.classList.add('is-dragging');
         }
         const [x, y] = this.at(event);
@@ -333,6 +365,7 @@ export class CornerPicker {
             ?? (this.extras.length > 0 ? { kind: 'extra', index: this.extras.length - 1 }
                 : this.points.length > 0 ? { kind: 'corner', index: this.points.length - 1 } : null);
         if (target === null) return;
+        this.remember();
         if (target.kind === 'corner') {
             // Which corner it was, so the step asks for that one again.
             this.missing = this.complete ? this.ordered().indexOf(this.points[target.index]) : null;
@@ -348,6 +381,7 @@ export class CornerPicker {
     /** Start over: every dot taken away. */
     clear() {
         if (this.busy) return;
+        if (this.points.length > 0) this.remember();
         this.points = [];
         this.extras = [];
         this.lastPress = null;

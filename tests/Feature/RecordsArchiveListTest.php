@@ -57,7 +57,7 @@ class RecordsArchiveListTest extends TestCase
         $wanted = $this->register($user, 'register - Copy (2).pdf', ['A-1', 'A-2']);
         $this->register($user, 'another-book.pdf', ['B-1', 'B-2']);
 
-        $this->actingAs($user)->get(route('records.index', ['q' => 'copy (2)']))
+        $this->actingAs($user)->followingRedirects()->get(route('records.index', ['q' => 'copy (2)']))
             ->assertOk()
             ->assertSee(route('records.show', $wanted), false)
             ->assertSee('1 matching record')
@@ -69,26 +69,8 @@ class RecordsArchiveListTest extends TestCase
         $user = User::factory()->create();
         $inBatch = $this->register($user, 'first.pdf', ['1', '2']);
         $other = $this->register($user, 'second.pdf', ['3', '4']);
-        $batch = ScanBatch::create([
-            'user_id' => $user->getKey(),
-            'doc_type' => 'birth',
-            'batch_key' => 'batch_'.Str::random(8),
-            'status' => ScanBatch::STATUS_DONE,
-            'version' => 1,
-        ]);
-        foreach ([1, 2] as $pageNo) {
-            ScanBatchPage::create([
-                'scan_batch_id' => $batch->getKey(),
-                'client_key' => (string) Str::uuid(),
-                'position' => $pageNo - 1,
-                'source_name' => 'first.pdf',
-                'page_no' => $pageNo,
-                'page_total' => 2,
-                'record_key' => 'g1#1',
-                'status' => 'imported',
-                'record_id' => $inBatch->getKey(),
-            ]);
-        }
+        $batch = $this->batch($user, now());
+        $this->linkToBatch($batch, $inBatch);
 
         $this->actingAs($user)->get(route('records.index', ['batch' => $batch->getKey()]))
             ->assertOk()
@@ -101,25 +83,50 @@ class RecordsArchiveListTest extends TestCase
     public function test_each_record_says_whether_a_batch_or_a_single_file_saved_it(): void
     {
         $user = User::factory()->create();
-        // Saved before any batch was kept: it cannot be told.
+        // Saved before records kept where they came from: it cannot be told.
         $old = $this->register($user, 'old.pdf', ['1', '2']);
         $old->forceFill(['submitted_at' => now()->subDays(3)])->save();
         $batch = $this->batch($user, now()->subDay());
         $fromBatch = $this->register($user, 'batch.pdf', ['3', '4']);
         $this->linkToBatch($batch, $fromBatch);
         $single = $this->register($user, 'single.pdf', ['5', '6']);
+        $single->update(['saved_from' => 'single']);
 
         $page = $this->actingAs($user)->get(route('records.index'))->assertOk();
         $page->assertSee('href="'.route('records.index', ['batch' => $batch->getKey()]).'"', false)
             ->assertSee('Single file')
-            ->assertSee('Saved before batches were kept', false);
+            ->assertSee('Saved before this was kept', false);
 
-        // Single files only: the one saved alone since batches are kept.
+        // Single files only: the one saved alone.
         $this->actingAs($user)->get(route('records.index', ['batch' => 'single']))
             ->assertOk()
             ->assertSee(route('records.show', $single), false)
             ->assertDontSee(route('records.show', $fromBatch), false)
             ->assertDontSee(route('records.show', $old), false);
+    }
+
+    /** A batch is deleted after a while (documents:prune-pages): its records still say where they came from. */
+    public function test_the_batch_filter_still_works_after_the_batch_is_deleted(): void
+    {
+        $user = User::factory()->create();
+        $batch = $this->batch($user, now()->subDays(30));
+        $fromBatch = $this->register($user, 'batch.pdf', ['1', '2']);
+        $this->linkToBatch($batch, $fromBatch);
+        $single = $this->register($user, 'single.pdf', ['3', '4']);
+        $single->update(['saved_from' => 'single']);
+        $batch->delete();
+        $this->assertSame(0, ScanBatch::count());
+
+        $this->actingAs($user)->get(route('records.index', ['batch' => $batch->getKey()]))
+            ->assertOk()
+            ->assertSee('· 1 record</option>', false)
+            ->assertSee(route('records.show', $fromBatch), false)
+            ->assertDontSee(route('records.show', $single), false);
+
+        $this->actingAs($user)->get(route('records.index', ['batch' => 'single']))
+            ->assertOk()
+            ->assertSee(route('records.show', $single), false)
+            ->assertDontSee(route('records.show', $fromBatch), false);
     }
 
     public function test_the_results_page_is_not_mistaken_for_a_filter(): void
@@ -193,8 +200,14 @@ class RecordsArchiveListTest extends TestCase
         return $batch;
     }
 
+    /** As saving a batch's file does: the record keeps the batch, and the batch page the record. */
     private function linkToBatch(ScanBatch $batch, CivilRecord $record): void
     {
+        $record->update([
+            'saved_from' => 'batch',
+            'scan_batch_id' => $batch->getKey(),
+            'scan_batch_started_at' => $batch->created_at,
+        ]);
         ScanBatchPage::create([
             'scan_batch_id' => $batch->getKey(),
             'client_key' => (string) Str::uuid(),

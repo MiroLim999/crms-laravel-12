@@ -74,3 +74,5 @@ storage/framework/lsp-*.php
 
 # A PHPUnit test-runner extension writes its output here
 /test-results
+# Capstone manuscript drafts and figures: kept on this computer only
+/manuscript/

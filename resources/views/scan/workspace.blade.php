@@ -153,7 +153,8 @@
                             <div class="dropdown">
                                 <button type="button"
                                     class="btn btn-sm btn-outline-secondary dropdown-toggle marker-help-button"
-                                    data-bs-toggle="dropdown" aria-expanded="false" aria-label="Show editor shortcuts">
+                                    data-bs-toggle="dropdown" aria-expanded="false" aria-label="Show editor shortcuts"
+                                    title="Shortcuts">
                                     <i class="icon-base bx bx-terminal icon-sm me-1" aria-hidden="true"></i>
                                     <span>Shortcuts</span>
                                 </button>
@@ -225,8 +226,8 @@
                             </div>
 
                             <button type="button" class="btn btn-sm btn-outline-primary marker-snap-button"
-                                id="snapTableBtn"
-                                title="Fit the column and row markers onto the page's printed table lines">
+                                id="snapTableBtn" aria-label="Snap to table"
+                                title="Snap to table: fit the column and row markers onto the page's printed table lines">
                                 <i class="icon-base bx bx-grid-alt icon-sm me-1" aria-hidden="true"></i>
                                 <span id="snapTableLabel">Snap to table</span>
                             </button>
@@ -234,13 +235,15 @@
                                  then Set scan area bends the columns and row lines onto the page from there. --}}
                             <button type="button" class="btn btn-sm btn-outline-primary marker-corners-button d-none"
                                 id="cornersSnapBtn"
-                                title="Snap not working? Click the table's 4 corners yourself, then Set scan area: only the area inside is scanned">
-                                <i class="icon-base bx bx-border-outer icon-sm me-1" aria-hidden="true"></i>
-                                <span>4 corners</span>
+                                aria-label="Manual outline"
+                                title="Manual outline. Snap not working? Click the table's 4 corners, double-click to add dots where the page curls, then Set scan area: only the area inside is scanned">
+                                <i class="icon-base bx bx-radio-circle-marked icon-sm me-1" aria-hidden="true"></i>
+                                <span>Manual outline</span>
                             </button>
 
                             <button type="button" class="btn btn-sm btn-outline-secondary marker-reset-button"
-                                id="resetFieldsBtn" title="Restore the original template fields and document view" disabled>
+                                id="resetFieldsBtn" title="Reset: restore the original template fields and document view" aria-label="Reset"
+                                disabled>
                                 <i class="icon-base bx bx-refresh icon-sm me-1" aria-hidden="true"></i>
                                 <span>Reset</span>
                             </button>
@@ -250,8 +253,7 @@
 
                     {{-- "4 corners": the table's corners clicked one by one on the page; then Set scan area. --}}
                     <div class="template-corners-bar align-corners-bar d-none" id="cornersBar" role="group"
-                        aria-label="Place the grid from four corners">
-                        <i class="icon-base bx bx-border-outer" aria-hidden="true"></i>
+                        aria-label="Place the grid from a manual outline">
                         <label for="cornersRows">Rows</label>
                         {{-- Empty ("Auto"): the rows are counted on the page, as Snap to table does. --}}
                         <input type="number" class="form-control form-control-sm" id="cornersRows" min="1" max="200"
@@ -265,11 +267,29 @@
                         <div class="align-corners-bar__actions ms-auto">
                             <button type="button" class="btn btn-sm btn-outline-secondary" id="cornersClearBtn"
                                 title="Take the dots away and click the corners again">Start over</button>
-                            <button type="button" class="btn btn-sm btn-outline-secondary" id="cornersCancelBtn">Cancel</button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" id="cornersCancelBtn"
+                                title="Leave without changing the grid (Esc)">Cancel</button>
                             <button type="button" class="btn btn-sm btn-primary" id="cornersFitBtn" disabled
-                                title="Make the area inside the outline the only part scanned: its rows and columns are placed on the printed lines inside it">
+                                title="Make the area inside the outline the only part scanned: its rows and columns are placed on the printed lines inside it (Enter)">
                                 <i class="icon-base bx bx-grid-alt icon-sm me-1" aria-hidden="true"></i>
                                 <span id="cornersFitLabel">Set scan area</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    {{-- + Column on a table: the new column's corners are clicked on the page, as for Manual outline; then Add column. --}}
+                    <div class="template-corners-bar align-corners-bar d-none" id="columnBar" role="group"
+                        aria-label="Place the new column">
+                        <strong class="text-break" id="columnTitle"></strong>
+                        <span class="template-corners-bar__step" id="columnStep" aria-live="polite"></span>
+                        <div class="align-corners-bar__actions ms-auto">
+                            <button type="button" class="btn btn-sm btn-outline-secondary" id="columnClearBtn"
+                                title="Take the dots away and click the corners again">Start over</button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" id="columnCancelBtn"
+                                title="Leave without adding the column (Esc)">Cancel</button>
+                            <button type="button" class="btn btn-sm btn-primary" id="columnAddBtn" disabled
+                                title="Add the column inside the dots (Enter)">
+                                <i class="icon-base bx bx-plus icon-sm me-1" aria-hidden="true"></i>Add column
                             </button>
                         </div>
                     </div>
@@ -416,6 +436,8 @@
                                     @if (count($ruledYs) >= 2)
                                         <li>+ Field is read once (e.g. Page No.). + Column is read on every row (e.g. Remarks).
                                         </li>
+                                        <li>After + Column, click the column’s four corners, as for Manual outline.
+                                            Double-click a side line to add a dot where it bends.</li>
                                         <li>Stretch a new field down two or more rows, between columns, to read it as a column.
                                         </li>
                                         <li>Page scanned a little turned? Snap to table turns the table with it; Tilt fine-tunes
@@ -430,8 +452,7 @@
                     <div class="card-body">
                         @if (count($ruledYs) >= 2)
                             <div class="document-grid-card document-rows-control">
-                                {{-- Rows, Tilt, then Gridlines: the lines share one two-column grid, so
-                                     "All lines" is as wide as the controls above it. --}}
+                                {{-- Rows, then Tilt: the lines share one two-column grid. --}}
                                 <div class="document-grid-card__line document-grid-card__rows">
                                     <span class="document-grid-card__label" id="gridRowsLabel">Rows</span>
                                     <div class="btn-group btn-group-sm" role="group" aria-labelledby="gridRowsLabel">
@@ -472,14 +493,6 @@
                                         </button>
                                     </div>
                                 </div>
-                                {{-- Every row line at once: dragged or nudged together. --}}
-                                <div class="document-grid-card__line">
-                                    <span class="document-grid-card__label" id="gridLinesLabel">Gridlines</span>
-                                    <button type="button" class="btn btn-sm btn-outline-secondary" id="selectAllRowsBtn"
-                                        aria-labelledby="gridLinesLabel selectAllRowsBtn" aria-pressed="false" title="Select every row line, to move them all together (Ctrl+A on a line)">
-                                        <i class="icon-base bx bx-select-multiple icon-sm me-1" aria-hidden="true"></i>All lines
-                                    </button>
-                                </div>
                                 {{-- Only when a row line has no printed line under it. --}}
                                 <p class="document-grid-card__source d-none" id="gridSource" aria-live="polite"></p>
                             </div>
@@ -498,27 +511,6 @@
                         </div>
 
                         <ul class="list-unstyled marker-field-list" id="fieldList"></ul>
-
-                        {{-- One name box: + Field reads it once, + Column on every row of the table. --}}
-                        <div class="field-add">
-                            <label class="visually-hidden" for="newFieldName">New field or column name</label>
-                            <div class="input-group input-group-sm">
-                                <input type="text" id="newFieldName" class="form-control"
-                                    placeholder="{{ count($ruledYs) >= 2 ? 'New name' : 'e.g. Page No.' }}" maxlength="500">
-                                <button class="btn btn-outline-primary" type="button" id="addFieldBtn"
-                                    title="A field: one box, read once (e.g. Page No.). Drag it onto the value on the page">
-                                    <i class="icon-base bx bx-plus icon-sm" aria-hidden="true"></i>Field
-                                </button>
-                                @if (count($ruledYs) >= 2)
-                                    <button class="btn btn-outline-primary" type="button" id="addColumnBtn"
-                                        title="A column down the table, read once per row (e.g. Remarks). It splits the selected column in two, or goes at the right of the table (with no columns, over the table)">
-                                        <i class="icon-base bx bx-plus icon-sm" aria-hidden="true"></i>Column
-                                    </button>
-                                @endif
-                            </div>
-                            {{-- Why a field, column or row could not be added: here, where the buttons are. --}}
-                            <p class="field-add__message text-danger small d-none" id="fieldAddMessage" role="alert"></p>
-                        </div>
                     </div>
                 </div>
 
@@ -633,6 +625,27 @@
                 </div>
 
                 <div class="d-grid gap-2 field-marker-actions">
+                    {{-- One name box: + Field reads it once, + Column on every row of the table. Pinned with
+                    the buttons, so it stays in view while the panel scrolls. --}}
+                    <div class="field-add">
+                        <label class="visually-hidden" for="newFieldName">New field or column name</label>
+                        <div class="input-group input-group-sm">
+                            <input type="text" id="newFieldName" class="form-control"
+                                placeholder="{{ count($ruledYs) >= 2 ? 'New name' : 'e.g. Page No.' }}" maxlength="500">
+                            <button class="btn btn-outline-primary" type="button" id="addFieldBtn"
+                                title="A field: one box, read once (e.g. Page No.). Drag it onto the value on the page">
+                                <i class="icon-base bx bx-plus icon-sm" aria-hidden="true"></i>Field
+                            </button>
+                            @if (count($ruledYs) >= 2)
+                                <button class="btn btn-outline-primary" type="button" id="addColumnBtn"
+                                    title="A column down the table, read once per row (e.g. Remarks). Type its name, then click its four corners on the page">
+                                    <i class="icon-base bx bx-plus icon-sm" aria-hidden="true"></i>Column
+                                </button>
+                            @endif
+                        </div>
+                        {{-- Why a field, column or row could not be added: here, where the buttons are. --}}
+                        <p class="field-add__message text-danger small d-none" id="fieldAddMessage" role="alert"></p>
+                    </div>
                     {{-- Smoke test scan is not offered. The button stays (hidden) because the page script reads and
                          toggles it by id; the script's d-none toggling cannot show a `hidden` element. --}}
                     <button class="btn btn-outline-primary" type="button" id="detectBtn" hidden aria-hidden="true" tabindex="-1"
@@ -1651,6 +1664,7 @@
             insertRuledY,
             insertTilt,
             distributeRuledYs,
+            refitBends,
             remapRuledYs,
             respaceTilts,
             sameBand,
@@ -1659,6 +1673,7 @@
             tiltColumns,
         } from '{{ Vite::asset('resources/js/ledger-grid.js') }}';
         import { RowLineLayer, rowKey } from '{{ Vite::asset('resources/js/row-lines.js') }}';
+        import { ColumnDots, columnKey, columnStepText, placeColumn, placedNote } from '{{ Vite::asset('resources/js/column-place.js') }}';
         import { SnapWave } from '{{ Vite::asset('resources/js/snap-wave.js') }}';
         import { valueProblem } from '{{ Vite::asset('resources/js/value-types.js') }}';
         import {
@@ -1807,7 +1822,11 @@
         let activeStep = 'upload';
         // "4 corners" in Align: the corners being clicked (null: not picking), and Set scan area at work.
         let cornerPicking = null;
+        // The outline last drawn on each page, brought back next time.
+        const cornerMemory = new Map();
         let cornersFitting = false;
+        // + Column: the new column's name and its lines being placed (null: not placing).
+        let columnPlacing = null;
         const scanFileInput = requiredInput(document, '#scanFile');
         const selectAllFieldsInput = requiredInput(document, '#selectAllFields');
 
@@ -1859,6 +1878,9 @@
         let inspectorRows = [];
         let reviewModel = null;
         const reviewExtras = new Map();
+        // Check & Save: the keys of the columns removed on this record. Kept beside what was
+        // typed, because a batch opens each record again to save it, with a fresh table.
+        let reviewRemoved = [];
         // ------------------------------------------------ Document Reference (Book No & Page No)
         const docRefStorageKey = 'crms_last_book_no_' + config.docType;
         let lastEnteredBookNo = (function () {
@@ -1906,8 +1928,10 @@
             return '';
         }
 
-        const getBookNumber = () => el('bookNumberInput')?.value?.trim() || '';
-        const getPageNumber = () => el('pageNumberInput')?.value?.trim() || '';
+        // Without leading zeros ("02" is page 2), as the server stores and looks them up.
+        const plainNumber = (text) => (/^\d+$/.test(text) ? (text.replace(/^0+/, '') || '0') : text);
+        const getBookNumber = () => plainNumber(el('bookNumberInput')?.value?.trim() || '');
+        const getPageNumber = () => plainNumber(el('pageNumberInput')?.value?.trim() || '');
 
         /**
          * A batch record reopened (Continue unfinished, or another record opened)
@@ -2594,6 +2618,9 @@
             return ledgerColumns(boxes).map((column) => ({ l: column.x, r: column.x + column.w })).sort((a, b) => a.l - b.l);
         }
 
+        // The columns the row lines' bends are held for, as they last stood.
+        let bendLayout = [];
+
         /** `count` spans from `list` ({l, r}, [l, r] or null), each sane or null. */
         function fitSpans(list, count) {
             return Array.from({ length: count }, (_, index) => {
@@ -2616,7 +2643,7 @@
         // What the last Snap to table said about where the rows came from.
         let rowsSource = null;
         let selectedRow = null;
-        // Select all lines (or Ctrl+A on a line): every row line selected, moved together.
+        // Ctrl+A on a line: every row line selected, moved together.
         let allRowsSelected = false;
         // The columns' band and count the rows were last placed in.
         let gridBand = null;
@@ -2634,7 +2661,7 @@
             // (shorter or longer), Alt+drag pulls the end anywhere (the line turns about its other end).
             stretchable: true,
             onStretch: (index, stretched) => stretchRow(index, stretched),
-            // Gridlines → All lines and a grip dragged sideways: that end of every line.
+            // Every line selected and a grip dragged sideways: that end of every line.
             onStretchAll: (spans) => stretchAllRows(spans),
             // A square on each column edge (one where two columns meet) moves the line there up or
             // down; Shift+drag, there on every line; a double-click adds one inside a column.
@@ -2984,7 +3011,7 @@
             rowsChanged();
         }
 
-        /** Every row line stretched together (All lines selected, a grip dragged sideways), one undo step. */
+        /** Every row line stretched together (every line selected, a grip dragged sideways), one undo step. */
         function stretchAllRows(spans) {
             const columns = ledgerColumns(marker.toJSON());
             const left = columns.length ? Math.min(...columns.map((column) => column.x)) : 0;
@@ -3190,8 +3217,9 @@
         }
 
         /**
-         * A column added for this page: it splits the selected column, or goes
-         * at the right of the table. Its cells are read under the name they give it.
+         * A column added for this page, its cells read under the name given. On a
+         * table its four corners are then clicked on the page (placeLedgerColumn); a
+         * page with no table yet takes it over the template's place for one.
          */
         function addLedgerColumn() {
             const input = el('newFieldName');
@@ -3215,6 +3243,11 @@
                 return;
             }
 
+            if (ledgerColumns(boxes).length > 0 && gridRows.length >= 2) {
+                startColumnPlacing(name);
+                return;
+            }
+
             const indexes = ledgerColumns(boxes).map((box) => Number(box.columnIndex)).filter(Number.isInteger);
             const selected = marker.selectedIndexes();
             const added = addColumn(boxes, { name, kind: 'column', columnIndex: Math.max(-1, ...indexes) + 1 },
@@ -3228,6 +3261,84 @@
             marker.selectBox(added.index);
             input.value = '';
             showGridMessage(null);
+        }
+
+        function showColumnStep() {
+            if (!columnPlacing) return;
+            const { dots } = columnPlacing;
+            el('columnStep').textContent = columnStepText(dots, columnPlacing.name);
+            el('columnAddBtn').disabled = !dots.complete;
+            el('columnClearBtn').classList.toggle('d-none', dots.points.length === 0);
+        }
+
+        function startColumnPlacing(name) {
+            if (scanInProgress) return;
+            stopCornerPicking();
+            clearOcrError();
+            showGridMessage(null);
+            // Both pages side by side: zoom onto the page being aligned first, so the clicks land on it.
+            if (el('docViewport').classList.contains('is-spread') && Math.abs(marker.zoom - 1) <= 0.01) focusMainPage();
+            marker.clearSelection();
+            if (selectedRow !== null || allRowsSelected) selectRow(null);
+
+            const dots = new ColumnDots({
+                overlay: markerOverlay,
+                aspect: pageAspect,
+                onChange: () => showColumnStep(),
+                onNotice: (message) => showOcrError(message),
+            });
+            columnPlacing = { name, dots };
+            el('columnTitle').textContent = `New column “${name}”`;
+            el('columnBar').classList.remove('d-none');
+            showColumnStep();
+        }
+
+        function stopColumnPlacing() {
+            if (!columnPlacing) return;
+            columnPlacing.dots.destroy();
+            columnPlacing = null;
+            el('columnBar').classList.add('d-none');
+        }
+
+        /** Add column: put between the two lines, columns under it narrowed, as one undo step. */
+        function placeLedgerColumn() {
+            if (!columnPlacing?.dots.complete || scanInProgress) return;
+            const { name, dots } = columnPlacing;
+            const boxes = marker.toJSON();
+            // The fields may have changed in the panel while the lines were placed.
+            if (boxes.some((box) => nameKey(box.name) === nameKey(name)) || boxes.length >= config.maxFields) {
+                showOcrError(boxes.length >= config.maxFields
+                    ? `You can use at most ${config.maxFields} fields. Delete a marker before adding a column.`
+                    : `This page already has a field named “${name}”.`);
+                return;
+            }
+
+            const indexes = ledgerColumns(boxes).map((box) => Number(box.columnIndex)).filter(Number.isInteger);
+            const placed = placeColumn({
+                boxes,
+                column: { name, kind: 'column', columnIndex: Math.max(-1, ...indexes) + 1 },
+                left: dots.lines[0],
+                right: dots.lines[1],
+                rows: gridRows,
+                tilts: rowTilts,
+                spans: fitSpans(rowSpans, gridRows.length),
+                bends: fitBends(rowBends, gridRows.length, bendColumns(boxes).length),
+                aspect: pageAspect(),
+            });
+            if (placed.error) {
+                showOcrError(placed.error);
+                return;
+            }
+
+            stopColumnPlacing();
+            clearOcrError();
+            setGrid(placed.boxes, gridRows, {
+                tilts: rowTilts, spans: placed.spans, bends: placed.bends,
+                estimated: [...estimatedRows], byHand: rowsByHand,
+            });
+            marker.selectBox(placed.index);
+            el('newFieldName').value = '';
+            showGridMessage(placedNote(placed, name));
         }
 
         /**
@@ -3282,12 +3393,6 @@
 
             el('addRowBtn').disabled = columns === 0;
             el('removeRowBtn').disabled = columns === 0 || gridRows.length <= 2 || allRowsSelected;
-            el('selectAllRowsBtn').disabled = columns === 0 || gridRows.length === 0;
-            el('selectAllRowsBtn').classList.toggle('active', allRowsSelected);
-            el('selectAllRowsBtn').setAttribute('aria-pressed', String(allRowsSelected));
-            el('selectAllRowsBtn').title = allRowsSelected
-                ? 'Every line is selected: drag any dot or press ↑ ↓ to move them all. Click again (or Esc) to let go.'
-                : 'Select every row line, to move them all together (Ctrl+A on a line)';
             el('removeRowBtn').title = selectedRow !== null
                 ? `Remove row line ${selectedRow + 1} (Delete)`
                 : 'Remove the last row';
@@ -3397,6 +3502,12 @@
             // The rows go with the table, unless they were just set with the markers.
             if (settingGrid) rememberBand(boxes);
             else followColumns(boxes);
+            // A column added, deleted or pasted: the row lines keep their curves.
+            const layout = bendColumns(boxes);
+            if (!settingGrid && isLedger && layout.length !== bendLayout.length) {
+                rowBends = refitBends(rowBends, bendLayout, layout);
+            }
+            bendLayout = layout;
             // A column moved or resized by hand: the columns line up on the first and
             // last row lines and side by side (no overlap). Setting them runs this again,
             // as part of the same change (one undo step).
@@ -4362,6 +4473,8 @@
         function undoFieldChange() {
             const previous = fieldHistory.pop();
             if (!previous) return;
+            // A note about the change being taken back no longer holds.
+            showGridMessage(null);
 
             restoringFieldHistory = true;
             try {
@@ -4879,7 +4992,8 @@
             if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;
             if (!viewport.classList.contains('is-spread') || Math.abs(marker.zoom - 1) > 0.01) return;
             // A corner being clicked ("4 corners") is never taken for that first click.
-            if (detection || pageTurning || scanInProgress || cornerPicking || event.target.closest('.doc-spread__label')) return;
+            if (detection || pageTurning || scanInProgress || (cornerPicking && !cornerPicking.fitted)
+                || columnPlacing || event.target.closest('.doc-spread__label')) return;
 
             event.preventDefault();
             event.stopPropagation();
@@ -8203,12 +8317,13 @@
         /** A record's draft as the server keeps it: what was typed and ticked, or once saved its table. */
         function draftOf(item) {
             if (pageDone(item)) return item.exportTable ? { exportTable: item.exportTable } : null;
-            if (!item.verifyDraft && !(item.reviewExtras?.size > 0) && !item.inReview) return null;
+            if (!item.verifyDraft && !(item.reviewExtras?.size > 0) && !(item.removedColumns?.length > 0) && !item.inReview) return null;
             return {
                 verify: item.verifyDraft
                     ? [...item.verifyDraft].map(([line, entry]) => ({ line, value: entry.value, verified: entry.verified }))
                     : [],
                 review: item.reviewExtras ? [...item.reviewExtras] : [],
+                ...(item.removedColumns?.length > 0 ? { removed: item.removedColumns } : {}),
                 // Left on Review & Export: a resume opens it there.
                 step: item.inReview ? 'review' : 'verify',
             };
@@ -8233,9 +8348,12 @@
             [el('step-verify'), el('step-review')].forEach((step) => step.addEventListener(type, () => {
                 if (!batchOpenOnServer()) return;
                 window.clearTimeout(batchServer.draftTimer);
+                const typedOn = currentVerifyItem();
                 batchServer.draftTimer = window.setTimeout(() => {
+                    // Not once another record is being opened (it was kept as it was left): the
+                    // screen still shows its work while the next one loads, and would be filed there.
                     const lead = currentVerifyItem();
-                    if (lead) keepVerifyDraft(lead, { commit: false });
+                    if (lead && lead === typedOn) keepVerifyDraft(lead, { commit: false });
                 }, 1500);
             }));
         });
@@ -9090,6 +9208,9 @@
             members.forEach((it) => {
                 if (it.status !== 'imported') it.status = 'verifying';
             });
+            // Step 1's book and page boxes show this record's own numbers: saving reads them,
+            // and they would otherwise still hold the record before's.
+            syncReferenceInputsForCurrentPage();
             renderBatchQueueBanner();
 
             // The record knows the file and page(s) it came from, as a single scan does.
@@ -9241,6 +9362,7 @@
                         it.skipped = skipped;
                         it.verifyDraft = null;
                         it.reviewExtras = null;
+                        it.removedColumns = null;
                     });
                     syncBatchDraft(currentItem);
                 }
@@ -9482,6 +9604,9 @@
                 recordSubmitting = false;
                 button.innerHTML = idleButton;
                 button.disabled = false;
+                // The record open now (the next one): its own label, and off while nothing is checked.
+                updateReviewSaveLabel();
+                if (activeStep === 'review') updateVerificationSummary();
             }
             // None left to check: Save & finish batch saves them all (its own button state).
             await finishBatchSave();
@@ -10178,6 +10303,12 @@
                 bends = null;
             }
             tilts = tilts ? fitTilts(tilts, rows.length) : rows.map(() => 0);
+            // That page's row lines keep their curves with the column added.
+            if (bends) {
+                const extent = (list) => ledgerColumns(list).map((column) => ({ l: column.x, r: column.x + column.w }))
+                    .sort((a, b) => a.l - b.l);
+                bends = refitBends(bends, extent(grid.boxes ?? []), extent(targetBoxes));
+            }
 
             // That page keeps it: a batch page on its queue item, a page of this file in its saved layout.
             if (other.mate) {
@@ -10671,7 +10802,6 @@
             });
             el('gridTiltValue').addEventListener('blur', () => updateGridCard());
             el('addColumnBtn').addEventListener('click', () => addLedgerColumn());
-            el('selectAllRowsBtn').addEventListener('click', () => (allRowsSelected ? selectRow(null) : selectAllRows()));
             // A click on the page around the markers lets go of the row line.
             markerOverlay.addEventListener('pointerdown', (event) => {
                 if (event.target === markerOverlay && (selectedRow !== null || allRowsSelected)) selectRow(null);
@@ -11150,10 +11280,10 @@
 
         // Each corner: which one, where on the table, and of which column.
         const CORNER_STEPS = [
-            ['top-left', 'top of the first row (just under the header)', 'first'],
-            ['top-right', 'top of the first row', 'last'],
-            ['bottom-right', 'bottom of the last row', 'last'],
-            ['bottom-left', 'bottom of the last row', 'first'],
+            ['top-left', 'just under the header', 'first'],
+            ['top-right', 'just under the header', 'last'],
+            ['bottom-right', 'below the last row', 'last'],
+            ['bottom-left', 'below the last row', 'first'],
         ];
 
         /** Four corners in table order (top-left, top-right, bottom-right, bottom-left), whatever order they were clicked in. */
@@ -11169,18 +11299,21 @@
             if (!cornerPicking) return;
             const step = el('cornersStep');
             const strong = (text) => Object.assign(document.createElement('strong'), { textContent: text });
-            const key = (text) => Object.assign(document.createElement('kbd'), { textContent: text });
             const done = cornerPicking.points.length;
             if (cornersFitting) {
                 step.textContent = 'Setting the scan area: placing the rows and columns inside the outline…';
                 return;
             }
+            if (done >= 4 && cornerPicking.fitted) {
+                step.replaceChildren('Scan area set. Drag a dot and click ', strong('Set scan area'), ' again, or click ',
+                    strong('Done'), '.');
+                return;
+            }
             if (done >= 4) {
                 // Short enough for one line: the bar stays one row tall on a laptop.
-                step.replaceChildren('Only the area inside the outline is scanned. Drag a dot to adjust; ',
-                    strong('double-click'), ' the outline to add one; ', key('Del'), ' removes the selected dot. ',
-                    ...(cornerPicking.fresh ? ['Check ', strong('Columns'), '. '] : []),
-                    'Then ', strong('Set scan area'), ' (', key('Enter'), ').');
+                step.replaceChildren('Only the area inside is scanned. Drag a dot to move it, or ',
+                    strong('double-click'), ' the line to add one.',
+                    ...(cornerPicking.fresh ? [' Check ', strong('Columns'), '.'] : []));
                 return;
             }
             // Built from nodes: a column's name is typed by people. A corner taken
@@ -11190,9 +11323,8 @@
             const columns = ledgerColumns(marker.toJSON()).sort((a, b) => a.x - b.x);
             const column = end === 'first' ? columns[0] : columns[columns.length - 1];
             const name = String(column?.name ?? '').trim();
-            step.replaceChildren(`${done + 1} of 4: Click the `, strong(corner), ' corner of ',
-                ...(name ? ['the ', strong(`“${name}”`), ' column'] : [`the table’s ${end} column`]),
-                `, at the ${where}. `, key('Esc'), ' cancels.');
+            step.replaceChildren(`${done + 1} of 4: Click the `, strong(`${corner} corner`), ' of ',
+                name ? strong(`“${name}”`) : 'the table', `, ${where}.`);
         }
 
         /**
@@ -11346,6 +11478,8 @@
                 if (suggested !== null) el('cornersColumns').value = String(suggested);
             }
             el('cornersFitBtn').disabled = points.length < 4 || cornersFitting;
+            // Nothing to start over until a dot is down.
+            el('cornersClearBtn').classList.toggle('d-none', points.length === 0);
             showCornerStep();
         }
 
@@ -11361,6 +11495,48 @@
         // A dot only moves once the pointer has gone this far (px) with the button
         // held: a click, and the hand's tremble during it, leave it where it was put.
         const DOT_DRAG_PX = 4;
+
+        /** Keep the dots as they are now, before they are changed (for Ctrl+Z). */
+        function rememberCorners() {
+            cornerPicking.steps.push({
+                points: cornerPicking.points.map((point) => [...point]),
+                extras: cornerPicking.extras.map((point) => [...point]),
+                missing: cornerPicking.missing,
+            });
+            if (cornerPicking.steps.length > 100) cornerPicking.steps.shift();
+        }
+
+        /**
+         * Ctrl+Z while the outline is up: the last dot change, or the last grid
+         * fitted from it. False when there is nothing of the outline's to take
+         * back (or the grid was changed since the fit): the grid's own undo runs.
+         */
+        function undoCornerStep() {
+            const step = cornerPicking?.steps[cornerPicking.steps.length - 1];
+            if (!step) return false;
+            if (!step.fit) {
+                cornerPicking.steps.pop();
+                cornerPicking.points = step.points.map((point) => [...point]);
+                cornerPicking.extras = step.extras.map((point) => [...point]);
+                cornerPicking.missing = step.missing;
+                cornerPicking.selected = null;
+                cornerPicking.drag = null;
+                cornerPicking.lastPress = null;
+                drawCorners();
+                return true;
+            }
+            if (fieldHistory.length > step.depth) return false;
+            cornerPicking.steps.pop();
+            // Already taken off another way (the grid was undone past it).
+            if (fieldHistory.length < step.depth) return undoCornerStep();
+            undoFieldChange();
+            showGridMessage(null);
+            cornerPicking.fresh = ledgerColumns(marker.toJSON()).length === 0;
+            showCornersColumns(cornerPicking.fresh);
+            setCornersFitted(step.wasFitted);
+            drawCorners();
+            return true;
+        }
 
         /** The corners or the extra dots, as a dot names them. */
         const dotList = (kind) => (kind === 'extra' ? cornerPicking.extras : cornerPicking.points);
@@ -11388,6 +11564,7 @@
             // A corner double-clicked is only dragged: it is removed with Delete.
             if (double && cornerPicking.points.length === 4 && dot?.dataset.kind !== 'corner') {
                 if (dot) {
+                    rememberCorners();
                     cornerPicking.extras.splice(Number(dot.dataset.index), 1);
                     cornerPicking.selected = null;
                 } else {
@@ -11395,6 +11572,7 @@
                         showOcrError(`That is the most dots the outline takes (${MAX_EDGE_POINTS}). Drag the ones there instead.`);
                         return;
                     }
+                    rememberCorners();
                     cornerPicking.extras.push(cornerAt(event));
                     cornerPicking.selected = { kind: 'extra', index: cornerPicking.extras.length - 1 };
                 }
@@ -11405,6 +11583,7 @@
             let target;
             if (dot) target = { kind: dot.dataset.kind, index: Number(dot.dataset.index) };
             else if (cornerPicking.points.length < 4) {
+                rememberCorners();
                 cornerPicking.points.push(cornerAt(event));
                 cornerPicking.missing = null;
                 target = { kind: 'corner', index: cornerPicking.points.length - 1 };
@@ -11435,6 +11614,7 @@
             if (!drag.moving) {
                 if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < DOT_DRAG_PX) return;
                 drag.moving = true;
+                rememberCorners();
                 cornerPicking.picker.classList.add('is-dragging');
             }
             const [x, y] = cornerAt(event);
@@ -11462,6 +11642,7 @@
                 ?? (extras.length > 0 ? { kind: 'extra', index: extras.length - 1 }
                     : points.length > 0 ? { kind: 'corner', index: points.length - 1 } : null);
             if (target === null) return;
+            rememberCorners();
             if (target.kind === 'corner') {
                 // Which corner it was, so the step asks for that one again.
                 cornerPicking.missing = points.length === 4
@@ -11496,6 +11677,7 @@
 
         function startCornerPicking() {
             if (cornerPicking || scanInProgress || !isLedger) return;
+            stopColumnPlacing();
             // Every column deleted: the corners place a new grid, of the rows and columns typed.
             const fresh = ledgerColumns(marker.toJSON()).length === 0;
             clearOcrError();
@@ -11512,8 +11694,14 @@
             markerOverlay.appendChild(picker);
             // points: the four corners; extras: dots double-clicked onto the outline;
             // selected: the dot Delete removes; missing: which corner was removed (0-3).
+            const memoryKey = `${scanFile?.name}|${scanFile?.size}|${scanPageNumber}`;
+            const remembered = cornerMemory.get(memoryKey);
+            const copy = (points) => (points ?? []).map((point) => [...point]);
             cornerPicking = {
-                points: [], extras: [], picker, drag: null, lastPress: null, selected: null, missing: null, fresh,
+                points: copy(remembered?.points), extras: copy(remembered?.extras), picker, drag: null,
+                lastPress: null, selected: null, missing: null, fresh, fitted: false, memoryKey,
+                // What Ctrl+Z takes back, newest last: dot changes and grids fitted.
+                steps: [],
             };
             picker.addEventListener('pointerdown', cornerPointerDown);
             picker.addEventListener('pointermove', cornerPointerMove);
@@ -11521,18 +11709,40 @@
             picker.addEventListener('pointercancel', cornerPointerUp);
 
             // Auto: the rows are counted on the page when the grid is fitted.
-            el('cornersRows').value = '';
+            el('cornersRows').value = remembered?.rows ?? '';
             el('cornersColumns').value = '';
-            el('cornersColumns').classList.toggle('d-none', !fresh);
-            el('cornersColumnsLabel').classList.toggle('d-none', !fresh);
+            showCornersColumns(fresh);
+            setCornersFitted(false);
             el('cornersBar').classList.remove('d-none');
             el('cornersSnapBtn').classList.add('active');
             el('cornersSnapBtn').setAttribute('aria-pressed', 'true');
             drawCorners();
         }
 
+        /** The Columns box: only for a page whose columns were all deleted. */
+        function showCornersColumns(shown) {
+            el('cornersColumns').classList.toggle('d-none', !shown);
+            el('cornersColumnsLabel').classList.toggle('d-none', !shown);
+        }
+
+        /** After Set scan area the outline stays up to be adjusted: Cancel then reads Done. */
+        function setCornersFitted(fitted) {
+            if (cornerPicking) cornerPicking.fitted = fitted;
+            el('cornersCancelBtn').textContent = fitted ? 'Done' : 'Cancel';
+            el('cornersCancelBtn').title = fitted ? 'Close the outline (Esc)' : 'Leave without changing the grid (Esc)';
+        }
+
+        // Also puts away a column being placed: whatever leaves the outline leaves that too.
         function stopCornerPicking() {
+            stopColumnPlacing();
             if (!cornerPicking) return;
+            if (cornerPicking.points.length === 4) {
+                cornerMemory.set(cornerPicking.memoryKey, {
+                    points: cornerPicking.points.map((point) => [...point]),
+                    extras: cornerPicking.extras.map((point) => [...point]),
+                    rows: el('cornersRows').value,
+                });
+            }
             cornerPicking.picker.remove();
             cornerPicking = null;
             el('cornersBar').classList.add('d-none');
@@ -11565,7 +11775,10 @@
                 el('cornersRows').focus();
                 return;
             }
-            // A page with no columns left: the new grid's columns, typed.
+            // A page with no columns left: the new grid's columns, typed. (Looked at again:
+            // the outline stays up, so columns may have been placed or deleted since.)
+            cornerPicking.fresh = ledgerColumns(marker.toJSON()).length === 0;
+            showCornersColumns(cornerPicking.fresh);
             const columns = cornerPicking.fresh ? Math.round(Number(el('cornersColumns').value)) : null;
             if (cornerPicking.fresh && !(columns >= 1 && columns <= 60)) {
                 showOcrError('Type how many columns the table has (1 to 60), then press Set scan area.');
@@ -11599,19 +11812,20 @@
                     return;
                 }
                 if (!marker.snapLines) marker.setSnapLines(payload.lines);
+                const depth = fieldHistory.length;
                 applySnapFit(payload);
+                // Ctrl+Z takes this grid off again, before the dots it was fitted from.
+                if (fieldHistory.length > depth) {
+                    picking.steps.push({ fit: true, depth: fieldHistory.length, wasFitted: picking.fitted });
+                }
                 fitted = true;
-                stopCornerPicking();
+                // The outline stays: adjust a dot and set the area again, or Done.
+                cornerPicking.fresh = false;
+                showCornersColumns(false);
+                setCornersFitted(true);
                 const faint = Array.isArray(payload.rows?.estimated) ? payload.rows.estimated.length : 0;
-                const count = Number(payload.rows?.count);
-                // Counted on the page: say how many, so a wrong count is caught at once.
-                const found = payload.rows?.counted && count > 0
-                    ? `Found ${count} row${count === 1 ? '' : 's'} between the corners. `
-                    : '';
-                if ((found || faint > 0) && el('fieldAddMessage').classList.contains('d-none')) {
-                    showGridMessage(found + (faint > 0
-                        ? `${faint} row line${faint === 1 ? ' has' : 's have'} hardly any printed line under ${faint === 1 ? 'it' : 'them'} (amber): check ${faint === 1 ? 'it' : 'them'} before scanning.`
-                        : 'Not right? Use 4 corners again and type the rows.'));
+                if (faint > 0 && el('fieldAddMessage').classList.contains('d-none')) {
+                    showGridMessage(`${faint} row line${faint === 1 ? ' has' : 's have'} hardly any printed line under ${faint === 1 ? 'it' : 'them'} (amber): check ${faint === 1 ? 'it' : 'them'} before scanning.`);
                 }
             } catch (error) {
                 showOcrError(error.name === 'AbortError'
@@ -11638,6 +11852,8 @@
         el('cornersCancelBtn').addEventListener('click', stopCornerPicking);
         el('cornersClearBtn').addEventListener('click', () => {
             if (!cornerPicking || cornersFitting) return;
+            cornerMemory.delete(cornerPicking.memoryKey);
+            if (cornerPicking.points.length > 0) rememberCorners();
             cornerPicking.points = [];
             cornerPicking.extras = [];
             cornerPicking.lastPress = null;
@@ -11646,15 +11862,31 @@
             drawCorners();
         });
         el('cornersFitBtn').addEventListener('click', fitGridFromCorners);
+        // These work on the whole grid or leave the page: the outline is put away first.
+        ['snapTableBtn', 'resetFieldsBtn', 'scanNowBtn', 'saveQueueNextBtn'].forEach((id) => {
+            el(id).addEventListener('click', () => stopCornerPicking());
+        });
         // Esc lets go of the corners (and Enter fits the grid) before anything else hears it.
         window.addEventListener('keydown', (event) => {
             if (!cornerPicking) return;
-            if (event.key === 'Escape' && !cornersFitting) {
+            if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey
+                && event.key.toLocaleLowerCase() === 'z') {
+                // A box being typed in keeps its own undo.
+                if (event.target instanceof Element
+                    && event.target.closest('input:not([type="checkbox"]):not([type="radio"]), textarea')) return;
+                if (cornersFitting || undoCornerStep()) {
+                    event.preventDefault();
+                    event.stopImmediatePropagation();
+                }
+            } else if (event.key === 'Escape' && !cornersFitting) {
                 event.preventDefault();
                 event.stopImmediatePropagation();
                 stopCornerPicking();
             } else if (event.key === 'Enter' && cornerPicking.points.length === 4
-                && !(event.target instanceof HTMLButtonElement)) {
+                && !(event.target instanceof HTMLButtonElement)
+                // A name or number typed beside the page keeps its own Enter.
+                && !(event.target instanceof Element && event.target.closest('input, textarea, select')
+                    && !event.target.closest('#cornersBar'))) {
                 event.preventDefault();
                 event.stopImmediatePropagation();
                 fitGridFromCorners();
@@ -11666,6 +11898,14 @@
                 event.stopImmediatePropagation();
                 removeCornerDot();
             }
+        }, true);
+
+        el('columnAddBtn').addEventListener('click', placeLedgerColumn);
+        el('columnCancelBtn').addEventListener('click', stopColumnPlacing);
+        el('columnClearBtn').addEventListener('click', () => columnPlacing?.dots.clear());
+        // While a column is placed, Esc, Enter, Delete and Ctrl+Z are its own.
+        window.addEventListener('keydown', (event) => {
+            if (columnPlacing) columnKey(event, columnPlacing.dots, { add: placeLedgerColumn, cancel: stopColumnPlacing });
         }, true);
 
         /**
@@ -12630,6 +12870,7 @@
             });
             item.verifyDraft = draft;
             item.reviewExtras = new Map(reviewExtras);
+            item.removedColumns = [...reviewRemoved];
             // The step it was left on (a resume opens it there again).
             item.inReview = reviewing;
             syncBatchDraft(item);
@@ -12638,6 +12879,8 @@
         /** Call after Verify is set up for the record (that clears what was typed in Review & Export). */
         function restoreVerifyDraft(item) {
             item?.reviewExtras?.forEach((value, key) => reviewExtras.set(key, value));
+            // Taken out of the table when Check & Save opens (openReview).
+            reviewRemoved = [...(item?.removedColumns ?? [])];
             const draft = item?.verifyDraft;
             if (!draft) return;
             // Lines of a page read again are new: what was kept for the old ones goes.
@@ -12671,6 +12914,7 @@
             reviewExtras.clear();
             reviewModel = null;
             reviewTable?.reset();
+            reviewRemoved = [];
             stopAddingMissedField();
             stopGroupingFields();
             // A deleted field being drawn again belongs to the page before.
@@ -12811,6 +13055,7 @@
             reviewExtras.clear();
             reviewModel = null;
             reviewTable?.reset();
+            reviewRemoved = [];
             stopAddingMissedField();
             stopGroupingFields();
             stopRedrawField();
@@ -15447,7 +15692,10 @@
                 const more = records.some((record) => record.key !== current.key && !recordSettled(record));
                 label = more ? 'Save & next' : 'Save & finish batch';
             }
-            el('reviewSaveLabel').textContent = label;
+            // Gone while the button shows a spinner: opening the next record must not fail on it
+            // (it did, and the table of the record before stayed on screen).
+            const text = document.getElementById('reviewSaveLabel');
+            if (text) text.textContent = label;
         }
 
         /** Move Verify's document pane and its notices into step 4 (on) or back to Verify (off). */
@@ -16035,6 +16283,12 @@
                         if (cells.length > 0) relevelReviewScan();
                         else window.clearTimeout(relevelTimer);
                     },
+                    // A column removed or shown again: kept with the batch's record at once.
+                    onColumnsChange: () => {
+                        reviewRemoved = reviewTable.removedColumns();
+                        const lead = reviewing && batchState.active ? currentVerifyItem() : null;
+                        if (lead) keepVerifyDraft(lead, { commit: false });
+                    },
                     // Emptied cells show red on the scan as well.
                     onCleared: (refs) => lineOverlay.setCleared(reviewing ? refs : []),
                     // Only fields ticked Verified are saved (submitRecord): a cell none of
@@ -16079,6 +16333,7 @@
             reviewSaveUnchecked = false;
             inspectorKey = null;
             reviewTable.render(reviewModel);
+            reviewTable.setRemovedColumns(reviewRemoved);
             renderUnplacedFields();
             updateVerificationSummary();
             // Start on the first cell, without zooming the scan.
@@ -16995,6 +17250,7 @@
                         item.recordId = payload.record?.recordId ?? null;
                         item.verifyDraft = null;
                         item.reviewExtras = null;
+                        item.removedColumns = null;
                         item.approved = null;
                     });
                     currentBatchItem.exportTable = exportedTable;

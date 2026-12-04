@@ -13,8 +13,9 @@
     // A fresh install has models on disk but none activated, so nothing can be scanned.
     $needsActivation = $activeModel === null && $selectable->isNotEmpty();
     $selectedKey = $modelPerformance['selected'] ?? ($activeModel?->key ?? null);
-    // Each model's colour slot, the same one the charts use (OcrModelPerformance).
-    $colorSlots = collect($modelPerformance['models'] ?? [])->pluck('color_slot', 'key');
+    // Each model's scores, and its colour slot, the same one the charts use (OcrModelPerformance).
+    $profiles = collect($modelPerformance['models'] ?? [])->keyBy('key');
+    $colorSlots = $profiles->pluck('color_slot', 'key');
 @endphp
 
 <section class="card ocr-models-card h-100" aria-labelledby="installed-models-title">
@@ -98,8 +99,6 @@
 
                         if (! $engine['reachable']) {
                             $blockedReason = 'The OCR service is offline.';
-                        } elseif ($model['is_active']) {
-                            $blockedReason = 'Activate another model before renaming or deleting this one.';
                         } elseif ($model['disk_deleted_at']) {
                             $blockedReason = 'This model was deleted from disk.';
                         } elseif (! $model['on_disk']) {
@@ -128,6 +127,11 @@
                             $stateColor = 'success';
                             $stateIcon = 'bx-check-circle';
                         }
+
+                        $profile = $profiles->get($model['key']);
+                        $score = ($profile['has_data'] ?? false) ? $profile['scores']['character_accuracy'] : null;
+                        // As the cards write it: two decimals near either end, so 99.97% is not "100.0%".
+                        $scoreDecimals = ($score > 99 && $score < 100) || ($score > 0 && $score < 1) ? 2 : 1;
                     @endphp
 
                     <article class="ocr-model-row {{ $model['is_active'] ? 'is-active' : '' }} {{ $model['key'] === $selectedKey ? 'is-inspected' : '' }}"
@@ -178,12 +182,21 @@
                                         <span>Built-in model</span>
                                     @elseif ($model['registered_at'])
                                         {{-- One text run, so it wraps by words and never strands a separator. --}}
-                                        <span>Added {{ $model['registered_at']->diffForHumans() }}@if ($model['registrar']) by {{ $model['registrar'] }}@endif</span>
+                                        <span>Added {{ $model['registered_at']->diffForHumans() }}</span>
                                     @else
                                         <span>Discovered on disk</span>
                                     @endif
                                 </div>
 
+                                {{-- Score and test set together: a score alone invites an unfair comparison. --}}
+                                <div class="ocr-model-score">
+                                    @if ($score !== null)
+                                        <strong>{{ number_format($score, $scoreDecimals) }}% characters</strong>
+                                        · {{ $profile['dataset'] }} ({{ number_format($profile['sample_count']) }})
+                                    @else
+                                        No test scores
+                                    @endif
+                                </div>
                             </div>
                         </div>
 
@@ -257,6 +270,9 @@
                                         </button>
                                     </div>
                                 </div>
+                            @elseif ($model['is_active'])
+                                {{-- No lock: the Active badge says enough. Keeps the badge in line with the buttons. --}}
+                                <span class="ocr-model-spacer" aria-hidden="true"></span>
                             @else
                                 <span class="ocr-model-lock text-muted"
                                       tabindex="0"

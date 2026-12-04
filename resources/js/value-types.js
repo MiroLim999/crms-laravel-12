@@ -57,8 +57,12 @@ export function looksLikeDate(value) {
  *
  * A two-digit year is this century's up to this year ("24" is 2024), else the
  * last one's ("57" is 1957).
+ *
+ * `noCenturyBack` (when `today` is an entry's registration year): a two-digit
+ * year after it is not moved back a century but gives null. On a page registered
+ * in 1957, "2-18-58" is a misread, and 1858-02-18 would only look right.
  */
-export function toIsoDate(value, today = new Date(), { dayFirst = false } = {}) {
+export function toIsoDate(value, today = new Date(), { dayFirst = false, noCenturyBack = false } = {}) {
     const text = String(value ?? '').trim().toLowerCase();
     if (!text) return null;
 
@@ -69,7 +73,8 @@ export function toIsoDate(value, today = new Date(), { dayFirst = false } = {}) 
         const short = Number(digits);
         const thisYear = today.getFullYear();
         const century = Math.floor(thisYear / 100) * 100;
-        return century + short <= thisYear ? century + short : century - 100 + short;
+        if (century + short <= thisYear) return century + short;
+        return noCenturyBack ? null : century - 100 + short;
     };
     const build = (year, month, day) => {
         if (!year || !(month >= 1 && month <= 12) || !(day >= 1)) return null;
@@ -141,14 +146,14 @@ export function usualMonthOf(isoDates) {
  * (a year of 2 or 4 digits) is tried. The one whole date in the column's usual
  * month (`usual`, from usualMonthOf) is it. Null when none, or more than one, is.
  */
-export function repairedDate(value, usual, { dayFirst = false, today = new Date() } = {}) {
+export function repairedDate(value, usual, { dayFirst = false, today = new Date(), noCenturyBack = false } = {}) {
     if (!usual) return null;
     const text = String(value ?? '').trim();
-    if (!/^[\d'][\d'\s/.\-]*\d$/.test(text) || toIsoDate(text, today, { dayFirst })) return null;
+    if (!/^[\d'][\d'\s/.\-]*\d$/.test(text) || toIsoDate(text, today, { dayFirst, noCenturyBack })) return null;
     const found = new Set();
     for (let at = 0; at < text.length; at += 1) {
         if (!/\d/.test(text[at])) continue;
-        const iso = toIsoDate(text.slice(0, at) + text.slice(at + 1), today, { dayFirst });
+        const iso = toIsoDate(text.slice(0, at) + text.slice(at + 1), today, { dayFirst, noCenturyBack });
         if (iso && Number(iso.slice(0, 4)) === usual.year && Number(iso.slice(5, 7)) === usual.month) found.add(iso);
     }
     if (found.size === 1) return [...found][0];
@@ -162,7 +167,7 @@ export function repairedDate(value, usual, { dayFirst = false, today = new Date(
         for (let cut = 1; cut <= 2; cut += 1) {
             const [first, second] = [head.slice(0, cut), head.slice(cut)];
             if (second.length < 1 || second.length > 2) continue;
-            const iso = toIsoDate(`${first}-${second}-${year}`, today, { dayFirst });
+            const iso = toIsoDate(`${first}-${second}-${year}`, today, { dayFirst, noCenturyBack });
             if (iso && Number(iso.slice(0, 4)) === usual.year && Number(iso.slice(5, 7)) === usual.month) found.add(iso);
         }
     }

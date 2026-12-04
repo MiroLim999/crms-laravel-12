@@ -18,14 +18,17 @@
     <div id="recordsFilterCard">
     <x-card>
         {{-- Type, Batch and the dates filter as soon as they change; the search words on Search or Enter. --}}
-        <form method="GET" action="{{ route('records.index') }}" class="row g-3 align-items-end" id="recordsFilters">
+        {{-- POSTed, so the search words never sit in the address (App\Support\SealedSearch). --}}
+        <form method="POST" action="{{ route('records.search') }}" class="row g-3 align-items-end" id="recordsFilters">
+            @csrf
             {{-- Values come from the validated filters, so a bad one is not echoed back. --}}
-            <div class="col-sm-12 col-xl-4">
+            {{-- Its own line, until the screen is wide enough for all the filters beside it. --}}
+            <div class="col-12 records-filters__search">
                 <label for="q" class="form-label">Search</label>
-                <div class="d-flex gap-2">
+                <div class="d-flex flex-wrap gap-2">
                     {{-- data-record-search: the "/" shortcut lands here, since the top bar's search is hidden on this page. --}}
-                    <input type="search" id="q" name="q" value="{{ $filters['q'] ?? '' }}" maxlength="255"
-                           class="form-control flex-grow-1 @error('q') is-invalid @enderror" placeholder="Name, any value, or file name"
+                    <input type="search" id="q" name="q" value="{{ $filters['q'] ?? '' }}" maxlength="255" autocomplete="off"
+                           class="form-control records-filters__q @error('q') is-invalid @enderror" placeholder="Name, any value, or file name"
                            aria-keyshortcuts="/" data-record-search>
                     <button class="btn btn-primary" type="submit">
                         <i class="icon-base bx bx-search icon-sm me-1" aria-hidden="true"></i> Search
@@ -66,18 +69,18 @@
                 </div>
             @endif
             {{-- The records one batch saved (Save & finish batch), newest batch first. --}}
-            <div class="col-sm-6 col-lg-3 col-xl">
+            <div class="col-sm-6 col-lg-3 col-xl records-filters__batch">
                 <label for="batch" class="form-label">Batch</label>
                 <select id="batch" name="batch" class="form-select @error('batch') is-invalid @enderror">
                     <option value="">All</option>
                     <option value="single" @selected(($filters['batch'] ?? null) === 'single')>Single files only</option>
                     @foreach ($batches as $batch)
-                        <option value="{{ $batch['id'] }}" @selected((string) ($filters['batch'] ?? '') === (string) $batch['id'])>Batch · {{ $batch['label'] }}</option>
+                        <option value="{{ $batch['id'] }}" @selected((string) ($filters['batch'] ?? '') === (string) $batch['id'])>{{ $batch['label'] }}</option>
                     @endforeach
                 </select>
                 @error('batch')<div class="invalid-feedback">{{ $message }}</div>@enderror
             </div>
-            <div class="col-sm-6 col-lg-3 col-xl">
+            <div class="col-sm-6 col-lg-3 col-xl records-filters__date">
                 <label for="from" class="form-label">From</label>
                 {{-- Typed or picked as yyyy-mm-dd (a browser's own date box shows its region's order, mm/dd/yyyy). --}}
                 <div class="records-date">
@@ -96,7 +99,7 @@
                     <input type="date" class="records-date__picker" data-date-for="from" tabindex="-1" aria-hidden="true">
                 </div>
             </div>
-            <div class="col-sm-6 col-lg-3 col-xl">
+            <div class="col-sm-6 col-lg-3 col-xl records-filters__date">
                 <label for="to" class="form-label">To</label>
                 {{-- Typed or picked as yyyy-mm-dd (a browser's own date box shows its region's order, mm/dd/yyyy). --}}
                 <div class="records-date">
@@ -141,7 +144,7 @@
             @php($exportLimit = \App\Http\Controllers\RecordController::EXPORT_LIMIT)
             @php($overLimit = $records->total() > $exportLimit)
             <div class="records-export" id="recordsExport" data-export-url="{{ route('records.export') }}"
-                 data-filters="{{ http_build_query(array_filter($filters, fn ($value) => $value !== null && $value !== '')) }}">
+                 data-filters="{{ http_build_query(\App\Support\SealedSearch::address($filters)) }}">
                 <span class="records-export__count" id="recordsSelectedCount" aria-live="polite">Tick records to download only some</span>
                 <button type="button" class="btn btn-sm btn-link d-none" id="recordsClearSelection">Clear</button>
                 <div class="records-export__actions">
@@ -261,7 +264,7 @@
                                     @elseif ($detail['source'] === 'single')
                                         <span class="badge bg-label-secondary">Single file</span>
                                     @else
-                                        <span class="text-muted" title="Saved before batches were kept, so it cannot be told">—</span>
+                                        <span class="text-muted" title="Saved before this was kept, so it is not known">—</span>
                                     @endif
                                 </td>
                                 <td class="text-muted text-nowrap">
@@ -291,13 +294,17 @@
         const results = document.getElementById('recordsResults');
         let loading = null;
 
-        async function loadRecords(url, { push = true, scroll = false } = {}) {
+        // With a body (the filter form) it is POSTed, and the answer redirects to the
+        // address to keep, which carries the search words only as a sealed code.
+        async function loadRecords(url, { push = true, scroll = false, body = null } = {}) {
             loading?.abort();
             const controller = new AbortController();
             loading = controller;
             results.classList.add('is-loading');
             try {
                 const response = await fetch(url, {
+                    method: body ? 'POST' : 'GET',
+                    body,
                     headers: { Accept: 'text/html', 'X-Requested-With': 'XMLHttpRequest' },
                     credentials: 'same-origin',
                     signal: controller.signal,
@@ -330,7 +337,8 @@
             } catch (error) {
                 if (error.name === 'AbortError') return;
                 // Something went wrong: the page loads the usual way.
-                window.location.assign(url);
+                if (body) document.getElementById('recordsFilters')?.submit();
+                else window.location.assign(url);
             } finally {
                 if (loading === controller) {
                     loading = null;
@@ -347,11 +355,7 @@
             filterTimer = window.setTimeout(() => {
                 const form = document.getElementById('recordsFilters');
                 if (!form) return;
-                const params = new URLSearchParams(new FormData(form));
-                // Empty filters are left out of the address.
-                [...params.keys()].forEach((key) => { if (params.get(key) === '') params.delete(key); });
-                const query = params.toString();
-                loadRecords(`${form.action}${query ? `?${query}` : ''}`);
+                loadRecords(form.action, { body: new URLSearchParams(new FormData(form)) });
             }, 300);
         };
         filterCard.addEventListener('change', (event) => {

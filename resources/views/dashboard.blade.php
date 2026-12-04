@@ -39,7 +39,7 @@
                     'color_slot' => $perfBase['color_slot'] ?? null]
                 : null,
         ])->filter()->values();
-        // Two decimals near the top, so 99.97% is not read as 100.0%.
+        // One decimal, as the OCR Workspace writes them; two near the top, so 99.97% is not read as 100.0%.
         $score = fn (?float $value): string => $value === null ? '—'
             : number_format($value, $value > 99 && $value < 100 ? 2 : 1).'%';
         $perfSummary = $perfSeries
@@ -62,8 +62,9 @@
             'ocrPerformance' => ['series' => $perfSeries->all()],
         ];
 
-        // Saved records edited in Review & Export in the period.
+        // Saved records edited in Review & Export in the period, and the newest few.
         $corrections = $analytics['corrections'];
+        $latestEdits = $analytics['latest_edits'];
 
         // Recent changes: an icon for the kind of thing that was changed.
         $recentChanges = $analytics['recent_changes'];
@@ -88,13 +89,14 @@
         beside the record totals; processing, then corrections and recent
         changes below.
     --}}
+
     <section class="row g-4 mb-4" aria-label="CRMS performance summary">
         {{-- Card 1: the whole card opens the New Document page. --}}
             <div class="col-12 col-md-6 col-lg-4 dashboard-reveal" style="--dashboard-reveal: 0">
                 <a href="{{ route('documents.create') }}" id="dashboard-new-document"
                    class="card dashboard-panel dashboard-scan h-100 text-reset"
                    aria-labelledby="dashboard-scan-title"
-                   aria-describedby="dashboard-scan-status{{ $unreadyTypes->isNotEmpty() ? ' dashboard-scan-note' : '' }}">
+                   aria-describedby="{{ $unreadyTypes->isNotEmpty() ? 'dashboard-scan-note' : 'dashboard-scan-status' }}">
                     <div class="card-header">
                         <span class="dashboard-kpi__mini-icon bg-label-primary">
                             <i class="icon-base bx bx-scan" aria-hidden="true"></i>
@@ -106,9 +108,8 @@
                             <span id="dashboard-scan-status" class="badge bg-label-success">
                                 {{ $readyTypeCount }} {{ $readyTypeCount === 1 ? 'type' : 'types' }} ready
                             </span>
-                        @else
-                            <span id="dashboard-scan-status" class="badge bg-label-warning">{{ $readyTypeCount }} of {{ $scanTypeCount }} ready</span>
                         @endif
+                        {{-- Some types not ready: the note in the body names them, so no badge repeats it. --}}
                     </div>
 
                     <div class="card-body">
@@ -214,7 +215,7 @@
                         <div id="dashboard-quality-chart" class="dashboard-chart dashboard-chart--radial" role="img"
                              aria-label="Average OCR confidence {{ $percent($quality['average_confidence']) }}, human correction rate {{ $percent($quality['correction_rate']) }}, {{ number_format($quality['below_threshold']) }} {{ $belowNoun }} below {{ $quality['threshold'] }}%"></div>
                         <div class="dashboard-quality__center" aria-hidden="true">
-                            <span>Confidence</span>
+                            <span>Average confidence</span>
                             <strong data-dashboard-count>{{ $percent($quality['average_confidence']) }}</strong>
                         </div>
                     </div>
@@ -290,12 +291,6 @@
                                 </span>
                             @endif
                         </div>
-                        @if ($perfInUse && $perfInUse['has_data'])
-                            {{-- Where the scores come from, so they are not read as accuracy on real scans (OCR Quality is that). --}}
-                            <p class="dashboard-perf__note">
-                                Scored on {{ number_format($perfInUse['sample_count']) }} test images ({{ $perfInUse['dataset'] }}), not on your scans.
-                            </p>
-                        @endif
                     @endif
                 </div>
             </div>
@@ -330,28 +325,9 @@
                     <span aria-hidden="true">·</span>
                     <span>{{ $trend['range_label'] }}</span>
                 </x-slot:meta>
+                {{-- The colours are explained by the Total digitized records card
+                     beside it, whose types also focus this chart. --}}
                 <x-slot:tools>
-                    @if ($trend['series'] !== [])
-                        {{-- Selecting a type isolates its graph. Selecting it again
-                             restores the complete chart. --}}
-                        <ul class="dashboard-legend"
-                            aria-label="Chart series. Select a document type to focus its graph.">
-                            @foreach ($trend['series'] as $series)
-                                <li>
-                                    <button type="button" class="dashboard-legend__toggle" data-custom-control
-                                            aria-pressed="false"
-                                            data-dashboard-series="{{ $loop->index }}"
-                                            data-dashboard-series-name="{{ $series['name'] }}"
-                                            title="Focus on {{ $series['name'] }}">
-                                        <span class="dashboard-legend__dot" aria-hidden="true"
-                                              style="--dashboard-type-color: {{ $series['color'] }}"></span>
-                                        {{ $series['name'] }}
-                                    </button>
-                                </li>
-                            @endforeach
-                        </ul>
-                    @endif
-
                     <x-dashboard.period-filter panel="trend" label="digitization volume and trend"
                                                :scopes="$scopes" :forms="$periodForms" :options="$periodOptions" />
                 </x-slot:tools>
@@ -450,16 +426,24 @@
                                               title="{{ $type['name'] }}: {{ number_format($type['total']) }}"></span>
                                     @endforeach
                                 </div>
-                                <ul class="dashboard-archive__types" aria-label="Records by document type">
+                                {{-- Also the trend chart's key: selecting a type shows only its
+                                     line there; selecting it again shows them all. --}}
+                                <ul class="dashboard-archive__types" aria-label="Records by document type. Select a type to show only it on the trend chart.">
                                     @foreach ($archiveTypes as $type)
                                         <li>
-                                            <span class="dashboard-legend__dot" style="--dashboard-type-color: {{ $type['color'] }}" aria-hidden="true"></span>
-                                            <span class="dashboard-archive__name" title="{{ $type['name'] }}">{{ $type['name'] }}</span>
-                                            <strong>{{ number_format($type['total']) }}</strong>
-                                            <span class="dashboard-archive__share">{{ $percent($archiveShare($type['total'])) }}</span>
+                                            <button type="button" class="dashboard-archive__type" data-custom-control
+                                                    aria-pressed="false"
+                                                    data-dashboard-series-name="{{ $type['name'] }}"
+                                                    title="Show only {{ $type['name'] }} on the trend chart">
+                                                <span class="dashboard-legend__dot" style="--dashboard-type-color: {{ $type['color'] }}" aria-hidden="true"></span>
+                                                <span class="dashboard-archive__name">{{ $type['name'] }}</span>
+                                                <strong>{{ number_format($type['total']) }}</strong>
+                                                <span class="dashboard-archive__share">{{ $percent($archiveShare($type['total'])) }}</span>
+                                            </button>
                                         </li>
                                     @endforeach
                                 </ul>
+                                <p class="dashboard-archive__hint">Select a type to show only it on the trend chart.</p>
                             @else
                                 <p class="dashboard-kpi__meta">Nothing has been archived yet.</p>
                             @endif
@@ -510,17 +494,21 @@
                         <dt>Average Detect</dt>
                         <dd>{{ $duration($processing['detect']['average_ms']) }}</dd>
                     </div>
-                    <div title="Average time of a finished Scan with OCR, over {{ number_format($processing['scan']['runs']) }} runs">
+                    <div title="Average time of a finished Scan with OCR, over {{ number_format($processing['scan']['runs']) }} runs. A Scan after Detect only reads, so it is quicker.">
                         <dt>Average Scan</dt>
                         <dd>{{ $duration($processing['scan']['average_ms']) }}</dd>
                     </div>
-                    <div title="Time TrOCR takes to read one line, measured on {{ number_format($processing['reading']['lines']) }} lines from real scans">
-                        <dt>Reading speed</dt>
+                    <div title="Time TrOCR takes to read one line, measured on {{ number_format($processing['reading']['lines']) }} lines from real scans, with every model used in the period. The OCR Workspace gives each model's own.">
+                        <dt>Reading speed, all models</dt>
                         <dd>{{ $processing['reading']['ms_per_line'] === null ? '—' : number_format($processing['reading']['ms_per_line']).' ms / line' }}</dd>
                     </div>
                 </dl>
                 @if ($processingTotal === 0)
                     <p class="text-muted small mt-2 mb-0">No Detect or Scan has run in this period.</p>
+                @else
+                    <p class="dashboard-processing__note">
+                        A Scan after Detect only reads the lines Detect already found, so the average Scan can be shorter than Detect.
+                    </p>
                 @endif
             </x-dashboard.panel>
         </div>
@@ -535,39 +523,52 @@
             <x-dashboard.panel panel="requests" title="Edits after saving">
                 <x-slot:meta>Review &amp; Export · {{ $requestsScope['short_label'] }}</x-slot:meta>
                 <x-slot:tools>
+                    <a href="{{ route('audit.index', ['action' => 'record.edited']) }}" class="btn btn-xs btn-label-primary px-2"
+                       title="Every edit, with its old and new values, in the audit log">
+                        <span>All edits</span>
+                        <i class="icon-base bx bx-right-arrow-alt ms-1" aria-hidden="true"></i>
+                    </a>
                     <x-dashboard.period-filter panel="requests" label="edits after saving"
                                                :scopes="$scopes" :forms="$periodForms" :options="$periodOptions" />
                 </x-slot:tools>
 
-                <div class="dashboard-requests">
-                    <div @class(['dashboard-requests__queue', 'dashboard-requests__queue--clear' => $corrections['corrections'] === 0])>
-                        <span class="dashboard-requests__icon bg-label-primary">
-                            <i class="icon-base bx bx-edit" aria-hidden="true"></i>
+                {{-- The counts in one sentence, then the newest edits. --}}
+                <p class="dashboard-edits__summary">
+                    <strong data-dashboard-count>{{ number_format($corrections['corrections']) }}</strong>
+                    {{ $corrections['corrections'] === 1 ? 'edit' : 'edits' }} saved
+                    @if ($corrections['corrections'] > 0)
+                        <span>
+                            · {{ number_format($corrections['fields']) }} {{ $corrections['fields'] === 1 ? 'field' : 'fields' }}
+                            on {{ number_format($corrections['records']) }} {{ $corrections['records'] === 1 ? 'record' : 'records' }}
                         </span>
-                        <div class="dashboard-requests__figure">
-                            <span class="dashboard-requests__headline">
-                                <strong data-dashboard-count>{{ number_format($corrections['corrections']) }}</strong>
-                                {{ $corrections['corrections'] === 1 ? 'edit' : 'edits' }} saved
-                            </span>
-                            <small>The audit log keeps each old and new value.</small>
-                        </div>
-                        <a href="{{ route('audit.index', ['action' => 'record.edited']) }}" class="btn btn-xs btn-label-primary px-2">
-                            <span>All edits</span>
-                            <i class="icon-base bx bx-right-arrow-alt ms-1" aria-hidden="true"></i>
-                        </a>
-                    </div>
+                    @endif
+                </p>
 
-                    <dl class="dashboard-requests__stats" aria-label="Edits after saving in {{ $requestsScope['short_label'] }}">
-                        <div>
-                            <dt>Records edited</dt>
-                            <dd>{{ number_format($corrections['records']) }}</dd>
-                        </div>
-                        <div>
-                            <dt>Fields changed</dt>
-                            <dd>{{ number_format($corrections['fields']) }}</dd>
-                        </div>
-                    </dl>
-                </div>
+                @if ($latestEdits->isNotEmpty())
+                    <ol class="dashboard-changes dashboard-edits__list" aria-label="Newest edits after saving">
+                        @foreach ($latestEdits as $edit)
+                            <li class="dashboard-changes__item">
+                                <span class="dashboard-changes__icon" aria-hidden="true">
+                                    <i class="icon-base bx bx-edit"></i>
+                                </span>
+                                <span class="dashboard-changes__text">
+                                    @if ($edit->auditable_id)
+                                        <a href="{{ route('records.show', $edit->auditable_id) }}" class="dashboard-changes__what">{{ $edit->description }}</a>
+                                    @else
+                                        <span class="dashboard-changes__what">{{ $edit->description }}</span>
+                                    @endif
+                                    <small>
+                                        <time datetime="{{ $edit->created_at->toIso8601String() }}"
+                                              title="{{ \App\Support\LocalTime::format($edit->created_at, 'j M Y, g:i A') }}">{{ $edit->created_at->diffForHumans() }}</time>
+                                    </small>
+                                </span>
+                            </li>
+                        @endforeach
+                    </ol>
+                @else
+                    <x-empty-state icon="bx-check-circle" title="No edits in this period"
+                                   message="Saved records changed in Review & Export will appear here." />
+                @endif
             </x-dashboard.panel>
         </div>
 
@@ -589,10 +590,9 @@
                                     <i class="icon-base bx {{ $changeIcon($entry->action) }}"></i>
                                 </span>
                                 <span class="dashboard-changes__text">
-                                    <span class="dashboard-changes__what" title="{{ $entry->description }}">{{ $entry->description ?? str($entry->action)->replace(['.', '_', '-'], ' ')->ucfirst() }}</span>
+                                    <span class="dashboard-changes__what">{{ $entry->description ?? str($entry->action)->replace(['.', '_', '-'], ' ')->ucfirst() }}</span>
+                                    {{-- No account name: CRMS has one account, so it would be the same on every row. --}}
                                     <small>
-                                        {{ $entry->actor_name ?? 'System' }}
-                                        ·
                                         <time datetime="{{ $entry->created_at->toIso8601String() }}"
                                               title="{{ \App\Support\LocalTime::format($entry->created_at, 'j M Y, g:i A') }}">{{ $entry->created_at->diffForHumans() }}</time>
                                     </small>

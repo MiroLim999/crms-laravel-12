@@ -157,9 +157,9 @@
                                      table's four corners clicked, and the grid bends onto the page's rules. --}}
                                 <button type="button" class="btn btn-sm btn-outline-primary template-corners-button" id="cornersGridBtn"
                                         aria-pressed="false"
-                                        title="Detect not working? Click the table's 4 corners yourself (add dots where the page curls), then Fit grid">
-                                    <i class="icon-base bx bx-border-outer icon-sm" aria-hidden="true"></i>
-                                    <span>4 corners</span>
+                                        title="Detect not working? Click the table's 4 corners, double-click to add dots where the page curls, then Fit grid">
+                                    <i class="icon-base bx bx-radio-circle-marked icon-sm" aria-hidden="true"></i>
+                                    <span>Manual outline</span>
                                 </button>
                                 <button type="button" class="btn btn-sm btn-outline-secondary marker-reset-button" id="resetFieldsBtn"
                                         title="Restore the saved layout and document view" disabled>
@@ -254,8 +254,7 @@
                         {{-- "4 corners", as in the scan workspace's Align step: the table's corners clicked one by
                              one on the page (dots dragged to adjust, more double-clicked onto a curled outline),
                              then Fit grid. --}}
-                        <div class="template-corners-bar template-corners-bar--builder d-none" id="cornersBar" role="group" aria-label="Grid from four corners">
-                            <i class="icon-base bx bx-border-outer" aria-hidden="true"></i>
+                        <div class="template-corners-bar template-corners-bar--builder d-none" id="cornersBar" role="group" aria-label="Grid from a manual outline">
                             <label for="cornersRows">Rows</label>
                             {{-- Empty ("Auto"): the rows are counted on the sample between the corners. --}}
                             <input type="number" class="form-control form-control-sm" id="cornersRows" min="1" max="200" step="1"
@@ -268,9 +267,10 @@
                             <div class="align-corners-bar__actions ms-auto">
                                 <button type="button" class="btn btn-sm btn-outline-secondary" id="cornersClearBtn"
                                     title="Take the dots away and click the corners again">Start over</button>
-                                <button type="button" class="btn btn-sm btn-outline-secondary" id="cornersCancelBtn">Cancel</button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary" id="cornersCancelBtn"
+                                    title="Leave without changing the grid (Esc)">Cancel</button>
                                 <button type="button" class="btn btn-sm btn-primary" id="cornersFitBtn" disabled
-                                    title="Bend the grid onto the sample's printed rules, its frame on the outline as clicked">
+                                    title="Bend the grid onto the sample's printed rules, its frame on the outline as clicked (Enter)">
                                     <i class="icon-base bx bx-grid-alt icon-sm me-1" aria-hidden="true"></i>
                                     <span id="cornersFitLabel">Fit grid</span>
                                 </button>
@@ -278,6 +278,22 @@
                         </div>
                         {{-- After Fit grid: how many rows were counted, and which lines to check. --}}
                         <p class="template-corners-bar template-corners-note d-none mb-0" id="cornersNote" role="status" aria-live="polite"></p>
+
+                        {{-- A column added to a table: its corners are clicked on the sample, as for Manual outline; then Add column. --}}
+                        <div class="template-corners-bar template-corners-bar--builder d-none" id="columnBar" role="group" aria-label="Place the new column">
+                            <strong class="text-break" id="columnTitle"></strong>
+                            <span class="template-corners-bar__step" id="columnStep" aria-live="polite"></span>
+                            <div class="align-corners-bar__actions ms-auto">
+                                <button type="button" class="btn btn-sm btn-outline-secondary" id="columnClearBtn"
+                                    title="Take the dots away and click the corners again">Start over</button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary" id="columnCancelBtn"
+                                    title="Leave without adding the column (Esc)">Cancel</button>
+                                <button type="button" class="btn btn-sm btn-primary" id="columnAddBtn" disabled
+                                    title="Add the column inside the dots (Enter)">
+                                    <i class="icon-base bx bx-plus icon-sm me-1" aria-hidden="true"></i>Add column
+                                </button>
+                            </div>
+                        </div>
 
                         <div class="doc-viewport" id="docViewport">
                             {{-- Fields placed with no sample open: the small reminder. --}}
@@ -513,6 +529,8 @@
                                         <ul>
                                             <li>Verify, the records and the CSV show the fields in this order.</li>
                                             <li>Click a name to select its marker on the page.</li>
+                                            <li>Adding to a table: click the new column’s four corners on the sample, as for Manual outline
+                                                (double-click a side line to add a dot where it bends), then Add column.</li>
                                             <li>Two pages: row 1 of page 1 and row 1 of page 2 are one person. Click the other page's part to edit it.</li>
                                         </ul>
                                     </div>
@@ -622,7 +640,7 @@
                                 <input type="text" id="newFieldName" class="form-control"
                                        maxlength="120" placeholder="e.g. Page No.">
                                 <button class="btn btn-outline-primary" type="button" id="addFieldBtn"
-                                        title="One marker, read once. Drag it onto the value on the sample">Add field</button>
+                                        title="One marker, read once. On a table over a sample it is a new column: click its four corners on the page">Add field</button>
                             </div>
 
                             <div class="template-builder-error d-none" id="builderError" role="alert" aria-live="assertive">

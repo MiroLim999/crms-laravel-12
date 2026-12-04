@@ -17,10 +17,11 @@
 
     {{-- Filters --}}
     <x-card class="mb-4">
-        <form method="GET" action="{{ route('audit.index') }}" class="row g-3 align-items-end">
+        <form method="POST" action="{{ route('audit.search') }}" class="row g-3 align-items-end">
+            @csrf
             <div class="col-sm-6 col-xl-4">
                 <label for="q" class="form-label">Search</label>
-                <input type="search" id="q" name="q" value="{{ $filters['q'] ?? '' }}"
+                <input type="search" id="q" name="q" value="{{ $filters['q'] ?? '' }}" autocomplete="off"
                        class="form-control" placeholder="Description or actor">
             </div>
             <div class="col-sm-6 col-xl-2">

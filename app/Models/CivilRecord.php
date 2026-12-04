@@ -30,6 +30,9 @@ class CivilRecord extends Model
         'submitted_by', 'submitted_at',
         // The file the scan came from, and which of its pages (see sourceLabel()).
         'source_name', 'source_page', 'source_page_count', 'source_hash',
+        // "single" or "batch" (null: not known), and which batch. Kept here
+        // because the batch itself is deleted after a while.
+        'saved_from', 'scan_batch_id', 'scan_batch_started_at',
     ];
 
     protected function casts(): array
@@ -40,6 +43,8 @@ class CivilRecord extends Model
             'submitted_at' => 'datetime',
             'source_page' => 'integer',
             'source_page_count' => 'integer',
+            'scan_batch_id' => 'integer',
+            'scan_batch_started_at' => 'datetime',
         ];
     }
 

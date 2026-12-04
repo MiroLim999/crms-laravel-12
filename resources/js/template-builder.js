@@ -24,6 +24,7 @@ import {
     isColumn,
     ledgerGridProblems,
     mergeFieldsIntoTable,
+    refitBends,
     remapRuledYs,
     respaceTilts,
     rowsWithinFrame,
@@ -34,6 +35,7 @@ import { attachMarqueeSelection } from './marquee-selection';
 import { RowLineLayer, rowKey } from './row-lines';
 import { CornerPicker, outlineGrid, suggestedColumns, suggestedRows } from './corner-picker';
 import { SnapWave } from './snap-wave';
+import { ColumnDots, columnKey, columnStepText, placeColumn, placedNote } from './column-place';
 import {
     nonNegativeInteger,
     positiveInteger,
@@ -76,7 +78,7 @@ const neededFields = registry
         .sort((a, b) => pagePlace(a.field.key) - pagePlace(b.field.key) || a.index - b.index)
         .map(({ field }) => field)
     : [];
-// The field list's "Other…": a column named as the admin types it, filling no register field.
+// The field list's "Type my own name…": a column named as the admin types it, filling no register field.
 const OTHER_FIELD = '__other';
 /** A name the builder made up ("Column 7", "Field 2"), not one the admin gave. */
 const placeholderName = (name) => /^(column|field)\s*\d+$/i.test(String(name ?? '').trim());
@@ -235,6 +237,8 @@ let rowSpans = fitSpans(config.initialRuledSpans, ruledYs.length);
 // Kept as sent until the columns are known (see bendCount).
 let rowBends = Array.isArray(config.initialRuledBends) ? config.initialRuledBends : [];
 const baselineRowBendsRaw = Array.isArray(config.baselineRuledBends) ? config.baselineRuledBends : [];
+// The columns the row lines' bends were last held for.
+let bendLayout = [];
 
 /** The table's columns, left to right, as {l, r} page fractions: where each line's pieces and squares go. */
 function bendColumns(boxes = marker.toJSON()) {
@@ -255,6 +259,10 @@ let allRulesSelected = false;
 let printedLines = null;
 // "4 corners" (see below): the corners being clicked on the sample (a CornerPicker), or null.
 let cornerPicking = null;
+// The outline last drawn on each sample page, brought back next time.
+const cornerMemory = new Map();
+// A column being added by its corners (see "a column placed"): {name, dots}, or null.
+let columnPlacing = null;
 // Fit grid at work, and the grid it is placing (lines for the light to run over).
 let cornersFitting = false;
 let cornersPreview = null;
@@ -399,6 +407,15 @@ function handleMarkerChange(boxes) {
         estimatedYs = new Set();
     }
     previousMarkerCount = boxes.length;
+
+    // A column added or deleted: the row lines keep their curves. (Bends that came
+    // with these columns already, from Detect or Manual outline, are left as they are.)
+    const layout = bendColumns(boxes);
+    if (!restoringHistory && layout.length !== bendLayout.length
+        && rowBends.some((bend) => Array.isArray(bend) && bend.length === bendLayout.length)) {
+        rowBends = refitBends(rowBends, bendLayout, layout);
+    }
+    bendLayout = layout;
 
     // Before recording: carrying the row lines along is part of this change.
     followTable(boxes);
@@ -665,6 +682,12 @@ function createFieldRow(index) {
         stepFieldName(Number(item.dataset.fieldIndex), event.shiftKey ? -1 : 1);
     });
 
+    input.addEventListener('blur', () => {
+        window.requestAnimationFrame(() => {
+            if (item.isConnected) renderFieldList(marker.toJSON());
+        });
+    });
+
     input.addEventListener('input', () => {
         const currentIndex = Number(item.dataset.fieldIndex);
         invalidFieldIndexes.delete(currentIndex);
@@ -808,10 +831,18 @@ function neededLabel(key) {
  */
 function showFieldPick(pick, input, box, others, item) {
     const label = item.querySelector('.template-builder-field-label');
-    const usesPick = neededFields.length > 0 && isColumn(box);
-    const key = usesPick ? fieldOfName(box.name) : null;
-    // Its field set (and not being changed): only its name, no dropdown.
-    const settled = key !== null && item.dataset.changing !== '1' && document.activeElement !== pick;
+    const registers = neededFields.length > 0 && isColumn(box);
+    const key = registers ? fieldOfName(box.name) : null;
+    // A name being typed stays a box, even emptied or reading like a register field.
+    const typing = document.activeElement === input;
+    const takenBy = new Map(others.map((entry) => [entry.key, entry]));
+    // A field another column already holds is left out, so only free ones are listed.
+    const free = registers ? neededFields.filter((field) => !takenBy.has(field.key)) : [];
+    // Every field taken: nothing to choose, so just the name box, no list.
+    const usesPick = registers && (key !== null || free.length > 0);
+    // Its field set (and not being changed or typed): only its name, no dropdown.
+    const settled = usesPick && key !== null && item.dataset.changing !== '1'
+        && document.activeElement !== pick && !typing;
     label?.classList.toggle('d-none', !settled);
     if (label && settled) label.textContent = neededLabel(key);
     pick.classList.toggle('d-none', !usesPick || settled);
@@ -824,8 +855,7 @@ function showFieldPick(pick, input, box, others, item) {
         return;
     }
 
-    const custom = key === null && !placeholderName(box.name) && box.name.trim() !== '';
-    const takenBy = new Map(others.map((entry) => [entry.key, entry]));
+    const custom = typing || (key === null && !placeholderName(box.name) && box.name.trim() !== '');
     if (document.activeElement !== pick) {
         const option = (value, text, disabled = false) => {
             const node = document.createElement('option');
@@ -835,17 +865,15 @@ function showFieldPick(pick, input, box, others, item) {
             return node;
         };
         pick.replaceChildren(
-            option('', 'Choose a field…'),
-            // A field another column already holds is left out, so only free ones are listed.
-            ...neededFields
-                .filter((field) => !takenBy.has(field.key))
-                .map((field) => option(field.key, neededLabel(field.key))),
-            option(OTHER_FIELD, 'Other…'),
+            // A name of its own is not cleared from the list: that would lose it.
+            ...(custom ? [] : [option('', 'Choose a field…')]),
+            ...free.map((field) => option(field.key, neededLabel(field.key))),
+            option(OTHER_FIELD, 'Type my own name…'),
         );
         pick.value = key ?? (custom ? OTHER_FIELD : '');
     }
     pick.classList.toggle('is-unassigned', key === null && !custom);
-    pick.title = key ? `Fills the register's ${neededLabel(key)}` : (custom ? 'A column of its own: fills no register field' : 'Pick the register field this column holds');
+    pick.title = key ? `Fills the register's ${neededLabel(key)}` : (custom ? 'A name of its own. Open to pick a register field instead' : 'Pick the register field this column holds');
     // The name box only for a name of its own.
     input.classList.toggle('d-none', !(custom || pick.value === OTHER_FIELD));
 }
@@ -969,7 +997,7 @@ function addNeededColumns(fields) {
     for (const field of fields) {
         newFieldInput.value = neededLabel(field.key);
         // Stops at the first that cannot be added (too many fields, a name taken): it says why.
-        if (!addPendingField()) break;
+        if (!addPendingField({ place: fields.length === 1 })) break;
     }
     newFieldInput.value = pending;
 }
@@ -1359,6 +1387,8 @@ function clearBuilderError() {
 function undoLayoutChange() {
     const previous = history.undo();
     if (!previous) return;
+    // A note about the change being taken back no longer holds.
+    showCornersNote(null);
 
     restoringHistory = true;
     groupingModeInput.value = previous.groupingMode;
@@ -1486,7 +1516,12 @@ function withNewColumn(boxes, props) {
     return added;
 }
 
-function addPendingField() {
+/**
+ * The name typed, added to the page. `place`: on a table over an open sample the
+ * new column's corners are clicked on the page first (see "a column placed"); else,
+ * and when saving, it goes where there is room.
+ */
+function addPendingField({ place = false } = {}) {
     const name = newFieldInput.value.trim();
     if (!name) return true;
 
@@ -1505,6 +1540,12 @@ function addPendingField() {
     // A page with a table: what is added is one more column (marked Col, read line by
     // line in the rows), never on top of another (see withNewColumn).
     if (ledgerColumns(boxes).length > 0 && ruledYs.length >= 2) {
+        if (place && sampleLoaded) {
+            newFieldInput.value = '';
+            clearBuilderError();
+            startColumnPlacing(name);
+            return true;
+        }
         const added = withNewColumn(boxes, { name });
         newFieldInput.value = '';
         clearBuilderError();
@@ -1853,13 +1894,13 @@ selectAllInput.addEventListener('change', () => {
 });
 
 element('addFieldBtn', HTMLButtonElement).addEventListener('click', () => {
-    if (addPendingField()) newFieldInput.focus();
+    if (addPendingField({ place: true }) && !columnPlacing) newFieldInput.focus();
 });
 
 newFieldInput.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter') return;
     event.preventDefault();
-    if (addPendingField()) newFieldInput.focus();
+    if (addPendingField({ place: true }) && !columnPlacing) newFieldInput.focus();
 });
 
 fileInput.addEventListener('change', () => openSample(fileInput.files?.[0]));
@@ -1912,6 +1953,7 @@ element('showGridToggle', HTMLInputElement).addEventListener('change', (event) =
 });
 
 element('resetFieldsBtn', HTMLButtonElement).addEventListener('click', () => {
+    stopCornerPicking();
     const layoutChanged = !layoutMatchesBaseline();
     const zoomChanged = Math.abs(marker.zoom - 1) > 0.001;
     if (!layoutChanged && !zoomChanged) return;
@@ -2115,6 +2157,12 @@ window.addEventListener('beforeunload', (event) => {
 });
 
 form.addEventListener('submit', (event) => {
+    // A column half placed would be left out of the saved layout without a word.
+    if (columnPlacing) {
+        event.preventDefault();
+        showBuilderError(`Finish the column “${columnPlacing.name}” (Add column) or cancel it, then save.`);
+        return;
+    }
     if (!addPendingField() || !validateFields()) {
         event.preventDefault();
         return;
@@ -3027,6 +3075,93 @@ async function detectLedgerGrid() {
 
 element('detectGridBtn', HTMLButtonElement).addEventListener('click', detectLedgerGrid);
 
+// ------------------------------------------------------- a column placed
+// A column added to a table over a sample, as the Align step does it: its four
+// corners are clicked on the page as for Manual outline, and more dots
+// double-clicked where its side lines bend (column-place.js). One undo step.
+
+function showColumnStep() {
+    if (!columnPlacing) return;
+    const { dots } = columnPlacing;
+    element('columnStep').textContent = columnStepText(dots, columnPlacing.name);
+    element('columnAddBtn', HTMLButtonElement).disabled = !dots.complete;
+    element('columnClearBtn', HTMLButtonElement).classList.toggle('d-none', dots.points.length === 0);
+}
+
+function startColumnPlacing(name) {
+    stopCornerPicking();
+    showCornersNote(null);
+    marker.clearSelection();
+    if (selectedRule !== null || allRulesSelected) selectRule(null);
+    // Both pages side by side: zoom onto the page being edited first, so the clicks land on it.
+    if (twoPage && focusedZoom === null && Math.abs(marker.zoom - 1) <= 0.01) focusActivePage();
+
+    const dots = new ColumnDots({
+        overlay,
+        aspect: pageAspect,
+        onChange: () => showColumnStep(),
+        onNotice: (message) => showBuilderError(message),
+    });
+    columnPlacing = { name, dots };
+    element('columnTitle').textContent = `New column “${name}”`;
+    element('columnBar').classList.remove('d-none');
+    showColumnStep();
+}
+
+function stopColumnPlacing() {
+    if (!columnPlacing) return;
+    columnPlacing.dots.destroy();
+    columnPlacing = null;
+    element('columnBar').classList.add('d-none');
+}
+
+/** Add column: put between the two lines, columns under it narrowed. */
+function placeLedgerColumn() {
+    if (!columnPlacing?.dots.complete) return;
+    const { name, dots } = columnPlacing;
+    const boxes = marker.toJSON();
+    // The fields may have changed in the panel while the lines were placed.
+    if (boxes.length >= maxFields) {
+        showBuilderError(`A layout can contain at most ${maxFields} fields.`);
+        return;
+    }
+    if (boxes.some((box) => box.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase())) {
+        showBuilderError(`A field named “${name}” already exists.`);
+        return;
+    }
+    const placed = placeColumn({
+        boxes,
+        column: { name, kind: 'column', personGroup: null, personFieldOrder: null },
+        left: dots.lines[0],
+        right: dots.lines[1],
+        rows: ruledYs,
+        tilts: rowTilts,
+        spans: fitSpans(rowSpans, ruledYs.length),
+        bends: fitBends(rowBends, ruledYs.length, bendColumns(boxes).length),
+        aspect: pageAspect(),
+    });
+    if (placed.error) {
+        showBuilderError(placed.error);
+        return;
+    }
+
+    stopColumnPlacing();
+    clearBuilderError();
+    // Set before the markers: recorded with them as one undo step.
+    rowSpans = placed.spans;
+    rowBends = placed.bends;
+    replaceBoxes(placed.boxes);
+    marker.selectIndexes([placed.index]);
+    showCornersNote(placedNote(placed, name));
+}
+
+element('columnAddBtn', HTMLButtonElement).addEventListener('click', placeLedgerColumn);
+element('columnCancelBtn', HTMLButtonElement).addEventListener('click', stopColumnPlacing);
+element('columnClearBtn', HTMLButtonElement).addEventListener('click', () => columnPlacing?.dots.clear());
+window.addEventListener('keydown', (event) => {
+    if (columnPlacing) columnKey(event, columnPlacing.dots, { add: placeLedgerColumn, cancel: stopColumnPlacing });
+}, true);
+
 // ------------------------------------------------------- 4 corners
 // For a sample Detect cannot read (rules worn faint, broken, or curled near the
 // spine), as the scan workspace's Align step does it: the admin clicks the
@@ -3043,10 +3178,10 @@ const MAX_CORNER_COLUMNS = 60;
 
 // Each corner: which one, where on the table, and of which column.
 const CORNER_STEPS = [
-    ['top-left', 'top of the first row (just under the header)', 'first'],
-    ['top-right', 'top of the first row', 'last'],
-    ['bottom-right', 'bottom of the last row', 'last'],
-    ['bottom-left', 'bottom of the last row', 'first'],
+    ['top-left', 'just under the header', 'first'],
+    ['top-right', 'just under the header', 'last'],
+    ['bottom-right', 'below the last row', 'last'],
+    ['bottom-left', 'below the last row', 'first'],
 ];
 // While Fit grid works, light runs over the grid being placed inside the outline (snap-wave.js).
 const cornersWave = new SnapWave({
@@ -3071,16 +3206,19 @@ function showCornerStep() {
     if (!cornerPicking) return;
     const step = element('cornersStep');
     const strong = (text) => Object.assign(document.createElement('strong'), { textContent: text });
-    const key = (text) => Object.assign(document.createElement('kbd'), { textContent: text });
     if (cornersFitting) {
         step.textContent = 'Fitting the grid: placing the rows and columns inside the outline…';
         return;
     }
     const done = cornerPicking.points.length;
+    if (done >= 4 && cornerPicking.fitted) {
+        step.replaceChildren('Grid placed. Drag a dot and click ', strong('Fit grid'), ' again, or click ',
+            strong('Done'), '.');
+        return;
+    }
     if (done >= 4) {
-        step.replaceChildren('Drag a dot to adjust; ', strong('double-click'), ' the outline to add one where the page curls; ',
-            key('Del'), ' removes the selected dot. Check ', strong('Columns'), ', then ', strong('Fit grid'),
-            ' (', key('Enter'), ').');
+        step.replaceChildren('Drag a dot to move it, or ', strong('double-click'), ' the line to add one. Then click ',
+            strong('Fit grid'), '.');
         return;
     }
     // Built from nodes: a column's name is typed by people. A corner taken away
@@ -3090,9 +3228,8 @@ function showCornerStep() {
     const kept = keptColumns();
     const column = kept ? (end === 'first' ? kept[0] : kept[kept.length - 1]) : null;
     const name = String(column?.name ?? '').trim();
-    step.replaceChildren(`${done + 1} of 4: Click the `, strong(corner), ' corner of ',
-        ...(name ? ['the ', strong(`“${name}”`), ' column'] : [`the table’s ${end} column`]),
-        `, at the ${where}. `, key('Esc'), ' cancels.');
+    step.replaceChildren(`${done + 1} of 4: Click the `, strong(`${corner} corner`), ' of ',
+        name ? strong(`“${name}”`) : 'the table', `, ${where}.`);
 }
 
 /** After every change to the dots: the suggested columns, Fit grid's state, the step. */
@@ -3105,6 +3242,8 @@ function cornersChanged() {
         if (suggested !== null) columnsInput.value = String(suggested);
     }
     element('cornersFitBtn', HTMLButtonElement).disabled = !cornerPicking.complete || cornersFitting;
+    // Nothing to start over until a dot is down.
+    element('cornersClearBtn', HTMLButtonElement).classList.toggle('d-none', cornerPicking.points.length === 0);
     showCornerStep();
 }
 
@@ -3114,6 +3253,7 @@ function startCornerPicking() {
         return;
     }
     if (cornerPicking) return;
+    stopColumnPlacing();
     clearBuilderError();
     showCornersNote(null);
     marker.clearSelection?.();
@@ -3124,6 +3264,8 @@ function startCornerPicking() {
     const columnsInput = element('cornersColumns', HTMLInputElement);
     columnsInput.value = columns > 0 ? String(columns) : '';
     columnsInput.oninput = showCornerStep;
+    const memoryKey = `${sampleFile?.name}|${sampleFile?.size}|${activePage}`;
+    const remembered = cornerMemory.get(memoryKey);
 
     cornerPicking = new CornerPicker({
         overlay,
@@ -3132,15 +3274,39 @@ function startCornerPicking() {
         onChange: cornersChanged,
         onLimit: (most) => showBuilderError(`That is the most dots the outline takes (${most}). Drag the ones there instead.`),
     });
+    cornerPicking.memoryKey = memoryKey;
+    if (remembered) {
+        cornerPicking.points = remembered.points.map((point) => [...point]);
+        cornerPicking.extras = remembered.extras.map((point) => [...point]);
+        element('cornersRows', HTMLInputElement).value = remembered.rows;
+    }
+    setCornersFitted(false);
     element('cornersBar').classList.remove('d-none');
     const button = element('cornersGridBtn', HTMLButtonElement);
     button.classList.add('active');
     button.setAttribute('aria-pressed', 'true');
-    cornersChanged();
+    cornerPicking.draw();
 }
 
+/** After Fit grid the outline stays up to be adjusted: Cancel then reads Done. */
+function setCornersFitted(fitted) {
+    if (cornerPicking) cornerPicking.fitted = fitted;
+    const close = element('cornersCancelBtn', HTMLButtonElement);
+    close.textContent = fitted ? 'Done' : 'Cancel';
+    close.title = fitted ? 'Close the outline (Esc)' : 'Leave without changing the grid (Esc)';
+}
+
+// Also puts away a column being placed: whatever leaves the outline leaves that too.
 function stopCornerPicking() {
+    stopColumnPlacing();
     if (!cornerPicking) return;
+    if (cornerPicking.complete) {
+        cornerMemory.set(cornerPicking.memoryKey, {
+            points: cornerPicking.points.map((point) => [...point]),
+            extras: cornerPicking.extras.map((point) => [...point]),
+            rows: element('cornersRows', HTMLInputElement).value,
+        });
+    }
     cornerPicking.destroy();
     cornerPicking = null;
     element('cornersBar').classList.add('d-none');
@@ -3238,9 +3404,15 @@ async function gridFromCorners() {
             throw new Error(firstError || payload?.message || `The grid could not be found (HTTP ${response.status}).`);
         }
         if (cornerPicking !== picking) return;
+        const depth = history.steps.length;
         applyCornersGrid(payload);
+        // Ctrl+Z takes this grid off again, before the dots it was fitted from.
+        if (history.steps.length > depth) {
+            picking.steps.push({ fit: true, depth: history.steps.length, wasFitted: picking.fitted });
+        }
         fitted = true;
-        stopCornerPicking();
+        // The outline stays: adjust a dot and fit again, or Done.
+        setCornersFitted(true);
         const count = Array.isArray(payload.ruled_ys) ? payload.ruled_ys.length - 1 : 0;
         const faint = Array.isArray(payload.estimated) ? payload.estimated.length : 0;
         // Counted on the sample: say how many, so a wrong count is caught at once.
@@ -3248,7 +3420,7 @@ async function gridFromCorners() {
         if (found || faint > 0) {
             showCornersNote(found + (faint > 0
                 ? `${faint} row line${faint === 1 ? ' has' : 's have'} hardly any printed line under ${faint === 1 ? 'it' : 'them'} (amber): check ${faint === 1 ? 'it' : 'them'}.`
-                : 'Not right? Use 4 corners again and type the rows.'));
+                : 'Not right? Type the rows and click Fit grid again.'));
         }
     } catch (error) {
         showBuilderError(error?.name === 'AbortError'
@@ -3300,6 +3472,31 @@ function applyCornersGrid(payload) {
     replaceBoxes([...fields, ...columns]);
 }
 
+/**
+ * Ctrl+Z while the outline is up: the last dot change, or the last grid fitted
+ * from it. False when there is nothing of the outline's to take back (or the
+ * layout was changed since the fit): the layout's own undo then runs.
+ */
+function undoCornerStep() {
+    const picking = cornerPicking;
+    const step = picking?.steps[picking.steps.length - 1];
+    if (!step) return false;
+    if (!step.fit) {
+        picking.steps.pop();
+        picking.restore(step);
+        return true;
+    }
+    if (history.steps.length > step.depth) return false;
+    picking.steps.pop();
+    // Already taken off another way (the layout was undone past it).
+    if (history.steps.length < step.depth) return undoCornerStep();
+    undoLayoutChange();
+    showCornersNote(null);
+    setCornersFitted(step.wasFitted);
+    cornersChanged();
+    return true;
+}
+
 element('cornersGridBtn', HTMLButtonElement).addEventListener('click', () => {
     if (cornersFitting) return;
     if (cornerPicking) stopCornerPicking();
@@ -3308,7 +3505,11 @@ element('cornersGridBtn', HTMLButtonElement).addEventListener('click', () => {
 element('cornersCancelBtn', HTMLButtonElement).addEventListener('click', () => {
     if (!cornersFitting) stopCornerPicking();
 });
-element('cornersClearBtn', HTMLButtonElement).addEventListener('click', () => cornerPicking?.clear());
+element('cornersClearBtn', HTMLButtonElement).addEventListener('click', () => {
+    if (!cornerPicking) return;
+    cornerMemory.delete(cornerPicking.memoryKey);
+    cornerPicking.clear();
+});
 element('cornersFitBtn', HTMLButtonElement).addEventListener('click', gridFromCorners);
 // Esc lets go of the corners, Enter fits the grid, and Delete takes the selected dot
 // away, before anything else (the markers under the outline) hears them.
@@ -3316,11 +3517,21 @@ window.addEventListener('keydown', (event) => {
     if (!cornerPicking) return;
     const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement
         || (event.target instanceof HTMLElement && event.target.isContentEditable);
-    if (event.key === 'Escape' && !cornersFitting) {
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLocaleLowerCase() === 'z') {
+        // A box being typed in keeps its own undo.
+        if (event.target instanceof Element
+            && event.target.closest('input:not([type="checkbox"]):not([type="radio"]), textarea')) return;
+        if (cornersFitting || undoCornerStep()) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+        }
+    } else if (event.key === 'Escape' && !cornersFitting) {
         event.preventDefault();
         event.stopImmediatePropagation();
         stopCornerPicking();
-    } else if (event.key === 'Enter' && cornerPicking.complete && !(event.target instanceof HTMLButtonElement)) {
+    } else if (event.key === 'Enter' && cornerPicking.complete && !(event.target instanceof HTMLButtonElement)
+        // A name being typed beside the page keeps its own Enter.
+        && (!typing || (event.target instanceof Element && event.target.closest('#cornersBar')))) {
         event.preventDefault();
         event.stopImmediatePropagation();
         gridFromCorners();
@@ -3592,8 +3803,8 @@ new ResizeObserver(() => {
 // the markers under it are for working once it is in view.
 element('docMainPage').addEventListener('pointerdown', (event) => {
     if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    // Clicking the table's corners ("4 corners"): every click is a corner.
-    if (cornerPicking) return;
+    // Clicking the table's corners ("4 corners") or a new column's: every click is a dot.
+    if (cornerPicking || columnPlacing) return;
     // Already in focus (even where the fit lands near 100%): work on the page.
     if (!twoPage || focusedZoom !== null || Math.abs(marker.zoom - 1) > 0.01) return;
     if (event.target instanceof Element && event.target.closest('.doc-spread__label')) return;

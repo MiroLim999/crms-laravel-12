@@ -211,6 +211,93 @@ class RegistryRowsTest extends TestCase
             ->assertCreated();
     }
 
+    /**
+     * Book and page are text columns: "083" and "83" used to be two pages, so a
+     * zero typed in front got past "page already saved" and out of Book 7's CSV.
+     */
+    public function test_a_page_typed_with_leading_zeros_is_the_same_page(): void
+    {
+        $user = User::factory()->create();
+
+        $this->actingAs($user)
+            ->postJson(route('documents.store'), $this->payload(DocumentType::Birth, [$this->birthRow('5', 'Ariel Villanujan')]))
+            ->assertCreated();
+        $recordId = CivilRecord::query()->sole()->getKey();
+
+        $row = $this->birthRow('6', 'Josefina Lim');
+        $row['values'] = [...$row['values'], 'book_no' => '07', 'page_no' => '083'];
+        $this->actingAs($user)
+            ->postJson(route('documents.store'), $this->payload(DocumentType::Birth, [$row], ['book_no' => '07', 'page_no' => '083']))
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['page_no' => "Book 7, page 83 is already saved (Record #{$recordId})."]);
+
+        $this->assertDatabaseCount('records', 1);
+        $this->assertSame('Ariel Villanujan', BirthRecord::sole()->name);
+    }
+
+    public function test_book_and_page_are_saved_without_leading_zeros(): void
+    {
+        $row = $this->birthRow('5', 'Ariel Villanujan');
+        $row['values'] = [...$row['values'], 'book_no' => '007', 'page_no' => '0083'];
+
+        $this->actingAs(User::factory()->create())
+            ->postJson(route('documents.store'), $this->payload(DocumentType::Birth, [$row], ['book_no' => '007', 'page_no' => '0083']))
+            ->assertCreated();
+
+        $saved = BirthRecord::sole();
+        $this->assertSame(['7', '83'], [$saved->book_no, $saved->page_no]);
+    }
+
+    public function test_a_book_asked_for_with_a_leading_zero_is_the_same_book(): void
+    {
+        $user = User::factory()->create();
+        BirthRecord::create(['book_no' => '7', 'page_no' => '83', 'reg_no' => '5', 'name' => 'Ariel P. Villanujan']);
+
+        $csv = $this->actingAs($user)
+            ->get(route('records.books.download', ['type' => 'birth', 'book_no' => '07']))
+            ->assertOk()
+            ->streamedContent();
+        $this->assertStringContainsString('ARIEL P. VILLANUJAN', $csv);
+
+        // Step 1's "already saved" lookup as well.
+        $this->actingAs($user)
+            ->getJson(route('documents.identify-reference', ['doc_type' => 'birth', 'book_no' => '07', 'page_no' => '083']))
+            ->assertOk()
+            ->assertJson(['identified' => true, 'book_no' => '7', 'page_no' => '83', 'count' => 1]);
+    }
+
+    public function test_rows_saved_with_leading_zeros_before_are_tidied_by_the_migration(): void
+    {
+        $typed = BirthRecord::create(['book_no' => '07', 'page_no' => '083', 'reg_no' => '5', 'name' => 'Ariel P. Villanujan']);
+        $zero = BirthRecord::create(['book_no' => '0', 'page_no' => '1', 'reg_no' => '6', 'name' => 'Josefina Lim']);
+
+        (require database_path('migrations/2026_12_02_000100_strip_leading_zeros_from_register_book_and_page.php'))->up();
+
+        $this->assertSame(['7', '83'], [$typed->fresh()->book_no, $typed->fresh()->page_no]);
+        $this->assertSame(['0', '1'], [$zero->fresh()->book_no, $zero->fresh()->page_no]);
+    }
+
+    public function test_an_age_too_large_for_its_column_is_refused_with_its_row_not_a_crash(): void
+    {
+        $response = $this->actingAs(User::factory()->create())
+            ->postJson(route('documents.store'), $this->payload(DocumentType::Birth, [
+                $this->birthRow('6', 'Ariel Villanujan', ['mother_age' => '70000']),
+            ]))
+            ->assertUnprocessable();
+
+        $this->assertContains('Row 06: mother_age must be between 10 and 120.', $response->json('errors.registry_rows'));
+        $this->assertDatabaseCount('records', 0);
+        $this->assertDatabaseCount('birth_records', 0);
+    }
+
+    public function test_plain_number_drops_only_leading_zeros(): void
+    {
+        $this->assertSame('7', RegistryFields::plainNumber('007'));
+        $this->assertSame('10', RegistryFields::plainNumber('10'));
+        $this->assertSame('0', RegistryFields::plainNumber('000'));
+        $this->assertSame('12a', RegistryFields::plainNumber(' 12a '));
+    }
+
     public function test_a_book_numbered_0_saved_before_is_still_listed(): void
     {
         $user = User::factory()->create();

@@ -45,7 +45,7 @@ class NoModelInstalledTest(unittest.TestCase):
         self.assertEqual([], main._model_info())
         self.assertIsNone(main._default_key())
 
-        health = self.client.get("/health").json()
+        health = self.client.get("/health", headers=self.key()).json()
         self.assertEqual([], health["models"])
         self.assertIsNone(health["default"])
 

@@ -133,6 +133,36 @@ class OcrWorkspaceTest extends TestCase
         );
     }
 
+    public function test_each_model_shows_its_score_with_the_test_set_it_came_from(): void
+    {
+        $models = [
+            [
+                'key' => 'trocr-v1', 'label' => 'TrOCR v1', 'available' => true, 'loaded' => false,
+                'files' => ['config.json', 'evaluation-report.json', 'model.safetensors'],
+                'evaluation' => $this->evaluation(str_repeat('a', 64), 0.0628, 0.2047, 0.792),
+            ],
+            ['key' => 'base', 'label' => 'TrOCR base', 'available' => true, 'loaded' => false, 'files' => []],
+        ];
+        $this->fakeHealthyService([
+            '*/models' => Http::response(['default' => 'trocr-v1', 'models' => $models]),
+        ]);
+        $actor = $this->account();
+        $this->actingAs($actor)->post(route('ocr.models.activate', 'trocr-v1'));
+
+        $this->actingAs($actor)
+            ->get(route('ocr.index'))
+            ->assertOk()
+            ->assertSee('93.7% characters')
+            ->assertSee('civil-records-v1 (5,000)')
+            ->assertSee('Tested on civil-records-v1 · 5,000 images')
+            ->assertSee('No test scores')
+            ->assertDontSee('Added just now by')
+            ->assertDontSee('Added 0 seconds ago by')
+            ->assertDontSee('Inspecting:')
+            ->assertDontSee('test_finetuned.py')
+            ->assertDontSee('before renaming or deleting this one');
+    }
+
     public function test_the_workspace_lets_the_super_admin_activate_a_model_when_the_service_is_up(): void
     {
         $this->fakeHealthyService();
@@ -530,10 +560,86 @@ class OcrWorkspaceTest extends TestCase
             ->delete(route('ocr.destroy', 'trocr-v1'))
             ->assertSessionHas('success');
 
+        // The row stays, marked deleted: saved records name it, and its scores are their evidence.
         $model = OcrModel::firstWhere('key', 'trocr-v1');
 
-        $this->assertNull($model);
+        $this->assertNotNull($model);
+        $this->assertNotNull($model->disk_deleted_at);
+        $this->assertSame($actor->getKey(), $model->disk_deleted_by);
+        $this->assertFalse($model->is_active);
         $this->assertDatabaseHas('audit_logs', ['action' => 'ocr_model.deleted']);
+    }
+
+    public function test_a_deleted_model_keeps_its_scores_and_leaves_the_model_list(): void
+    {
+        OcrModel::create(['key' => 'old-model', 'label' => 'old-model', 'cer' => 0.0433, 'wer' => 0.1545, 'exact_match' => 0.792]);
+        $this->fakeHealthyService([
+            '*/delete_model' => Http::response(['ok' => true, 'deleted' => 'old-model']),
+        ]);
+        $actor = $this->account();
+
+        $this->actingAs($actor)
+            ->delete(route('ocr.destroy', 'old-model'))
+            ->assertSessionHas('success');
+
+        $model = OcrModel::firstWhere('key', 'old-model');
+        $this->assertSame(0.0433, $model->cer);
+        $this->assertSame(0.1545, $model->wer);
+
+        // The service no longer lists it: the page leaves it out, and a visit does not
+        // mark it missing again (one deleted entry, no marked_missing).
+        $this->actingAs($actor)
+            ->get(route('ocr.index'))
+            ->assertOk()
+            ->assertViewHas('overview', fn (array $overview) => ! $overview['models']->contains('key', 'old-model'));
+        $this->assertSame(0, AuditLog::where('action', 'ocr_model.marked_missing')->count());
+        $this->assertSame(1, AuditLog::where('action', 'ocr_model.deleted')->count());
+    }
+
+    public function test_a_model_cannot_take_the_name_of_a_deleted_one(): void
+    {
+        OcrModel::create(['key' => 'old-model', 'label' => 'old-model', 'disk_deleted_at' => now()]);
+        $this->fakeHealthyService();
+
+        $this->actingAs($this->account())
+            ->post(route('ocr.rename', 'trocr-v1'), ['new_name' => 'old-model'])
+            ->assertSessionHas('error');
+
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), 'rename'));
+        $this->assertNotNull(OcrModel::firstWhere('key', 'old-model')->disk_deleted_at);
+    }
+
+    /**
+     * A report's scores carry many decimals (0.04328704…); the columns keep four.
+     * Saved unrounded they looked changed on every visit, and each visit logged
+     * another evaluation_imported entry in the audit log, which cannot be cleaned.
+     */
+    public function test_visiting_the_workspace_again_does_not_log_the_same_scores_again(): void
+    {
+        $evaluation = $this->evaluation(str_repeat('a', 64), 0.04328704068603496, 0.15448437340934543, 0.7920792079207921);
+        $models = [[
+            'key' => 'trocr-v1',
+            'label' => 'TrOCR v1',
+            'available' => true,
+            'loaded' => false,
+            'files' => ['config.json', 'evaluation-report.json', 'model.safetensors'],
+            'evaluation' => $evaluation,
+        ]];
+        $this->fakeHealthyService([
+            '*/health' => Http::response(['status' => 'ok', 'model_loaded' => false, 'device' => 'cuda', 'precision' => 'fp16', 'default' => 'trocr-v1', 'models' => $models]),
+            '*/models' => Http::response(['default' => 'trocr-v1', 'models' => $models]),
+        ]);
+        $actor = $this->account();
+
+        foreach (range(1, 3) as $visit) {
+            $this->actingAs($actor)->get(route('ocr.index'))->assertOk();
+        }
+
+        $this->assertSame(1, AuditLog::where('action', 'ocr_model.evaluation_imported')->count());
+        $model = OcrModel::firstWhere('key', 'trocr-v1');
+        $this->assertSame(0.0433, $model->cer);
+        $this->assertSame(0.1545, $model->wer);
+        $this->assertSame(0.7921, $model->exact_match);
     }
 
     // --------------------------------------------------------------------------- engine
@@ -552,10 +658,12 @@ class OcrWorkspaceTest extends TestCase
     {
         $this->fakeHealthyService();
 
+        // The pill says GPU or CPU; the precision is only in its hover text.
         $this->actingAs($this->account())
             ->get(route('ocr.index'))
             ->assertOk()
-            ->assertSee('OCR service online (GPU, fp16)');
+            ->assertSee('OCR service online (GPU)')
+            ->assertSee('Reading on: GPU, fp16.');
 
         $this->assertSame('GPU, fp32', EngineStatus::modeLabel('cuda', 'fp32'));
         $this->assertSame('GPU, fp32', EngineStatus::modeLabel('cuda', null)); // an older service

@@ -707,6 +707,40 @@ test('in step 4 a register field can be removed unless every row needs it, and a
     assert.deepEqual(table.exportTable()[0], ['Child name']);
 });
 
+test('a record opened again keeps its removed columns, so their values are still not saved', () => {
+    const model = () => ({
+        columns: [{ key: 'name', header: 'name', field: 'name', type: { required: true } }, { key: 'm|sex', header: 'sex', field: 'sex', type: {} }],
+        rows: [{ id: 'person-1', label: '01', cells: { name: { refs: [0] }, 'm|sex': { refs: [1] } } }],
+    });
+    let changes = 0;
+    const table = new ReviewTable({
+        container: { addEventListener() {} }, valueOf: () => 'x', onChange: () => {}, removableFields: true,
+        onColumnsChange: () => { changes += 1; },
+    });
+    // Drawing needs a page: here only the model the table would draw is kept.
+    table.render = (source) => {
+        table.sourceModel = source;
+        table.model = table._withAdded(source);
+    };
+
+    table.render(model());
+    table.setRemovedColumns(['m|sex']);
+    const kept = table.removedColumns();
+    assert.deepEqual(kept, ['m|sex']);
+
+    // Another record in between (reset), then this one again, as Save & finish batch does.
+    table.reset();
+    table.render(model());
+    assert.deepEqual(Object.keys(table.fieldRows()[0].values), ['name', 'sex']);
+    table.setRemovedColumns(kept);
+    assert.deepEqual(Object.keys(table.fieldRows()[0].values), ['name']);
+
+    // Already out: nothing is drawn or announced again.
+    const before = changes;
+    table.setRemovedColumns(['m|sex']);
+    assert.equal(changes, before);
+});
+
 test('a register downloads its fields in its own order, whatever the columns were dragged to, in capitals', () => {
     const values = ['5', 'Ana Cruz', 'female', 'extra'];
     const table = new ReviewTable({

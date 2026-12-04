@@ -262,6 +262,13 @@ class OcrModelManager
         $this->guardNotBase($key, 'renamed');
         $this->guardNotActive($key, 'Rename');
 
+        // A deleted model keeps its row (saved records name it), so its name stays taken.
+        if ($newName !== $key && OcrModel::where('key', $newName)->whereNotNull('disk_deleted_at')->exists()) {
+            throw new OcrServiceException(
+                "'{$newName}' is the name of a deleted model that saved records still name. Choose another name.",
+            );
+        }
+
         $result = $this->client->renameModel($key, $newName);
         $resolved = $result['name'] ?? $newName;
         $model = OcrModel::where('key', $key)->first();
@@ -295,14 +302,23 @@ class OcrModelManager
             ])->save();
         }
 
+        // The row stays, marked deleted: saved records name the model that read
+        // them (records.ocr_model_key), and its test scores and test-set
+        // fingerprints are the evidence for those readings. Deleted models are
+        // left out of the model list, scanning and the dashboard; installing a
+        // model of the same name again restores the row (register()).
+        $model->fill([
+            'disk_deleted_at' => now(),
+            'disk_deleted_by' => $actor->getKey(),
+            'is_active' => false,
+        ]);
+
         $this->audit->saveAndLog(
             'ocr_model.deleted',
             $model,
-            "Deleted OCR model '{$key}' permanently from disk.",
+            "Deleted OCR model '{$key}' from disk. Its record and test scores are kept for the records it read.",
             $actor,
         );
-
-        $model->delete();
     }
 
     /**
@@ -382,10 +398,13 @@ class OcrModelManager
             && ($evaluation['split'] ?? null) === 'test'
             && (int) ($evaluation['sample_count'] ?? 0) > 0;
 
+        // Rounded as the columns keep them (DECIMAL(6,4)): a report's 0.04328… is
+        // stored as 0.0433, so unrounded it would look changed on every Rescan and
+        // page visit, and log a new evaluation_imported entry each time.
         $attributes = $complete ? [
-            'cer' => (float) $metrics['cer'],
-            'wer' => (float) $metrics['wer'],
-            'exact_match' => (float) $metrics['exact_match'],
+            'cer' => round((float) $metrics['cer'], 4),
+            'wer' => round((float) $metrics['wer'], 4),
+            'exact_match' => round((float) $metrics['exact_match'], 4),
             'evaluation_dataset' => (string) $evaluation['dataset'],
             'evaluation_split' => 'test',
             'evaluation_sample_count' => (int) $evaluation['sample_count'],

@@ -4,7 +4,9 @@ namespace App\Http\Controllers;
 
 use App\Models\AuditLog;
 use App\Support\LocalTime;
+use App\Support\SealedSearch;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\View\View;
@@ -20,14 +22,24 @@ class AuditLogController extends Controller
 {
     public const PER_PAGE = 10;
 
-    public function index(Request $request): View
+    /** The filter form: its words are sealed before they reach the address bar. Reads and writes nothing. */
+    public function search(Request $request): RedirectResponse
     {
-        $filters = $request->validate([
+        return redirect()->route('audit.index', SealedSearch::address($request->post()));
+    }
+
+    public function index(Request $request): View|RedirectResponse
+    {
+        if (is_string($request->query('q'))) {
+            return redirect()->route('audit.index', SealedSearch::address($request->query()));
+        }
+
+        $filters = validator(SealedSearch::input($request), [
             'action' => ['nullable', 'string', 'max:64'],
             'from' => ['nullable', 'date'],
             'to' => ['nullable', 'date', 'after_or_equal:from'],
             'q' => ['nullable', 'string', 'max:255'],
-        ]);
+        ])->validate();
 
         $entries = AuditLog::query()
             // Every row falls back to the account's name, so load it up front

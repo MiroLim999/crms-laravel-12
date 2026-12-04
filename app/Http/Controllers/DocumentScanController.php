@@ -219,6 +219,13 @@ class DocumentScanController extends Controller
     {
         $this->hydrateJsonFields($request);
         $this->hydrateExtraPages($request);
+        // "02" and "2" are one page: leading zeros go before the checks, so a page
+        // cannot be saved twice by typing a zero in front.
+        foreach (['book_no', 'page_no'] as $key) {
+            if (is_string($request->input($key))) {
+                $request->merge([$key => RegistryFields::plainNumber($request->input($key))]);
+            }
+        }
 
         $validated = $request->validate([
             'doc_type' => ['required', 'string', 'exists:document_types,key'],
@@ -455,6 +462,7 @@ class DocumentScanController extends Controller
                     'source_page' => $source['page'],
                     'source_page_count' => $source['page_count'],
                     'source_hash' => $source['hash'],
+                    ...$this->savedFrom($request, $validated),
                     'ocr_model_key' => $validated['ocr_model_key'],
                     'created_by' => $request->user()->getKey(),
                     'submitted_by' => $request->user()->getKey(),
@@ -635,6 +643,32 @@ class DocumentScanController extends Controller
     }
 
     /**
+     * Where a record being saved comes from, kept on the record itself. The
+     * workspace sends scan_batch_id only for a batch's files. A batch that is
+     * not the user's, or is gone, leaves it unknown.
+     *
+     * @param  array<string, mixed>  $validated
+     * @return array{saved_from?: string, scan_batch_id?: int, scan_batch_started_at?: \Illuminate\Support\Carbon}
+     */
+    private function savedFrom(Request $request, array $validated): array
+    {
+        if (empty($validated['scan_batch_id'])) {
+            return ['saved_from' => 'single'];
+        }
+
+        $batch = ScanBatch::query()
+            ->whereKey((int) $validated['scan_batch_id'])
+            ->where('user_id', $request->user()->getKey())
+            ->first();
+
+        return $batch === null ? [] : [
+            'saved_from' => 'batch',
+            'scan_batch_id' => $batch->getKey(),
+            'scan_batch_started_at' => $batch->created_at,
+        ];
+    }
+
+    /**
      * A record saved from a batch kept on the server: its batch page(s) are
      * marked saved and point at it, so a resumed batch lists it as saved.
      * Only the user's own batch; a batch that is gone is let be.
@@ -715,8 +749,8 @@ class DocumentScanController extends Controller
         ]);
 
         $docType = $validated['doc_type'];
-        $bookNo = trim($validated['book_no']);
-        $pageNo = trim($validated['page_no']);
+        $bookNo = RegistryFields::plainNumber($validated['book_no']);
+        $pageNo = RegistryFields::plainNumber($validated['page_no']);
 
         $model = match ($docType) {
             'birth' => BirthRecord::class,

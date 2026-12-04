@@ -492,6 +492,7 @@ export function rebuildBatchState(serverBatch, { layoutChanged = false } = {}) {
             sentAt: page.position ?? 0,
             verifyDraft: null,
             reviewExtras: null,
+            removedColumns: null,
             exportTable: null,
         };
     });
@@ -509,6 +510,8 @@ export function rebuildBatchState(serverBatch, { layoutChanged = false } = {}) {
             lead.verifyDraft = new Map(draft.verify.map((entry) => [entry.line, { value: String(entry.value ?? ''), verified: Boolean(entry.verified) }]));
         }
         if (Array.isArray(draft.review)) lead.reviewExtras = new Map(draft.review);
+        // Columns removed in Check & Save: still out when it is saved.
+        if (Array.isArray(draft.removed)) lead.removedColumns = draft.removed.map(String);
         // Left on Review & Export: the workspace opens it there again.
         lead.inReview = draft.step === 'review';
         if (Array.isArray(draft.exportTable)) lead.exportTable = draft.exportTable;

@@ -20,7 +20,6 @@
             </div>
 
             <div class="ocr-inspected-indicator d-flex align-items-center gap-2 min-w-0">
-                <span class="text-muted small">Inspecting:</span>
                 {{-- The model's colour, as in the model list and the chart (set again by ocr-workspace.js). --}}
                 <span class="ocr-inspected-dot" id="ocr-inspected-model-dot" aria-hidden="true"
                       @if ($selectedPerformance['color_slot'] ?? null)
@@ -68,6 +67,13 @@
                 </div>
             </div>
 
+            {{-- What the scores were measured on (set again by ocr-workspace.js). --}}
+            <p class="ocr-test-set {{ $selectedHasData ? '' : 'd-none' }}" id="ocr-test-set">
+                @if ($selectedHasData)
+                    Tested on {{ $selectedPerformance['dataset'] }} · {{ number_format($selectedPerformance['sample_count']) }} images{{ $selectedPerformance['evaluated_at'] ? ' · '.$selectedPerformance['evaluated_at'] : '' }}. Not measured on your scans.
+                @endif
+            </p>
+
             <div class="ocr-performance-toolbar {{ $selectedHasData ? '' : 'd-none' }}" id="ocr-performance-toolbar">
                 <div class="btn-group btn-group-sm" role="group" aria-label="Chart type">
                     <button type="button" class="btn btn-primary" id="ocr-btn-view-radar" aria-pressed="true"
@@ -98,19 +104,17 @@
                  aria-label="{{ $selectedHasData ? 'Performance comparison for '.($selectedPerformance['display_label'] ?? $selectedPerformance['label']) : 'No model performance data available' }}">
             </div>
 
-            {{-- Empty State with CLI Guidance --}}
+            {{-- A model without test scores. --}}
             <div class="ocr-performance-empty {{ $selectedHasData ? 'd-none' : '' }}"
                  id="ocr-performance-empty" role="status">
                 <span class="ocr-empty-icon" aria-hidden="true">
                     <i class="icon-base bx bx-line-chart-down"></i>
                 </span>
-                <h3 class="h6 mb-1" id="ocr-performance-empty-title">No benchmark data yet</h3>
+                <h3 class="h6 mb-1" id="ocr-performance-empty-title">No test scores yet</h3>
                 <p class="text-muted small mb-2" id="ocr-performance-empty-copy">
-                    {{ $selectedPerformance['display_label'] ?? $selectedPerformance['label'] ?? 'This model' }} has no valid locked-test benchmark report.
+                    {{ $selectedPerformance['display_label'] ?? $selectedPerformance['label'] ?? 'This model' }} has no test report yet.
                 </p>
-                <div class="ocr-empty-command-box font-monospace small bg-label-secondary py-1.5 px-3 rounded text-break" id="ocr-empty-command">
-                    python ml/test_finetuned.py --model {{ $selectedPerformance['key'] ?? 'model_key' }}
-                </div>
+                <p class="text-muted small mb-0">Scores appear here when the model folder includes its test report.</p>
             </div>
         </div>
     </div>

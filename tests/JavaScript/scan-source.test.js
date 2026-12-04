@@ -326,7 +326,7 @@ function serverBatch() {
             page('p2', 1, { status: 'verifying', documentPageId: 42, statusUrl: '/documents/pages/42' }),
         ],
         drafts: [
-            { recordKey: 'g1#1', draft: { verify: [{ line: 5, value: 'Juan', verified: true }], review: [['k', 'v']] } },
+            { recordKey: 'g1#1', draft: { verify: [{ line: 5, value: 'Juan', verified: true }], review: [['k', 'v']], removed: ['0|sex'] } },
             { recordKey: 'g2#1', draft: { exportTable: [['Name'], ['Cover']] } },
         ],
     };
@@ -354,6 +354,9 @@ test('a batch kept on the server is rebuilt in queue order, with its states and 
     // The draft comes back on the record's first page.
     assert.deepEqual([...first.verifyDraft], [[5, { value: 'Juan', verified: true }]]);
     assert.deepEqual([...first.reviewExtras], [['k', 'v']]);
+    // Columns removed in Check & Save stay out after a resume.
+    assert.deepEqual(first.removedColumns, ['0|sex']);
+    assert.equal(second.removedColumns, null);
     assert.equal(second.verifyDraft, null);
     // A saved record keeps its link and the table it was saved with (Download all).
     assert.equal(cover.status, 'imported');

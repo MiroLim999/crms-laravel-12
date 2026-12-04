@@ -224,15 +224,15 @@ test('a column edge moved sideways is drawn through the squares; none is drawn w
     assert.ok(moved.layer.edgeLines.children.every((node) => node.classes.has('row-line__edge')));
 });
 
-test('effectiveEdgeShifts keeps every edge between its neighbours and the outer edges where they are', () => {
+test('effectiveEdgeShifts keeps every edge between its neighbours', () => {
     const order = [{ l: 0.1, r: 0.4 }, { l: 0.4, r: 0.7 }, { l: 0.7, r: 0.9 }];
     const span = { l: 0.1, r: 0.9 };
     const settle = (map) => effectiveEdgeShifts(order, (c, side) => map[`${c}${side}`] ?? 0, span);
 
     // Nothing moved: nothing.
     assert.deepEqual(settle({}), [[0, 0], [0, 0], [0, 0]]);
-    // The outer edges never move, whatever is asked.
-    assert.deepEqual(settle({ '00': 0.05, '21': -0.05 }), [[0, 0], [0, 0], [0, 0]]);
+    // A table's outer edges move too when the data says so (a column placed at its end).
+    assert.deepEqual(settle({ '00': 0.05, '21': -0.05 }), [[0.05, 0], [0, 0], [0, -0.05]]);
     // A joint slid a little keeps its shift, on both columns.
     assert.deepEqual(settle({ '01': 0.05, '10': 0.05 }), [[0, 0.05], [0.05, 0], [0, 0]]);
     // Far past column 2's own right edge (0.7): held 0.004 short of it, still one edge for both columns.
